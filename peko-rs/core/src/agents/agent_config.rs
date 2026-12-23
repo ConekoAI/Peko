@@ -34,7 +34,7 @@ pub struct AgentConfig {
     ///   body comes from `AgentPrompt.body` at construction time and is
     ///   never read from disk.
     /// - A user-authored agent extension on disk
-    ///   (`<workspace>/agents/<name>.md`) — same path; the agent
+    ///   (`<workspace>/roles/<name>.md`) — same path; the agent
     ///   runner loads the markdown and the body ends up here.
     pub prompt: Option<String>,
 

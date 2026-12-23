@@ -1,12 +1,9 @@
 // src/__tests__/useChannelEvents.test.tsx
 //
-// PR-1 / feature/desktop-channels: exercise the read-only channel
-// event hook + the peko-stream invalidator. PR-2 will light up the
-// daemon-side emit; PR-1 ships the listener surface so the UI doesn't
-// have to rewire later.
+// PR-1 / feature/desktop-channels: exercise the peko-stream
+// invalidator.
 //
 // Validates:
-//   • useChannelEvents hits the IPC with the right (channelId, since, rid)
 //   • useChannelStreamInvalidator subscribes to peko-stream and
 //     invalidates the matching channel-events query when a
 //     `channel_event` message arrives
@@ -51,7 +48,6 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 import {
-  useChannelEvents,
   useChannelEventsWatch,
   useChannelStreamInvalidator,
 } from "../hooks/useChannelEvents";
@@ -69,45 +65,6 @@ function freshClient(): QueryClient {
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
 }
-
-describe("useChannelEvents", () => {
-  beforeEach(() => {
-    channelEventsMock.mockReset();
-    channelEventsWatchMock.mockReset();
-    listenMock.mockClear();
-    capturedListener = undefined;
-    unlistenCalled = false;
-  });
-
-  it("hits channelEvents IPC with the correct args and returns the events", async () => {
-    channelEventsMock.mockResolvedValue([
-      {
-        kind: "posted",
-        author: "alice",
-        text: "hi",
-        at: "2026-08-06T12:00:00Z",
-      },
-    ]);
-    const qc = freshClient();
-    const { result } = renderHookWith(
-      () => useChannelEvents("chan_alpha", null, "local"),
-      qc,
-    );
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(channelEventsMock).toHaveBeenCalledWith("chan_alpha", null, "local");
-    expect(result.current.data?.[0].kind).toBe("posted");
-  });
-
-  it("does not fire the IPC when channelId is empty", () => {
-    const qc = freshClient();
-    const { result } = renderHookWith(
-      () => useChannelEvents(undefined),
-      qc,
-    );
-    expect(result.current.fetchStatus).toBe("idle");
-    expect(channelEventsMock).not.toHaveBeenCalled();
-  });
-});
 
 describe("useChannelStreamInvalidator", () => {
   beforeEach(() => {

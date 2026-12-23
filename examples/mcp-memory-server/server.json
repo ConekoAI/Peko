@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "transport": { "type": "stdio", "command": "node", "args": ["server.js"] },
+  "startup": "auto",
+  "reserved_parameters": {
+    "agent_id": { "source": "runtime", "field": "agent_id" },
+    "session_id": { "source": "runtime", "field": "session_id" }
+  }
+}

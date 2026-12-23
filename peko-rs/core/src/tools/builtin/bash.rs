@@ -180,7 +180,7 @@ impl BashTool {
     ///
     /// `ctx` is observed for soft-interrupt: when the engine has plumbed
     /// a `CancellationToken` (PR #128) into the tool layer via
-    /// `ToolDispatcher`'s `for_hook_run_with_abort` path, a cancel
+    /// `ToolDispatcher`'s `with_abort_signal` path, a cancel
     /// during a long-running subprocess aborts the wait, drops the
     /// `Command` future (which Tokio then uses to kill the child), and
     /// returns `Err`. Without a context, the call is uninterruptible —
@@ -1133,12 +1133,8 @@ mod tests {
 
         let tool = BashTool::new();
         let abort = peko_tools_core::AbortSignal::new();
-        let ctx = peko_tools_core::ToolContext::for_hook_run_with_abort(
-            "abort_test",
-            "Bash",
-            "Bash",
-            abort.subscribe(),
-        );
+        let ctx = peko_tools_core::ToolContext::for_hook_run("abort_test", "Bash", "Bash")
+            .with_abort_signal(abort.subscribe());
         // Flip the signal after subscribing.
         abort.abort();
 

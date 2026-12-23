@@ -52,7 +52,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::Utc;
-use peko_fs_persistence::{append_bytes_durable, FileLock};
+use peko_fs_persistence::{append_bytes_durable, read_json_or_set_aside, FileLock};
 use peko_protocol::channel::{ChannelEvent, ChannelId, ChannelMembership, ConversationKind};
 use peko_subject::{ActorRef, PrincipalDID, PrincipalId};
 use serde::{Deserialize, Serialize};
@@ -2642,12 +2642,15 @@ impl ChannelStore {
         self.cfg.runtime_dir.join("channel_forwards.json")
     }
 
-    async fn load_forwards(&self) -> HashMap<String, String> {
-        fs::read(self.forwards_path())
-            .await
+    /// The forwards; `None` when the file is there but cannot be opened,
+    /// and must not be replaced.
+    fn load_forwards(&self) -> Option<HashMap<String, String>> {
+        let path = self.forwards_path();
+        read_json_or_set_aside(&path)
+            .inspect_err(|e| {
+                tracing::warn!(path = %path.display(), "channel forwards cannot be read: {e}");
+            })
             .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
     }
 
     /// Remember that `old` now lives at `new` (ADR-095 D7), so an id a
@@ -2660,7 +2663,11 @@ impl ChannelStore {
         let _lock = FileLock::acquire(&path, CHANNEL_LOCK_TIMEOUT_MS)
             .await
             .map_err(|e| ChannelError::Adapter(e.to_string()))?;
-        let mut forwards = self.load_forwards().await;
+        let Some(mut forwards) = self.load_forwards() else {
+            // The DM has moved; only its old id is not remembered.
+            tracing::warn!(%old, %new, "a moved conversation's old id was not recorded");
+            return Ok(());
+        };
         forwards.remove(new.as_str());
         forwards.insert(old.as_str().to_string(), new.as_str().to_string());
         let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
@@ -2673,7 +2680,7 @@ impl ChannelStore {
     /// rekey moved it (ADR-095 D7), following a few hops.
     pub async fn forwarded(&self, channel: &ChannelId) -> ChannelId {
         let mut current = channel.clone();
-        let forwards = self.load_forwards().await;
+        let forwards = self.load_forwards().unwrap_or_default();
         for _ in 0..4 {
             if self.cfg.channel_dir(&current).join(META_FILE).exists() {
                 return current;
@@ -8352,6 +8359,27 @@ mod tests {
                 .unwrap(),
             dms[0].1
         );
+    }
+
+    #[tokio::test]
+    async fn a_broken_forwards_file_is_kept() {
+        let store = ChannelStore::new(tmp_cfg("broken-forwards"));
+        let path = store.forwards_path();
+        std::fs::write(&path, "{broken").unwrap();
+        let old = ChannelId(format!("dm_{}", "a".repeat(64)));
+        let new = ChannelId(format!("dm_{}", "b".repeat(64)));
+        store.record_forward(&old, &new).await.unwrap();
+        assert_eq!(store.forwarded(&old).await, new);
+        let kept = path.with_file_name("channel_forwards.json.unreadable");
+        assert_eq!(std::fs::read_to_string(kept).unwrap(), "{broken");
+        // One that cannot be opened is not replaced.
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(&path, &path).unwrap();
+            store.record_forward(&old, &new).await.unwrap();
+            assert!(path.is_symlink());
+        }
     }
 
     /// ADR-095 D6: block decisions merge across a person's runtimes, the

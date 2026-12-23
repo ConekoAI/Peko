@@ -120,10 +120,7 @@ pub struct HostedPeko {
 #[serde(tag = "type")]
 pub enum RequestPacket {
     /// Execute an agent message and stream the response — retired in
-    /// the principal-as-single-actor migration (audit C4). The legacy
-    /// Execute path went through `StatelessAgentService` directly,
-    /// bypassing `PrincipalManager` permission checks, session
-    /// creation, and root-agent routing. All chat traffic is now
+    /// the principal-as-single-actor migration (audit C4). All chat traffic is now
     /// routed through `PrincipalSend` (one-shot) or
     /// `PrincipalSendStream` (streaming) — both go through
     /// `PrincipalManager::receive` and produce principal-scoped
@@ -4620,7 +4617,7 @@ pub enum ResponsePacket {
     },
 
     /// PR #11: result of `PrincipalRevokeInvite`. Confirms the
-    /// `jti` was added to the in-memory revocation set; the next
+    /// `jti` was added to the kept revocation set; the next
     /// inbound request presenting that token will be rejected.
     #[serde(rename = "principal_invite_revoked")]
     PrincipalInviteRevoked {

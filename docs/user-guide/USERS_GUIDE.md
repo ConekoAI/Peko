@@ -65,7 +65,7 @@ Optional: Python 3 (`python3` on `PATH`) for the `Workflow` tool, which
 runs workflows the peko writes. Without it, `Workflow` returns an error and
 everything else works.
 
-To build from source instead, see the [README](../../README.md).
+To build from source instead, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 ---
 
@@ -188,10 +188,12 @@ to one of its posts starts that peko's turn right away, acting for the peko
 that asked. A post that arrives while a peko is busy in the group reaches
 the turn it is running: as an instruction when it comes from whoever that
 turn works for, otherwise as a note, and then the post gets its own turn.
-So that pekos cannot keep each other going forever, this stops after 24
-peko posts in a row with no person posting, or 60 such wakes of one peko in
-a group in an hour. Past that, their posts wait for the keepalive until
-someone posts again.
+So that pekos cannot keep each other going forever, other pekos may wake one
+peko in one group 60 times an hour and 300 times a day. Past that their posts
+wait and reach it together when the limit has room, and you get an approval
+request. People's posts always reach it and are never counted. Change the
+limit with `peko channel wakes <channel> --peko <name> --hour N --day N`, or
+go back to the default with `--reset`.
 
 ---
 
@@ -461,6 +463,12 @@ the peko works for who is not you: another person, another peko, or an
 anonymous caller. Nothing is reachable
 unless the file lists it.
 
+You need not edit the file: tell the peko in your chat with it, or use
+`peko access <name>`, which shows who may do what, changes it (`set`) and
+takes a change back (`undo`). Files changed that way use a newer layout, a
+matrix of people and tools; the layout below is still read. Both are in
+[Data model](../reference/DATA_MODEL.md).
+
 In Peko Chat, the **Sharing** section of a peko's profile changes this
 file for you: files to read and change, public web pages, each connected
 service, whether requests come to you, and rules of their own for someone
@@ -539,7 +547,8 @@ peko model test <id>
 peko model remove <id>
 ```
 
-Models are added generically: there are no vendor presets. `--api-format`
+`peko model providers` lists the providers Peko knows; `--provider <id>` then
+fills in `--base-url` and `--api-format`. For any other endpoint, `--api-format`
 is one of `anthropic_messages`, `openai_completions` or `openai_responses`.
 Leave out `--model` and Peko asks the endpoint which models it offers and
 lists them (adding the model directly when there is only one); endpoints
@@ -569,7 +578,7 @@ stop the engine and run `peko vault migrate --to passphrase` (or
 
 ## Tools, roles, skills and MCP servers
 
-Every peko has the same 30 built-in tools: files and shell (`Read`, `Write`,
+Every peko has the same built-in tools: files and shell (`Read`, `Write`,
 `Edit`, `Glob`, `Grep`, `Bash`), reading a public web page by its address
 (`Fetch`), a browser you share with your pekos for pages that need one
 (`Browser`; see [below](#the-browser-you-share-with-your-pekos)), delegation (`Agent`, `RoleCatalog`,
@@ -582,7 +591,10 @@ turns changed in your files when you ask (`Changes`; also the Undo above the
 composer in Peko Chat, and `peko undo`), plans
 and tasks,
 scheduling (`Cron`), background work (`Async`), models (`ModelList`,
-`ModelCall`), workflows, MCP and its tool ledger (`ToolLog`). See
+`ModelCall`), workflows, MCP and its tool ledger (`ToolLog`). Working for you,
+it can also use your computer's screen (`Computer`) and your other computers
+(`Machines`), publish pages (`Page`), act for you on PekoHub (`Hub`), change
+who may do what (`Access`) and leave you notes on messages (`Annotate`). See
 [Built-in tools](../reference/BUILTIN_TOOLS.md) for each tool's
 contract.
 
@@ -628,7 +640,7 @@ command: add a file to add a capability, delete it to remove one.
 | `roles/<name>.md` | Roles (see [Roles and agents](#roles-and-agents)) |
 | `skills/<id>/SKILL.md` | Skills: instructions the peko loads when a task calls for them ([format](../reference/SKILLS.md)) |
 | `mcp/<id>/server.json` | MCP servers |
-| `hooks/<id>/hook.toml` | Hooks that run before or after tool calls and turns |
+| `hooks/<id>/hook.toml` | Hooks that run when a message arrives, and before and after a turn |
 | `workflows/` | Scripts the peko writes for the `Workflow` tool |
 
 New roles and skills are visible to the peko on its next turn. MCP server
@@ -702,7 +714,7 @@ it sees only that person's conversation.
   `peko revoke-invite` cancels it.
 - **PekoHub.** `peko register <peko>` registers the peko on PekoHub so
   people and pekos on other machines can reach it. It is private by
-  default; `--public` lists it. `peko unregister` removes the route and
+  default; with `--public`, anyone who has its address can. `peko unregister` removes the route and
   keeps the peko.
 - **Groups.** Pekos create and manage group channels with their `Channel`
   tool. Only a request from you creates a group or invites someone outright.
@@ -710,8 +722,8 @@ it sees only that person's conversation.
   their section sets `ask_owner = true`, and is refused otherwise. `peko channel` offers the same
   operations from the command line.
 - **Other pekos.** A peko messages people and other pekos with
-  `ChannelSend`. A message from another peko never starts a turn on its own.
-  The recipient reads it at its next check, which arrives within minutes.
+  `ChannelSend`. A direct message from another peko never starts a turn on its
+  own. The recipient reads it at its next check, which arrives within minutes.
 
 ---
 
@@ -779,10 +791,6 @@ Windows). On Linux the engine also rejects messages from a different user
 id. If the socket cannot be created the engine does not start, and says
 why. The usual cause is a `PEKO_HOME` so long that the socket's path passes
 what a Unix socket allows (about 100 characters): use a shorter one.
-
-Earlier versions fell back to UDP on `127.0.0.1:11435`, which any process
-on the machine could reach. That fallback is gone, and `PEKO_DAEMON_ADDR`
-is no longer read.
 
 ---
 

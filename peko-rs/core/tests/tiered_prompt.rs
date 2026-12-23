@@ -11,7 +11,6 @@
 //! | `conversation_role_for_peer_turns`     | ADR-087 — conversation role default, then binding role |
 //! | `d5_agents_md_project_context`         | D5 — focus-dir AGENTS.md project instructions (T2)     |
 //! | `d2_memory_update_notice`              | D2 — changed tail section re-injects with a notice     |
-//! | `d6_workspace_hook_prompt_section`     | D6 — `PromptSection` workspace-hook bind               |
 //!
 //! **Where the prompts are observed.** The frozen system prompt is
 //! deliberately NOT persisted to the session JSONL (the legacy
@@ -23,11 +22,11 @@
 //! the catalog from that env var at spawn), the proxy forwards every
 //! request to the real mock and records the raw request bodies. The
 //! assertions then inspect the actual wire payload the provider saw.
-//! The tail `<runtime-context>` sections (tests 2, 3, 5, 6, 7) ARE
+//! The tail `<runtime-context>` sections (tests 2, 3, 5, 6) ARE
 //! persisted as user messages, so those assert on the session JSONL.
 //!
-//! Tier: mock-LLM (CI runs against the docker-compose stack with
-//! `MOCK_LLM_URL` set). Tests early-return if unset so `cargo test`
+//! Run by hand against the docker-compose mock stack
+//! (`make test-tiered-prompt`); CI does not run this suite. Tests early-return if unset so `cargo test`
 //! still passes on a bare checkout. All tests are `#[serial]` because
 //! they share the mock's per-substring counter and (tests 1 + 4) the
 //! process-wide `MOCK_LLM_URL` env var.
@@ -888,74 +887,6 @@ async fn d2_memory_update_notice() {
         "memory-v2-marker",
         "_Updated — replaces the previous \"memory\" section._",
     ] {
-        assert!(
-            session_text.contains(marker),
-            "peer-child session missing '{marker}'\n--- session text ---\n{session_text}"
-        );
-    }
-}
-
-/// ADR-052 D6: a workspace hook bound to `PromptSection` contributes a
-/// named `## <section>` tail section whose body is the command's stdout.
-#[tokio::test]
-#[ignore = "requires MOCK_LLM_URL and peko daemon"]
-#[serial]
-async fn d6_workspace_hook_prompt_section() {
-    if mock_llm_url().is_none() {
-        eprintln!("MOCK_LLM_URL not set; skipping");
-        return;
-    }
-    let mock_url = mock_llm_url().unwrap();
-
-    let needle = "tiered-d6-hook-h3j6";
-    let principal = "tiered_d6_hook";
-
-    let cli = PekoCli::new();
-    create_mock_principal_with_tools(&cli, principal, &mock_url, &[]);
-
-    // Modelled on the end-to-end test in
-    // `src/extensions/workspace_hooks.rs`: a /bin/sh script whose stdout
-    // becomes the section body, plus a hook.toml binding it.
-    let hook_dir = workspace(&cli, principal).join("hooks").join("standup");
-    std::fs::create_dir_all(&hook_dir).expect("create hook dir");
-    let script_path = hook_dir.join("section.sh");
-    std::fs::write(
-        &script_path,
-        "#!/bin/sh\necho 'Standup notes: hook section marker HOOK_SECTION_MARKER_D6QX7.'\n",
-    )
-    .expect("write hook script");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perm = std::fs::metadata(&script_path)
-            .expect("stat hook script")
-            .permissions();
-        perm.set_mode(0o755);
-        std::fs::set_permissions(&script_path, perm).expect("chmod hook script");
-    }
-    let manifest = format!(
-        "binds = [{{ point = \"PromptSection\", section = \"standup-notes\" }}]\n\
-         command = \"{}\"\n\
-         args = []\n\
-         output = \"text\"\n",
-        script_path.display().to_string().replace('\\', "\\\\")
-    );
-    std::fs::write(hook_dir.join("hook.toml"), manifest).expect("write hook.toml");
-
-    let script = serde_json::json!({ needle: ["D6_TURN_OK"] }).to_string();
-    configure_mock(&mock_url, &script).await;
-
-    let _daemon = DaemonGuard::spawn(&cli);
-
-    let prompt = format!("Say D6_TURN_OK. Use the needle '{needle}'.");
-    send_and_assert(&cli, principal, &prompt, "D6_TURN_OK", 30);
-
-    let session_text = session_text_for_needle(&cli, needle);
-    assert!(
-        !session_text.is_empty(),
-        "no session JSONL found carrying needle '{needle}'"
-    );
-    for marker in ["## standup-notes", "HOOK_SECTION_MARKER_D6QX7"] {
         assert!(
             session_text.contains(marker),
             "peer-child session missing '{marker}'\n--- session text ---\n{session_text}"

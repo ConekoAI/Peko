@@ -3,23 +3,23 @@ name = "peko-providers"
 version = "0.19.2"
 edition = "2021"
 authors = ["Peko <peko@peko.ai>"]
-description = "Concrete LLM provider implementations (Phase 6). Owns the unified Provider core, HTTP transport, per-adapter request builders (OpenAI Chat Completions / OpenAI Responses / Anthropic Messages / OpenAI-compatible), the model catalog, templates, mock adapter, validator, and the LlmResolver + rotation state. Providers are wrapped by `peko_engine::StackedMeteredProvider` at call sites — that wrapper lives in `peko-engine`, not here. Replaces root `src/providers/`."
+description = "LLM provider adapters, HTTP transport, the model catalog and the model resolver"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/peko-labs/peko"
 
 [dependencies]
 # Workspace member — provider contract types (ChatOptions, ChatResponse,
-# StreamEvent, ApiAdapter, ContentDelta, ThinkingEffort, ThinkingFormat,
+# StreamEvent, ApiAdapter, ThinkingEffort, ThinkingFormat,
 # ThinkingKeep, ToolChoice, ServiceTier, CacheRetention, ProviderCompat,
-# DeferredToolsMode, plus the `CredentialProvider` trait added in Phase 6).
+# DeferredToolsMode, `CredentialProvider`).
 peko-provider-api = { path = "../provider-api" }
 
 # Workspace member — neutral message contract that flows through the
 # provider request/response pipelines (LlmMessage, ContentBlock, TokenUsage).
 peko-message = { path = "../message" }
 
-# Workspace member — quota meter the `StackedMeteredProvider` wrapper
-# (in `peko-engine`) charges via the active `QuotaScope` stack.
+# Workspace member — `atomic_write` for models.toml.
+peko-fs-persistence = { path = "../fs-persistence" }
 
 # Wire-shape + serialization.
 serde = { version = "1.0", features = ["derive"] }

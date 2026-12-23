@@ -30,6 +30,14 @@ const RESTART_BACKOFF: Duration = Duration::from_secs(2);
 const RESTART_GIVEUP_WINDOW: Duration = Duration::from_secs(30);
 const MAX_RESTART_ATTEMPTS: u32 = 1;
 const LIVENESS_POLL_INTERVAL: Duration = Duration::from_secs(5);
+/// How long an engine asked to shut down has before it is killed.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
+/// How long `restart` waits for the old engine to be gone.
+const RESTART_STOP_TIMEOUT: Duration = Duration::from_secs(15);
+/// How often a stop looks whether the engine is gone.
+const EXIT_POLL_INTERVAL: Duration = Duration::from_millis(25);
+/// The longest quitting the app waits for its engine.
+const EXIT_LIMIT: Duration = Duration::from_secs(5);
 
 const STATE_EVENT: &str = "engine-state-changed";
 const VERSION_MISMATCH_EVENT: &str = "engine-version-mismatch";
@@ -69,7 +77,7 @@ pub enum EngineState {
     Failed { message: String },
 }
 
-/// Snapshot for the diagnostics panel (PR #27 surface).
+/// Everything the supervisor knows about the engine, in one snapshot.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Diagnostics {
     pub state: EngineState,
@@ -85,8 +93,7 @@ pub struct Diagnostics {
     pub last_error: Option<String>,
     /// ADR-043 §adoption: `true` when the supervisor owns the engine
     /// process (spawned a child), `false` when it adopted a foreign
-    /// daemon already on the IPC socket. The diagnostics panel uses
-    /// this to disable the Restart button on borrowed engines.
+    /// daemon already on the IPC socket.
     pub owns_process: bool,
     /// Launch mode of the running engine (`"sidecar"` or `"headless"`).
     /// `None` when the supervisor owns the engine and hasn't learned
@@ -186,39 +193,157 @@ struct Inner {
     adopted_pid: Option<u32>,
     /// Lockfile path the foreign daemon owns (e.g. `<config>/run/
     /// daemon.pid` for a CLI-launched headless daemon). Reported in
-    /// the diagnostics panel as `lockfile_path`.
+    /// [`Diagnostics`] as `lockfile_path`.
     adopted_lockfile: Option<PathBuf>,
     /// Background task that periodically re-probes the IPC socket
     /// while `adopted == true`. Aborted on `stop()` and on adoption
     /// (state transitions to a real spawn). Stored so `stop()` can
     /// drop it without leaking a thread.
     liveness_handle: Option<tauri::async_runtime::JoinHandle<()>>,
-    /// How many times a process this supervisor spawned has exited.
-    /// `stop_and_wait` watches it to know the process is really gone.
-    exits: u64,
+    /// Counts the spawns, and the stops, which end what the last spawn
+    /// started. An event from a process with an older number is not about
+    /// the engine the rest of this describes.
+    generation: u64,
+    /// The newest spawn whose process has reported its exit.
+    exited: u64,
+    /// `stop()` is waiting for the engine to finish. Nothing is spawned or
+    /// adopted meanwhile: the socket may still answer.
+    stopping: bool,
+    /// The app is quitting: nothing is spawned any more.
+    closing: bool,
+}
+
+/// Who asks for an engine to be spawned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Caller {
+    /// Any caller of `start()`.
+    Anyone,
+    /// The restart after a crash, once its pause is over. `Restarting` is
+    /// its own claim on the spawn; whatever else the state says by then,
+    /// someone stopped or started the engine meanwhile.
+    RestartTask,
+}
+
+/// What follows from an engine process's exit.
+#[derive(Debug, PartialEq, Eq)]
+enum AfterExit {
+    /// Asked for, or a process already replaced: nothing.
+    Nothing,
+    Restart,
+    GiveUp,
+}
+
+impl Inner {
+    fn new() -> Self {
+        Self {
+            child: None,
+            child_pid: None,
+            state: EngineState::Stopped,
+            version: None,
+            expected_version: None,
+            started_at: None,
+            first_exit_at: None,
+            restart_count: 0,
+            last_error: None,
+            log_ring: VecDeque::with_capacity(LOG_RING_CAPACITY),
+            adopted: false,
+            adopted_mode: None,
+            adopted_pid: None,
+            adopted_lockfile: None,
+            liveness_handle: None,
+            generation: 0,
+            exited: 0,
+            stopping: false,
+            closing: false,
+        }
+    }
+
+    /// The PID to answer `caller` with when there is nothing for it to
+    /// spawn (0 when the process has none yet); `None` when it may spawn.
+    fn nothing_to_spawn(&self, caller: Caller) -> Option<u32> {
+        let pid = self.child_pid.unwrap_or(0);
+        if self.stopping || self.closing {
+            return Some(pid);
+        }
+        match (&self.state, caller) {
+            (EngineState::Running { pid, .. }, _) if !self.adopted => Some(*pid),
+            (EngineState::Restarting { .. }, Caller::RestartTask) => None,
+            (_, Caller::RestartTask) => Some(pid),
+            (EngineState::Starting | EngineState::Restarting { .. }, Caller::Anyone) => Some(pid),
+            _ => None,
+        }
+    }
+
+    /// Take the spawn slot. Returns the number of this spawn.
+    fn claim(&mut self) -> u64 {
+        self.state = EngineState::Starting;
+        self.generation += 1;
+        self.generation
+    }
+
+    /// Spawn `generation` could not be made. `false` when the slot was
+    /// taken from it meanwhile, and the state is someone else's.
+    fn spawn_failed(&mut self, generation: u64, error: &SupervisorError) -> bool {
+        if self.generation != generation {
+            return false;
+        }
+        self.state = EngineState::Failed {
+            message: error.to_string(),
+        };
+        self.last_error = Some(error.to_string());
+        true
+    }
+
+    /// The process of spawn `generation` has exited; `msg` says how.
+    fn on_exit(&mut self, generation: u64, msg: &str) -> AfterExit {
+        self.exited = self.exited.max(generation);
+        push_log_inner(self, format!("[supervisor] {msg}"));
+        if self.generation != generation {
+            return AfterExit::Nothing;
+        }
+
+        // A run that outlasted the give-up window was a healthy one: its
+        // exit gets a fresh restart. One that died sooner (say, while
+        // loading the vault) counts toward giving up.
+        if self
+            .started_at
+            .is_some_and(|t| t.elapsed() >= RESTART_GIVEUP_WINDOW)
+        {
+            self.first_exit_at = None;
+            self.restart_count = 0;
+        }
+        let now = Instant::now();
+        let within_giveup = self
+            .first_exit_at
+            .map(|t| now.duration_since(t) < RESTART_GIVEUP_WINDOW)
+            .unwrap_or(false);
+        self.child = None;
+        self.child_pid = None;
+
+        if self.restart_count < MAX_RESTART_ATTEMPTS && !within_giveup {
+            self.first_exit_at = Some(now);
+            self.restart_count += 1;
+            self.state = EngineState::Restarting {
+                attempt: self.restart_count,
+            };
+            AfterExit::Restart
+        } else {
+            // Say why, in the daemon's own words when it gave any.
+            let message = match last_daemon_error(&self.log_ring) {
+                Some(reason) => format!("engine keeps stopping ({msg}): {reason}"),
+                None => format!("engine keeps stopping ({msg})"),
+            };
+            self.state = EngineState::Failed { message };
+            self.last_error = Some(msg.to_string());
+            AfterExit::GiveUp
+        }
+    }
 }
 
 impl Supervisor {
     pub fn new(app_handle: AppHandle) -> Self {
         Self {
-            inner: Arc::new(Mutex::new(Inner {
-                child: None,
-                child_pid: None,
-                state: EngineState::Stopped,
-                version: None,
-                expected_version: None,
-                started_at: None,
-                first_exit_at: None,
-                restart_count: 0,
-                last_error: None,
-                log_ring: VecDeque::with_capacity(LOG_RING_CAPACITY),
-                adopted: false,
-                adopted_mode: None,
-                adopted_pid: None,
-                adopted_lockfile: None,
-                liveness_handle: None,
-                exits: 0,
-            })),
+            inner: Arc::new(Mutex::new(Inner::new())),
             app_handle,
         }
     }
@@ -263,7 +388,13 @@ impl Supervisor {
     /// keeps `start()` free of `.await`, breaking the cycle. The probe
     /// blocks the caller for at most ~200 ms (the socket read
     /// timeout) before falling through to the spawn path.
+    ///
+    /// A spawn that fails leaves the state at `Failed` with the reason.
     pub fn start(&self) -> Result<u32> {
+        self.start_as(Caller::Anyone)
+    }
+
+    fn start_as(&self, caller: Caller) -> Result<u32> {
         // No Peko folder yet: setup chooses one, then starts the engine
         // (`home::setup_finish`). Starting now would make `~/.peko`.
         if crate::home::engine_held() {
@@ -275,28 +406,18 @@ impl Supervisor {
         // `Running` (owned) AND `Starting` / `Restarting` so
         // concurrent callers arriving during the startup window
         // (e.g. the IPC client's `ensure_daemon` firing from
-        // `ping` / `system_status` / etc. on frontend mount) see
+        // `ping` etc. on frontend mount) see
         // the in-progress spawn and short-circuit. Without this
         // the race lets N callers each spawn a child, and only
-        // the one whose handle `sup.stop()` later calls
-        // `child.kill()` on gets cleaned up — the rest orphan
-        // when the desktop closes (T-104 leak).
+        // the one whose handle `stop()` later takes gets cleaned
+        // up — the rest orphan when the desktop closes (T-104 leak).
         //
         // The slot is claimed by setting `state = Starting` under
         // the inner lock BEFORE the spawn returns, so the second
         // check below (post-`sync_probe`) catches any caller that
         // slipped through the first check.
-        {
-            let g = self.inner.lock().unwrap();
-            match &g.state {
-                EngineState::Running { pid, .. } if !g.adopted => {
-                    return Ok(*pid);
-                }
-                EngineState::Starting | EngineState::Restarting { .. } => {
-                    return Ok(g.child_pid.unwrap_or(0));
-                }
-                _ => {}
-            }
+        if let Some(pid) = self.inner.lock().unwrap().nothing_to_spawn(caller) {
+            return Ok(pid);
         }
 
         // ADR-043 §adoption: probe the IPC socket before spawning.
@@ -327,22 +448,71 @@ impl Supervisor {
         // makes the claim atomic with the state read. After this
         // block, state == Starting and any further start() caller
         // hits the fast-path's Starting arm and short-circuits.
+        let generation = {
+            let mut g = self.inner.lock().unwrap();
+            if let Some(pid) = g.nothing_to_spawn(caller) {
+                return Ok(pid);
+            }
+            g.claim()
+        };
+
+        let (rx, child) = match self.spawn_sidecar() {
+            Ok(spawned) => spawned,
+            Err(e) => {
+                let ours = self.inner.lock().unwrap().spawn_failed(generation, &e);
+                if ours {
+                    self.emit_state();
+                }
+                return Err(e);
+            }
+        };
+
+        let pid = child.pid();
+
         {
             let mut g = self.inner.lock().unwrap();
-            match &g.state {
-                EngineState::Running { pid, .. } if !g.adopted => {
-                    return Ok(*pid);
-                }
-                EngineState::Starting | EngineState::Restarting { .. } => {
-                    return Ok(g.child_pid.unwrap_or(0));
-                }
-                _ => {}
+            if g.generation != generation {
+                // Stopped while it was being spawned.
+                drop(g);
+                let _ = child.kill();
+                return Err(SupervisorError::NotRunning);
             }
-            g.state = EngineState::Starting;
+            g.child = Some(child);
+            g.child_pid = Some(pid);
+            g.started_at = Some(Instant::now());
+            g.last_error = None;
         }
+        self.emit_state();
 
-        let app_handle = self.app_handle.clone();
-        let mut command = app_handle
+        // Reader task: pull CommandEvent, parse stderr, decide on
+        // restart when the child terminates.
+        let inner = self.inner.clone();
+        let app_for_task = self.app_handle.clone();
+        tauri::async_runtime::spawn(async move {
+            drive_events(inner, app_for_task, generation, rx).await;
+        });
+
+        // Note: the supervisor used to block here until the IPC
+        // socket responded, but that doesn't help concurrent IPC
+        // callers — `ensure_running_async`'s fast-path matches
+        // `Starting`/`Running` and returns Ok WITHOUT re-entering
+        // `start()`, so the IPC client can still send to a not-yet-
+        // bound socket. The real readiness gate lives in
+        // `ipc::ensure_daemon` (`peko-desktop/src-tauri/src/ipc/mod.rs`),
+        // which polls the socket on every IPC call regardless of
+        // supervisor state. Keep `start()` fast so setup() doesn't
+        // stall the Tauri runtime — the IPC client pays the wait
+        // on its first `principalList` call instead.
+
+        Ok(pid)
+    }
+
+    /// Start the bundled engine's process.
+    fn spawn_sidecar(
+        &self,
+    ) -> Result<(tauri::async_runtime::Receiver<CommandEvent>, CommandChild)> {
+        let mut command = self
+            .app_handle
             .shell()
             .sidecar("peko-daemon")
             .map_err(|e| SupervisorError::Spawn(e.to_string()))?
@@ -367,42 +537,9 @@ impl Supervisor {
         if let Some(home) = crate::home::home_for_engine() {
             command = command.env("PEKO_HOME", home);
         }
-        let (rx, child) = command
+        command
             .spawn()
-            .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
-
-        let pid = child.pid();
-
-        {
-            let mut g = self.inner.lock().unwrap();
-            g.child = Some(child);
-            g.child_pid = Some(pid);
-            g.started_at = Some(Instant::now());
-            g.last_error = None;
-        }
-        self.emit_state();
-
-        // Reader task: pull CommandEvent, parse stderr, decide on
-        // restart when the child terminates.
-        let inner = self.inner.clone();
-        let app_for_task = self.app_handle.clone();
-        tauri::async_runtime::spawn(async move {
-            drive_events(inner, app_for_task, rx).await;
-        });
-
-        // Note: the supervisor used to block here until the IPC
-        // socket responded, but that doesn't help concurrent IPC
-        // callers — `ensure_running_async`'s fast-path matches
-        // `Starting`/`Running` and returns Ok WITHOUT re-entering
-        // `start()`, so the IPC client can still send to a not-yet-
-        // bound socket. The real readiness gate lives in
-        // `ipc::ensure_daemon` (`peko-desktop/src-tauri/src/ipc/mod.rs`),
-        // which polls the socket on every IPC call regardless of
-        // supervisor state. Keep `start()` fast so setup() doesn't
-        // stall the Tauri runtime — the IPC client pays the wait
-        // on its first `principalList` call instead.
-
-        Ok(pid)
+            .map_err(|e| SupervisorError::Spawn(e.to_string()))
     }
 
     /// Mirror a foreign daemon's state. Called from `start()` when
@@ -542,19 +679,24 @@ impl Supervisor {
         self.inner.lock().unwrap().liveness_handle = Some(handle);
     }
 
-    /// Stop the sidecar. Sends SIGTERM via CommandChild::kill. The
-    /// reader task observes the Terminated event and finalises state
-    /// asynchronously — we don't wait for it here, since `CommandChild`
-    /// exposes no `try_wait` and the reader task owns the receiver.
-    /// Idempotent: returns Ok if already stopped.
+    /// Stop the engine: ask it to shut down, give it `SHUTDOWN_GRACE` to
+    /// finish what it is writing, then kill whatever is left. Blocks until
+    /// its process is gone; `false` when it could not be ended. Returns at
+    /// once when there is nothing to stop.
     ///
     /// ADR-043 §adoption: when the supervisor is mirroring a foreign
-    /// daemon (`adopted == true`), there is no child to kill and no
+    /// daemon (`adopted == true`), there is no child to stop and no
     /// lockfile to remove. We only cancel the liveness poll and
     /// clear local state; the foreign daemon keeps running.
-    pub fn stop(&self) -> Result<()> {
-        let adopted = {
+    fn stop(&self) -> bool {
+        let (child, generation) = {
             let mut g = self.inner.lock().unwrap();
+            // Another caller is already stopping it: wait for the same end.
+            while g.stopping {
+                drop(g);
+                std::thread::sleep(EXIT_POLL_INTERVAL);
+                g = self.inner.lock().unwrap();
+            }
             if g.adopted {
                 if let Some(handle) = g.liveness_handle.take() {
                     handle.abort();
@@ -573,72 +715,80 @@ impl Supervisor {
                 );
                 drop(g);
                 self.emit_state();
-                return Ok(());
+                return true;
             }
-            g.adopted
-        };
-        let _ = adopted;
-
-        let child = {
-            let mut g = self.inner.lock().unwrap();
+            // From here on its exit was asked for, and a spawn still on its
+            // way ends itself.
+            let generation = g.generation;
+            g.generation += 1;
             match g.child.take() {
-                Some(c) => c,
+                Some(child) => {
+                    g.stopping = true;
+                    (child, generation)
+                }
                 None => {
                     g.state = EngineState::Stopped;
                     g.started_at = None;
                     g.first_exit_at = None;
                     g.restart_count = 0;
-                    return Ok(());
+                    return true;
                 }
             }
         };
 
-        let _ = child.kill();
+        let exited = || self.inner.lock().unwrap().exited >= generation;
+        let pid = child.pid();
+        let gone = end_process(
+            || ask_to_shut_down(pid),
+            exited,
+            || child.kill().is_ok(),
+            SHUTDOWN_GRACE,
+        );
 
         let mut g = self.inner.lock().unwrap();
+        g.stopping = false;
         g.child_pid = None;
         g.started_at = None;
         g.state = EngineState::Stopped;
         g.restart_count = 0;
         drop(g);
         self.emit_state();
-        Ok(())
+        gone
     }
 
-    /// Stop the engine and wait until its process has exited, so its
-    /// binary can be replaced: `stop()` only asks for the kill, and
-    /// Windows keeps the file locked until the process is gone. `false`
-    /// when it was still there after `timeout`. An adopted engine isn't
-    /// ours to stop and isn't waited for.
-    pub async fn stop_and_wait(&self, timeout: Duration) -> bool {
-        let (had_child, exits) = {
-            let g = self.inner.lock().unwrap();
-            (g.child.is_some(), g.exits)
-        };
-        let _ = self.stop();
-        if !had_child {
-            return true;
-        }
-        let deadline = Instant::now() + timeout;
-        while self.inner.lock().unwrap().exits == exits {
-            if Instant::now() >= deadline {
-                return false;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        true
+    /// Stop the engine without blocking the caller's thread, and wait until
+    /// its process has exited, so its binary can be replaced or another
+    /// engine started. `false` when it was still there after `timeout`. An
+    /// adopted engine isn't ours to stop and isn't waited for.
+    pub async fn stop_and_wait(self: &Arc<Self>, timeout: Duration) -> bool {
+        let sup = self.clone();
+        let stopped = tokio::task::spawn_blocking(move || sup.stop());
+        matches!(tokio::time::timeout(timeout, stopped).await, Ok(Ok(true)))
     }
 
-    /// Restart: stop + start. Sync — mirrors `start()`. For adopted
-    /// engines the `stop()` is a no-op (no kill), and `start()`
-    /// re-probes; if the foreign daemon died in between, the
-    /// supervisor demotes to `Stopped` and spawns a fresh sidecar.
-    pub fn restart(&self) -> Result<u32> {
-        let _ = self.stop();
+    /// Stop the engine as the app quits. Blocks for `EXIT_LIMIT` at most,
+    /// and starts nothing afterwards.
+    pub fn stop_for_exit(self: &Arc<Self>) {
+        self.inner.lock().unwrap().closing = true;
+        let sup = self.clone();
+        let (done, stopped) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            sup.stop();
+            let _ = done.send(());
+        });
+        let _ = stopped.recv_timeout(EXIT_LIMIT);
+    }
+
+    /// Restart: stop + start. For adopted engines the stop is a no-op
+    /// (nothing is ended), and `start()` re-probes; if the foreign daemon
+    /// died in between, the supervisor demotes to `Stopped` and spawns a
+    /// fresh sidecar.
+    pub async fn restart(self: &Arc<Self>) -> Result<u32> {
+        self.stop_and_wait(RESTART_STOP_TIMEOUT).await;
         self.start()
     }
 
-    /// Snapshot for the diagnostics panel.
+    /// The current [`Diagnostics`].
     pub fn diagnostics(&self) -> Diagnostics {
         let g = self.inner.lock().unwrap();
         let uptime_secs = g.started_at.map(|t| t.elapsed().as_secs()).unwrap_or(0);
@@ -658,8 +808,7 @@ impl Supervisor {
             g.adopted_mode.clone()
         } else {
             // Owned engines are by definition sidecar-mode. Report
-            // it consistently so the diagnostics panel can show
-            // "sidecar" without a special case.
+            // it consistently, without a special case.
             Some("sidecar".to_string())
         };
         Diagnostics {
@@ -716,9 +865,61 @@ static APP_HANDLE: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 // Background event loop
 // ─────────────────────────────────────────────────────────────────────
 
+/// End a process: `ask` it to finish (`false` when it can't be asked), wait
+/// up to `grace` until it has `exited`, then `kill` it, which also waits for
+/// the exit of one that is already on its way out. Whether it is gone.
+fn end_process(
+    ask: impl FnOnce() -> bool,
+    exited: impl Fn() -> bool,
+    kill: impl FnOnce() -> bool,
+    grace: Duration,
+) -> bool {
+    if ask() {
+        let deadline = Instant::now() + grace;
+        while !exited() && Instant::now() < deadline {
+            std::thread::sleep(EXIT_POLL_INTERVAL);
+        }
+    }
+    kill() || exited()
+}
+
+/// Ask the engine running as process `pid` to shut down over IPC. `false`
+/// when the engine on the socket is not that process: it is still starting,
+/// or another engine holds the socket, which is not ours to stop.
+fn ask_to_shut_down(pid: u32) -> bool {
+    if !engine_listens_as(pid, &crate::home::run_dir()) {
+        return false;
+    }
+    // On a thread and runtime of its own, as in the Windows `sync_probe`,
+    // and not waited for: the caller watches the process instead.
+    std::thread::spawn(|| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build();
+        if let Ok(rt) = rt {
+            rt.block_on(async {
+                if let Ok(client) = IpcClient::new().await {
+                    let _ = client.shutdown().await;
+                }
+            });
+        }
+    });
+    true
+}
+
+/// Whether process `pid` is the engine listening for `run_dir`: an engine
+/// writes its own PID to `daemon.pid` there once it holds the socket (or
+/// the Windows pipe), in either mode.
+fn engine_listens_as(pid: u32, run_dir: &std::path::Path) -> bool {
+    std::fs::read_to_string(run_dir.join("daemon.pid"))
+        .is_ok_and(|text| text.trim().parse() == Ok(pid))
+}
+
+/// Follow the process of spawn `generation` until it exits.
 async fn drive_events(
     inner: Arc<Mutex<Inner>>,
     app: AppHandle,
+    generation: u64,
     mut rx: tauri::async_runtime::Receiver<CommandEvent>,
 ) {
     while let Some(event) = rx.recv().await {
@@ -728,7 +929,7 @@ async fn drive_events(
                 if line.is_empty() {
                     continue;
                 }
-                handle_stderr_line(&inner, &app, &line);
+                handle_stderr_line(&inner, &app, generation, &line);
             }
             CommandEvent::Stdout(bytes) => {
                 let line = String::from_utf8_lossy(&bytes).trim_end().to_string();
@@ -743,7 +944,7 @@ async fn drive_events(
                 push_log_inner(&mut g, format!("[supervisor] stream error: {msg}"));
             }
             CommandEvent::Terminated(payload) => {
-                handle_terminated(&inner, &app, payload).await;
+                handle_terminated(&inner, &app, generation, payload).await;
                 break;
             }
             _ => {}
@@ -751,19 +952,22 @@ async fn drive_events(
     }
 }
 
-fn handle_stderr_line(inner: &Arc<Mutex<Inner>>, app: &AppHandle, line: &str) {
+fn handle_stderr_line(inner: &Arc<Mutex<Inner>>, app: &AppHandle, generation: u64, line: &str) {
     push_log(inner, line);
 
     // Parse `PEKO_VERSION=x.y.z` (runtime writes this as the FIRST
     // line of stderr in sidecar mode; see ADR-043 §2.3).
     if let Some(version) = parse_peko_version(line) {
         let mut g = inner.lock().unwrap();
+        if g.generation != generation {
+            return;
+        }
         g.version = Some(version.clone());
         // Promote Starting → Running the first time we see a version.
         // The crash counters stay: the runtime prints its version before
         // it loads anything (vault, identity, pekos), so a daemon that
         // dies while loading must still count toward giving up. They
-        // reset in `handle_terminated` once a run has lasted.
+        // reset in `Inner::on_exit` once a run has lasted.
         if matches!(g.state, EngineState::Starting) {
             let pid = g.child_pid.unwrap_or(0);
             g.state = EngineState::Running {
@@ -819,7 +1023,12 @@ fn handle_stderr_line(inner: &Arc<Mutex<Inner>>, app: &AppHandle, line: &str) {
     }
 }
 
-async fn handle_terminated(inner: &Arc<Mutex<Inner>>, app: &AppHandle, payload: TerminatedPayload) {
+async fn handle_terminated(
+    inner: &Arc<Mutex<Inner>>,
+    app: &AppHandle,
+    generation: u64,
+    payload: TerminatedPayload,
+) {
     let exit_code = payload.code;
     let signal = payload.signal;
     let msg = match (exit_code, signal) {
@@ -829,91 +1038,32 @@ async fn handle_terminated(inner: &Arc<Mutex<Inner>>, app: &AppHandle, payload: 
         (None, None) => "engine terminated".to_string(),
     };
 
-    // Phase 1: read state and decide the next action while holding
-    // the lock. Drop the guard before any await.
-    enum Action {
-        Stopped,
-        Restart,
-        GiveUp,
-    }
-    let action = {
+    // Decide while holding the lock; the guard is gone before any await.
+    let next = {
         let mut g = inner.lock().unwrap();
-        g.exits += 1;
-        push_log_inner(&mut g, format!("[supervisor] {msg}"));
-
-        let was_running = matches!(g.state, EngineState::Running { .. } | EngineState::Starting);
-        // A run that outlasted the give-up window was a healthy one: its
-        // exit gets a fresh restart. One that died sooner (say, while
-        // loading the vault) counts toward giving up.
-        if g.started_at
-            .is_some_and(|t| t.elapsed() >= RESTART_GIVEUP_WINDOW)
-        {
-            g.first_exit_at = None;
-            g.restart_count = 0;
-        }
-        if was_running {
+        let next = g.on_exit(generation, &msg);
+        if next != AfterExit::Nothing {
             // Nobody asked it to stop: say so in a crash report (exit
             // code, signal and version only; pekohub ADR-014).
             crate::telemetry::report_engine_exit(exit_code, signal, g.version.as_deref());
         }
-        if !was_running {
-            g.state = EngineState::Stopped;
-            g.child = None;
-            g.child_pid = None;
-            Action::Stopped
-        } else {
-            let now = Instant::now();
-            let within_giveup = g
-                .first_exit_at
-                .map(|t| now.duration_since(t) < RESTART_GIVEUP_WINDOW)
-                .unwrap_or(false);
-
-            if g.restart_count < MAX_RESTART_ATTEMPTS && !within_giveup {
-                g.first_exit_at = Some(now);
-                g.restart_count += 1;
-                g.state = EngineState::Restarting {
-                    attempt: g.restart_count,
-                };
-                g.child = None;
-                g.child_pid = None;
-                Action::Restart
-            } else {
-                // Say why, in the daemon's own words when it gave any.
-                let message = match last_daemon_error(&g.log_ring) {
-                    Some(reason) => format!("engine keeps stopping ({msg}): {reason}"),
-                    None => format!("engine keeps stopping ({msg})"),
-                };
-                g.state = EngineState::Failed { message };
-                g.last_error = Some(msg.clone());
-                g.child = None;
-                g.child_pid = None;
-                Action::GiveUp
-            }
-        }
+        next
     };
 
-    match action {
-        Action::Stopped | Action::GiveUp => {
+    match next {
+        AfterExit::Nothing => {}
+        AfterExit::GiveUp => {
             emit_state_change(app);
         }
-        Action::Restart => {
+        AfterExit::Restart => {
             emit_state_change(app);
-            // `sup.start()` is sync (see the doc comment on
+            // `start_as()` is sync (see the doc comment on
             // `start()` for the Send-cycle rationale), so the
             // restart fits naturally back into this async branch —
             // a sleep, then a sync call that re-spawns the sidecar
-            // and a fresh reader task.
+            // and a fresh reader task. A failure is in the state.
             tokio::time::sleep(RESTART_BACKOFF).await;
-            let sup = get(app);
-            if let Err(e) = sup.start() {
-                let mut g = inner.lock().unwrap();
-                g.state = EngineState::Failed {
-                    message: format!("restart failed: {e}"),
-                };
-                g.last_error = Some(e.to_string());
-                drop(g);
-                emit_state_change(app);
-            }
+            let _ = get(app).start_as(Caller::RestartTask);
         }
     }
 }
@@ -953,11 +1103,6 @@ fn push_log_inner(g: &mut Inner, line: String) {
     }
     g.log_ring.push_back(line);
 }
-
-// (the `child_alive` helper from the previous draft was removed when
-// we switched to kill+detach in `stop()`. The reader task owns the
-// Receiver<CommandEvent> and observes Terminated, which is the
-// authoritative signal that the child has exited.)
 
 // ─────────────────────────────────────────────────────────────────────
 // Free helpers — paths and version parsing
@@ -1203,6 +1348,162 @@ mod tests {
         );
     }
 
+    fn running(pid: u32) -> EngineState {
+        EngineState::Running {
+            pid,
+            version: "1.0.0".into(),
+            uptime_secs: 0,
+        }
+    }
+
+    #[test]
+    fn a_restart_after_a_crash_spawns_and_other_callers_wait_for_it() {
+        let mut g = Inner::new();
+        let first = g.claim();
+        g.child_pid = Some(7);
+        assert_eq!(g.on_exit(first, "killed"), AfterExit::Restart);
+        assert_eq!(g.state, EngineState::Restarting { attempt: 1 });
+        // A caller that comes during the pause leaves it to the restart.
+        assert_eq!(g.nothing_to_spawn(Caller::Anyone), Some(0));
+        assert_eq!(g.nothing_to_spawn(Caller::RestartTask), None);
+
+        // The restarted engine dies at once too: enough.
+        let second = g.claim();
+        assert_eq!(g.state, EngineState::Starting);
+        assert_eq!(g.on_exit(second, "killed"), AfterExit::GiveUp);
+        assert!(matches!(g.state, EngineState::Failed { .. }));
+    }
+
+    /// Whoever stopped or started the engine during the pause has decided.
+    #[test]
+    fn a_restart_whose_turn_has_passed_spawns_nothing() {
+        let mut g = Inner::new();
+        assert_eq!(g.nothing_to_spawn(Caller::RestartTask), Some(0));
+        g.state = EngineState::Starting;
+        assert_eq!(g.nothing_to_spawn(Caller::RestartTask), Some(0));
+        g.state = running(7);
+        assert_eq!(g.nothing_to_spawn(Caller::RestartTask), Some(7));
+    }
+
+    #[test]
+    fn only_one_caller_spawns() {
+        let mut g = Inner::new();
+        assert_eq!(g.nothing_to_spawn(Caller::Anyone), None);
+        g.claim();
+        assert_eq!(g.nothing_to_spawn(Caller::Anyone), Some(0));
+        g.child_pid = Some(7);
+        g.state = running(7);
+        assert_eq!(g.nothing_to_spawn(Caller::Anyone), Some(7));
+        // One that isn't ours is looked for again.
+        g.adopted = true;
+        assert_eq!(g.nothing_to_spawn(Caller::Anyone), None);
+    }
+
+    #[test]
+    fn nothing_is_spawned_while_an_engine_stops_or_the_app_quits() {
+        let mut g = Inner::new();
+        g.child_pid = Some(7);
+        g.stopping = true;
+        assert_eq!(g.nothing_to_spawn(Caller::Anyone), Some(7));
+        g.child_pid = None;
+        g.stopping = false;
+        g.closing = true;
+        assert_eq!(g.nothing_to_spawn(Caller::Anyone), Some(0));
+        g.state = EngineState::Restarting { attempt: 1 };
+        assert_eq!(g.nothing_to_spawn(Caller::RestartTask), Some(0));
+    }
+
+    /// The exit of a replaced engine is reported late, once its pipes are
+    /// drained; the new one keeps running.
+    #[test]
+    fn the_exit_of_a_replaced_engine_leaves_the_new_one_alone() {
+        let mut g = Inner::new();
+        let old = g.claim();
+        g.child_pid = Some(7);
+        let new = g.claim();
+        g.child_pid = Some(8);
+        g.state = running(8);
+
+        assert_eq!(g.on_exit(old, "killed"), AfterExit::Nothing);
+        assert_eq!(g.state, running(8));
+        assert_eq!(g.child_pid, Some(8));
+        assert_eq!(g.exited, old);
+
+        assert_eq!(g.on_exit(new, "killed"), AfterExit::Restart);
+    }
+
+    #[test]
+    fn a_failed_spawn_says_why_and_can_be_tried_again() {
+        let mut g = Inner::new();
+        let generation = g.claim();
+        let error = SupervisorError::Spawn("no such file".into());
+        assert!(g.spawn_failed(generation, &error));
+        assert_eq!(
+            g.state,
+            EngineState::Failed {
+                message: "spawn failed: no such file".into()
+            }
+        );
+        assert_eq!(g.last_error.as_deref(), Some("spawn failed: no such file"));
+        assert_eq!(g.nothing_to_spawn(Caller::Anyone), None);
+
+        // Not when another spawn has the slot by then.
+        let late = g.claim();
+        g.claim();
+        assert!(!g.spawn_failed(late, &error));
+        assert_eq!(g.state, EngineState::Starting);
+    }
+
+    #[test]
+    fn an_engine_that_finishes_in_time_is_waited_for() {
+        let polls = std::cell::Cell::new(0);
+        let gone = end_process(
+            || true,
+            || {
+                polls.set(polls.get() + 1);
+                polls.get() == 3
+            },
+            || {
+                assert_eq!(polls.get(), 3, "killed before it had finished");
+                true
+            },
+            Duration::from_secs(60),
+        );
+        assert!(gone);
+    }
+
+    #[test]
+    fn an_engine_that_does_not_finish_is_killed_after_the_grace() {
+        let grace = Duration::from_millis(60);
+        let started = Instant::now();
+        assert!(end_process(|| true, || false, || true, grace));
+        assert!(started.elapsed() >= grace);
+
+        // One that can't be asked isn't waited for.
+        let started = Instant::now();
+        assert!(end_process(
+            || false,
+            || false,
+            || true,
+            Duration::from_secs(60)
+        ));
+        assert!(started.elapsed() < Duration::from_secs(30));
+
+        assert!(!end_process(|| false, || false, || false, grace));
+    }
+
+    /// Only the engine this app started is asked to shut down: the one on
+    /// the socket may be another's.
+    #[test]
+    fn an_engine_is_asked_only_when_the_socket_is_its_own() {
+        let run = tempfile::tempdir().unwrap();
+        assert!(!engine_listens_as(7, run.path()), "still starting");
+        std::fs::write(run.path().join("daemon.pid"), "8").unwrap();
+        assert!(!engine_listens_as(7, run.path()), "another engine");
+        std::fs::write(run.path().join("daemon.pid"), "7\n").unwrap();
+        assert!(engine_listens_as(7, run.path()));
+    }
+
     #[test]
     fn engine_state_serialization_roundtrip() {
         let s = EngineState::Running {
@@ -1303,24 +1604,7 @@ mod tests {
 
     #[test]
     fn log_ring_caps_at_capacity() {
-        let mut g = Inner {
-            child: None,
-            child_pid: None,
-            state: EngineState::Stopped,
-            version: None,
-            expected_version: None,
-            started_at: None,
-            first_exit_at: None,
-            restart_count: 0,
-            last_error: None,
-            log_ring: VecDeque::with_capacity(LOG_RING_CAPACITY),
-            adopted: false,
-            adopted_mode: None,
-            adopted_pid: None,
-            adopted_lockfile: None,
-            liveness_handle: None,
-            exits: 0,
-        };
+        let mut g = Inner::new();
         for i in 0..(LOG_RING_CAPACITY + 50) {
             push_log_inner(&mut g, format!("line {i}"));
         }

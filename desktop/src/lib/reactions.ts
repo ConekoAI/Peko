@@ -40,11 +40,6 @@ interface PostLike {
   react?: ReactOp | null;
 }
 
-/** Whether `event` is a message, not a reaction (D2). */
-export function isMessage(event: PostLike): boolean {
-  return event.kind === "posted" && !event.react;
-}
-
 /** The reactions on each message of `events`, by `msg_id`. */
 export function foldReactions(events: PostLike[]): Map<string, Reaction[]> {
   const reactionIds = new Set<string>();

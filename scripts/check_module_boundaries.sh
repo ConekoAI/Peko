@@ -6,8 +6,7 @@
 # 1. src/extensions/framework/ must NOT import from concrete extension types
 #    (src/extensions/<type>/ where <type> != framework).
 # 2. src/extensions/<type>/ should NOT import from src/extensions/<other_type>/.
-# 3. src/extensions/framework/core/ must NOT import from src/daemon/ or src/tools/
-#    (except tools::core, the established one-way dep).
+# 3. src/extensions/framework/core/ must NOT import from src/daemon/ or src/tools/.
 # 4. src/commands/ should NOT import from low-level persistence/packaging modules
 #    (hard gate).
 # 5. src/extensions/framework/ must NOT import from src/agents/, src/tunnel/, or
@@ -19,6 +18,9 @@
 #    exposure/status/transport enums; tunnel converts at the edge via From).
 # 9. src/tunnel/ must NOT import from src/daemon/ in production code (the
 #    dispatcher reaches the daemon through the TunnelHost port).
+# 10. src/ipc/handlers/ modules must NOT import each other.
+#
+# Edges between crates are checked by check_workspace_deps.py.
 
 set -e
 
@@ -28,9 +30,35 @@ EXIT_CODE=0
 
 EXTENSION_TYPES=(role mcp skill)
 
-# Phase 0.Z-B: core implementation moved under peko-rs/core/src/.
-# All rule paths below resolve against this root (repo-relative).
+# The rules name paths under this root as `src/...`.
 CORE_SRC="peko-rs/core/src"
+CLI_COMMANDS="peko-rs/cli/src/commands"
+
+# A rule over a folder that has moved would find nothing and pass.
+for dir in "$CORE_SRC"/extensions/framework/core "${EXTENSION_TYPES[@]/#/$CORE_SRC/extensions/}" \
+    "$CORE_SRC"/{agents,principal,tunnel,ipc/handlers} "$CLI_COMMANDS"; do
+    if [ ! -d "$dir" ]; then
+        echo "❌ $dir does not exist: update the rules in this script"
+        exit 1
+    fi
+done
+
+# Prints a Rust file with its inline test modules blanked, so line numbers
+# still match. A test module starts at column 0 (`mod tests {`) and ends at
+# the next `}` there, as rustfmt writes it.
+without_test_modules() {
+    awk '/^(pub(\([a-z]+\))? )?mod [a-z_]*tests \{/ { skip = 1 }
+         skip { print ""; if (/^\}/) skip = 0; next }
+         { print }' "$1"
+}
+
+# Files that are only compiled for tests.
+is_test_file() {
+    case "$1" in
+        */tests/* | */tests.rs | *_tests.rs | "$CORE_SRC"/tunnel/contract.rs) return 0 ;;
+        *) return 1 ;;
+    esac
+}
 
 # ---------------------------------------------------------------------------
 # Whether Rule 4 (commands -> persistence/packaging) is a hard gate.
@@ -107,10 +135,6 @@ echo ""
 RULE2_FAILED=0
 
 for type_dir in "${EXTENSION_TYPES[@]}"; do
-    if [ ! -d "$CORE_SRC/extensions/$type_dir" ]; then
-        continue
-    fi
-
     for other_type in "${EXTENSION_TYPES[@]}"; do
         if [ "$type_dir" = "$other_type" ]; then
             continue
@@ -142,16 +166,17 @@ echo ""
 
 # -----------------------------------------------------------------------------
 # Rule 3: src/extensions/framework/core/ must NOT import from src/daemon/ or src/tools/
-#        (tools::core is the one allowed one-way dep)
 # -----------------------------------------------------------------------------
-echo "Rule 3: src/extensions/framework/core/ must NOT import from src/daemon/ or src/tools/ (except tools::core)"
+echo "Rule 3: src/extensions/framework/core/ must NOT import from src/daemon/ or src/tools/"
 echo ""
 
 VIOLATIONS_3A=$(grep -r "crate::daemon::" "$CORE_SRC/extensions/framework/core/" --include="*.rs" 2>/dev/null || true)
-VIOLATIONS_3B=$(grep -rE "crate::tools::(builtin|registry|factory)" "$CORE_SRC/extensions/framework/core/" --include="*.rs" 2>/dev/null || true)
+VIOLATIONS_3B=$(grep -r "crate::tools::" "$CORE_SRC/extensions/framework/core/" --include="*.rs" 2>/dev/null \
+    | grep -vE ':[[:space:]]*//' \
+    || true)
 
 if [ -n "$VIOLATIONS_3A" ] || [ -n "$VIOLATIONS_3B" ]; then
-    echo "  ❌ FAIL: src/extensions/framework/core/ imports from forbidden modules (daemon, tools::builtin, tools::registry, tools::factory)"
+    echo "  ❌ FAIL: src/extensions/framework/core/ imports from daemon or tools"
     echo ""
     if [ -n "$VIOLATIONS_3A" ]; then
         echo "$VIOLATIONS_3A" | while read -r line; do
@@ -172,7 +197,6 @@ echo ""
 
 # -----------------------------------------------------------------------------
 # Rule 4: peko-rs/cli/src/commands/ should NOT import from low-level persistence/packaging
-# (Phase 0.Z-B: commands/ moved out of root `src/` into `peko-rs/cli/src/commands/`).
 # -----------------------------------------------------------------------------
 if [ "$RULE4_HARD_GATE" -eq 1 ]; then
     echo "Rule 4: peko-rs/cli/src/commands/ must NOT import from persistence/packaging modules (hard gate)"
@@ -181,18 +205,13 @@ else
 fi
 echo ""
 
-# Patterns considered low-level persistence/packaging from the command layer.
-# The command layer should delegate to services instead.
-# Phase 0.Z-B: the `crate::` prefix in source paths now resolves to the
-# `peko-cli` crate, but core-internal modules (registry/packaging,
-# identity/storage, session/jsonl, session/metadata_controller) live in
-# the `peko_core` lib. The grep targets `peko_core::` for these.
+# Patterns considered low-level persistence/packaging from the command layer,
+# which should go through services instead. Only `use` lines count:
+# principal.rs names packaging's ExecutableInventory inline to print it.
 PERSISTENCE_PATTERNS=(
     "peko_core::registry::packaging::"
-    "peko_core::common::services::config_authority::"
-    "peko_core::identity::storage::"
-    "peko_core::session::jsonl::"
-    "peko_core::session::metadata_controller::"
+    "peko_identity::storage::"
+    "peko_session::(jsonl|metadata_controller)::"
 )
 
 RULE4_FAILED=0
@@ -200,7 +219,7 @@ RULE4_FAILED=0
 for pattern in "${PERSISTENCE_PATTERNS[@]}"; do
     # Convert pattern prefix to a grep-safe regex fragment
     regex_pattern="^.*use ${pattern}"
-    VIOLATIONS_4=$(grep -rE "$regex_pattern" peko-rs/cli/src/commands/ --include="*.rs" 2>/dev/null || true)
+    VIOLATIONS_4=$(grep -rE "$regex_pattern" "$CLI_COMMANDS/" --include="*.rs" 2>/dev/null || true)
 
     if [ -n "$VIOLATIONS_4" ]; then
         if [ "$RULE4_FAILED" -eq 0 ]; then
@@ -301,9 +320,7 @@ echo ""
 # Rule 8: src/principal/ must NOT import from src/tunnel/. The principal owns
 #         its own exposure/status/transport enums; the tunnel converts to its
 #         wire types at the edge via `From`. Doc-comment links are excluded.
-#         Test code (cfg(test) mods and src/principal/tests/ submodules) is
-#         allowed to cross-import because it sets up cross-module fixtures —
-#         the production main module above must remain clean.
+#         Test code may cross-import: it sets up cross-module fixtures.
 # -----------------------------------------------------------------------------
 echo "Rule 8: src/principal/ must NOT import from src/tunnel/"
 echo ""
@@ -312,21 +329,13 @@ RULE8_FAILED=0
 VIOLATIONS_8=""
 
 for f in $(find "$CORE_SRC/principal" -name '*.rs'); do
-    case "$f" in
-        "$CORE_SRC"/principal/tests/*) continue ;;   # test code is allowed to cross-import
-        *)
-            hits=$(awk '
-                /^[[:space:]]*#\[cfg\(test\)\]/ { keep=0 }
-                /^[[:space:]]*mod tests \{/     { keep=0 }
-                keep { print }
-            ' "$f" | grep -nE "crate::tunnel" | grep -vE '^[0-9]+:[[:space:]]*//' | sed "s|^|$f:|" || true)
-            if [ -n "$hits" ]; then
-                RULE8_FAILED=1
-                VIOLATIONS_8="${VIOLATIONS_8}${hits}
+    is_test_file "$f" && continue
+    hits=$(without_test_modules "$f" | grep -nE "crate::tunnel" | grep -vE '^[0-9]+:[[:space:]]*//' | sed "s|^|$f:|" || true)
+    if [ -n "$hits" ]; then
+        RULE8_FAILED=1
+        VIOLATIONS_8="${VIOLATIONS_8}${hits}
 "
-            fi
-            ;;
-    esac
+    fi
 done
 
 if [ "$RULE8_FAILED" -ne 0 ]; then
@@ -346,9 +355,8 @@ echo ""
 # -----------------------------------------------------------------------------
 # Rule 9: src/tunnel/ must NOT import from src/daemon/ in production code. The
 #         dispatcher reaches daemon services through the `TunnelHost` port;
-#         AppState is the only implementor. Test modules (which construct an
-#         AppState fixture) are stripped before checking; doc-comment mentions
-#         are ignored.
+#         AppState is the only implementor. Test code, which constructs an
+#         AppState fixture, and comments are left out.
 # -----------------------------------------------------------------------------
 echo "Rule 9: src/tunnel/ must NOT import from src/daemon/ (production code)"
 echo ""
@@ -357,11 +365,8 @@ RULE9_FAILED=0
 VIOLATIONS_9=""
 
 for f in $(find "$CORE_SRC/tunnel" -name '*.rs'); do
-    hits=$(awk '
-        /^[[:space:]]*#\[cfg\(test\)\]/ { keep=0 }
-        /^[[:space:]]*mod tests \{/     { keep=0 }
-        keep { print }
-    ' "$f" | grep -nE "crate::daemon" | grep -vE '^[0-9]+:[[:space:]]*//' | sed "s|^|$f:|" || true)
+    is_test_file "$f" && continue
+    hits=$(without_test_modules "$f" | grep -nE "crate::daemon" | grep -vE '^[0-9]+:[[:space:]]*//' | sed "s|^|$f:|" || true)
     if [ -n "$hits" ]; then
         RULE9_FAILED=1
         VIOLATIONS_9="${VIOLATIONS_9}${hits}
@@ -423,29 +428,6 @@ fi
 echo ""
 
 # -----------------------------------------------------------------------------
-# Rule 11: src/providers/ must not import engine implementation types. Provider
-#          implementations depend on the neutral event/API crates; the agentic
-#          engine consumes provider output, never the reverse.
-# -----------------------------------------------------------------------------
-echo "Rule 11: src/providers/ must NOT import from src/engine/"
-echo ""
-
-VIOLATIONS_11=$(grep -rE "crate::engine::" "$CORE_SRC/providers/" --include="*.rs" 2>/dev/null || true)
-
-if [ -n "$VIOLATIONS_11" ]; then
-    echo "  ❌ FAIL: src/providers/ imports from src/engine/"
-    echo ""
-    echo "$VIOLATIONS_11" | while read -r line; do
-        echo "     $line"
-    done
-    echo ""
-    EXIT_CODE=1
-else
-    echo "  ✓ PASS: No provider -> engine imports"
-fi
-echo ""
-
-# -----------------------------------------------------------------------------
 # Summary
 # -----------------------------------------------------------------------------
 echo "=========================================="
@@ -464,7 +446,7 @@ else
     echo "Fix guidance:"
     echo "  - Framework code (src/extensions/framework/) must not depend on concrete extension types"
     echo "  - Extension types should depend on the framework, not each other"
-    echo "  - src/extensions/framework/core/ must not depend on daemon/ or tools/ (except tools::core)"
+    echo "  - src/extensions/framework/core/ must not depend on daemon/ or tools/"
     echo "  - Commands should delegate persistence/packaging work to services"
     echo "  - src/extensions/framework/ must not depend on agents/, tunnel/, or daemon/"
     echo "  - src/extensions/framework/ must not depend on principal/"
@@ -472,7 +454,6 @@ else
     echo "  - src/principal/ must not depend on tunnel/ (edge converts via From)"
     echo "  - src/tunnel/ must not depend on daemon/ in production code (use the TunnelHost port)"
     echo "  - src/ipc/handlers/ modules must not import each other (each domain is independent)"
-    echo "  - src/providers/ must not depend on engine implementation types (use neutral provider/event contracts)"
 fi
 
 exit $EXIT_CODE

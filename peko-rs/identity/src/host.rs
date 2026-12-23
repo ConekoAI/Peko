@@ -66,8 +66,7 @@ pub trait IdentityDataDir: Send + Sync + 'static {
     fn default_data_dir(&self) -> PathBuf;
 }
 
-/// Identity-namespace vault credential, returned by [`IdentityVault::list_identity_credentials`]
-/// and [`IdentityVault::get_identity_credential`].
+/// Identity-namespace vault credential, returned by [`IdentityVault::list_identity_credentials`].
 ///
 /// Subset of `crate::common::vault::Credential` — only the fields the
 /// runtime-identity reconstruction needs. The trait port avoids
@@ -97,9 +96,6 @@ pub trait IdentityVault: Send + Sync + 'static {
     /// List identity-namespace credentials (`namespace == "identity"`).
     /// Filters out non-identity credentials so callers don't have to.
     fn list_identity_credentials(&self) -> Vec<IdentityCredential>;
-
-    /// Look up a single credential by id. Returns `None` for unknown ids.
-    fn get_identity_credential(&self, id: &str) -> Option<IdentityCredential>;
 
     /// Store the runtime-identity private key under `key_id` with the
     /// given `algorithm` tag (e.g. `"ed25519-raw-base64"`). The key
@@ -144,8 +140,7 @@ pub fn identity_credential_from_raw(
     }
 }
 
-/// Path helper used by `KeyStorage::default_storage_path` to mirror the
-/// pre-Phase-3 behavior of `default_data_dir().join("identities")`.
+/// Path helper used by `KeyStorage::new`: `default_data_dir().join("identities")`.
 ///
 /// Convenience free function so the trait method doesn't need to be
 /// called separately for the `identities` subdirectory.

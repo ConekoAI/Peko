@@ -116,7 +116,7 @@ impl DaemonProcessService {
     ///
     /// Stale lockfiles (PID present but not running, or unparseable
     /// contents) are cleaned up as a side-effect, matching
-    /// `read_pid_for`'s behaviour. This keeps callers from accidentally
+    /// `read_pid`'s behaviour. This keeps callers from accidentally
     /// chaining into `spawn_daemon_with` with a stale lockfile still on
     /// disk.
     #[must_use]
@@ -139,19 +139,9 @@ impl DaemonProcessService {
         }
     }
 
-    /// Read the PID from the PID file if it exists and the process is running
+    /// Read the PID from the default-mode PID file if it exists and the process is running
     pub fn read_pid(&self) -> Option<u32> {
-        // Default-mode read; sidecar-mode reads happen via `read_pid_sidecar`.
-        self.read_pid_for(false)
-    }
-
-    /// Read the PID from the sidecar lockfile if it exists and the process is running.
-    pub fn read_pid_sidecar(&self) -> Option<u32> {
-        self.read_pid_for(true)
-    }
-
-    fn read_pid_for(&self, sidecar_mode: bool) -> Option<u32> {
-        let path = self.pid_file_path(sidecar_mode);
+        let path = self.pid_file_path(false);
         if !path.exists() {
             return None;
         }
@@ -191,11 +181,6 @@ impl DaemonProcessService {
     /// Remove the PID file and associated lock file (default engine mode).
     pub fn remove_pid_file(&self) {
         self.remove_pid_file_for(false);
-    }
-
-    /// Remove the sidecar lockfile.
-    pub fn remove_sidecar_lock_file(&self) {
-        self.remove_pid_file_for(true);
     }
 
     fn remove_pid_file_for(&self, sidecar_mode: bool) {
@@ -1075,7 +1060,7 @@ mod tests {
 
         assert!(service.is_sidecar_lock_held());
 
-        service.remove_sidecar_lock_file();
+        service.remove_pid_file_for(true);
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 

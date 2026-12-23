@@ -9,8 +9,6 @@
 //! files on disk (fallback). Legacy plaintext identities are auto-migrated
 //! on first load.
 
-use std::sync::Arc;
-
 use anyhow::{Context, Result};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
@@ -120,12 +118,6 @@ impl KeyStorage {
         Self::with_path_and_passphrase(base_path, env_passphrase)
     }
 
-    /// Create new key storage using the platform default data directory
-    /// (Arc form for daemon/host ownership).
-    pub fn new_with_arc(data_dir: Arc<dyn IdentityDataDir>) -> Result<Self> {
-        Self::new(data_dir.as_ref())
-    }
-
     /// Create new key storage with custom path
     ///
     /// Checks `PEKO_IDENTITY_PASSPHRASE`/`PEKO_MASTER_PASSPHRASE` for
@@ -168,11 +160,6 @@ impl KeyStorage {
             base_path,
             test_passphrase: Some(passphrase),
         })
-    }
-
-    /// Get the default storage path for the platform via the trait port.
-    pub fn default_storage_path(data_dir: &dyn IdentityDataDir) -> PathBuf {
-        identities_dir(&data_dir.default_data_dir())
     }
 
     /// Generate and store a new identity
@@ -402,34 +389,6 @@ impl KeyStorage {
             document,
             keypair: Some(keypair),
         })
-    }
-
-    /// List all stored identities
-    pub fn list_identities(&self) -> Result<Vec<String>> {
-        let mut dids = Vec::new();
-
-        for entry in fs::read_dir(&self.base_path)? {
-            let entry = entry?;
-            let path = entry.path();
-
-            if path.extension().is_some_and(|ext| ext == "json") {
-                match fs::read_to_string(&path) {
-                    Ok(json) => {
-                        // Try modern format
-                        if let Ok(stored) = serde_json::from_str::<StoredIdentity>(&json) {
-                            dids.push(stored.did);
-                        } else if let Ok(legacy) =
-                            serde_json::from_str::<LegacyStoredIdentity>(&json)
-                        {
-                            dids.push(legacy.did);
-                        }
-                    }
-                    Err(e) => warn!("Failed to read {:?}: {}", path, e),
-                }
-            }
-        }
-
-        Ok(dids)
     }
 
     /// Check if an identity exists
@@ -783,22 +742,6 @@ mod tests {
             storage.resolve_name_alias("root").as_deref(),
             Some(original_did.as_str())
         );
-    }
-
-    #[test]
-    fn test_list_identities() {
-        let temp_dir = TempDir::new().unwrap();
-        let passphrase = SecretString::new("test-passphrase".into());
-        let storage =
-            KeyStorage::with_passphrase(temp_dir.path().to_path_buf(), passphrase).unwrap();
-
-        storage.generate_identity(DIDScope::Public, None).unwrap();
-        storage
-            .generate_identity(DIDScope::Local, Some("acme"))
-            .unwrap();
-
-        let list = storage.list_identities().unwrap();
-        assert_eq!(list.len(), 2);
     }
 
     #[test]

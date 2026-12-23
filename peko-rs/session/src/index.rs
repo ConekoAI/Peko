@@ -257,18 +257,6 @@ impl SessionEntry {
             .as_millis() as u64;
     }
 
-    /// Record token usage for the most recent assistant message.
-    ///
-    /// `last_total_tokens` is the `total_tokens` reported by the
-    /// provider on the last assistant turn. `input` and `output` are
-    /// the incremental tokens for this turn.
-    pub fn record_tokens(&mut self, last_total_tokens: usize, input: usize, output: usize) {
-        self.last_total_tokens = last_total_tokens;
-        self.total_input_tokens += input;
-        self.total_output_tokens += output;
-        self.touch();
-    }
-
     /// Set the model's maximum context window size (in tokens).
     ///
     /// Idempotent. Called by the engine after the orchestrator
@@ -278,28 +266,6 @@ impl SessionEntry {
             self.model_context_limit = Some(limit);
             self.touch();
         }
-    }
-
-    /// Set message count from a computed value (reconciliation).
-    /// No-op + no `touch()` when the value matches the existing count,
-    /// so reconcilers don't churn `updated_at`.
-    pub fn set_message_count(&mut self, count: usize) {
-        if self.message_count != count {
-            tracing::debug!(
-                "Updating message count for {}: {} -> {}",
-                self.session_id,
-                self.message_count,
-                count
-            );
-            self.message_count = count;
-            self.touch();
-        }
-    }
-
-    /// Increment turn count
-    pub fn increment_turn(&mut self) {
-        self.turn_count += 1;
-        self.touch();
     }
 
     /// Set the title.
@@ -684,26 +650,6 @@ impl SessionIndex {
         Ok(())
     }
 
-    /// Clear the active-session pointer for a peer (used when the active
-    /// session goes away). The peer entry itself — and its `session_ids`
-    /// list — survives, so the peer's other sessions remain routable and
-    /// listable.
-    pub async fn clear_active_for_peer(&mut self, peer_key: &str) -> Result<()> {
-        let peers = self.load_peers_mut().await?;
-
-        if let Some(peer_info) = peers.peers.get_mut(peer_key) {
-            if peer_info.active_session_id.is_some() {
-                peer_info.active_session_id = None;
-                self.peers_modified = true;
-                self.removed_peer_keys.remove(peer_key);
-                self.dirty_peer_keys.insert(peer_key.to_string());
-                info!("Cleared active session pointer for {}", peer_key);
-            }
-        }
-
-        Ok(())
-    }
-
     /// Remove a session from a peer's routing entry (used when the
     /// session is deleted). Scrubs the id from `session_ids` and clears
     /// the active pointer if it pointed at the removed session. A peer
@@ -818,32 +764,9 @@ impl SessionIndex {
         Ok(entries)
     }
 
-    /// List sessions for agent (O(N))
-    pub async fn list_for_agent(&mut self, agent_name: &str) -> Result<Vec<SessionEntry>> {
-        let sessions = self.load_sessions().await?;
-        let mut entries: Vec<_> = sessions
-            .values()
-            .filter(|e| e.agent_name == agent_name)
-            .cloned()
-            .collect();
-        // Sort by updated_at descending
-        entries.sort_by_key(|e| std::cmp::Reverse(e.updated_at));
-        Ok(entries)
-    }
-
     // =================================================================================
     // Persistence
     // =================================================================================
-
-    /// Save peers.json if modified
-    pub async fn save_peers(&mut self) -> Result<()> {
-        if !self.peers_modified {
-            return Ok(());
-        }
-        let lock = dir_lock(&self.dir);
-        let _guard = lock.lock().await;
-        self.merge_save_peers().await
-    }
 
     /// Save both if modified.
     ///
@@ -1327,35 +1250,6 @@ mod tests {
         assert_eq!(reloaded.last_compaction_at, Some(42));
         assert_eq!(reloaded.consecutive_auto_compactions, 1);
         assert_eq!(reloaded.consecutive_compaction_failures, 3);
-    }
-
-    /// `clear_active_for_peer` drops only the active-session pointer;
-    /// the peer entry and its remaining sessions stay listable.
-    #[tokio::test]
-    async fn test_clear_active_for_peer_keeps_peer_entry() {
-        let temp = TempDir::new().unwrap();
-        let mut index = SessionIndex::open(temp.path());
-        let peer_key = "user:alice";
-
-        let id_a = Uuid::from_u128(0xCCCC_CCCC_CCCC_CCCC_CCCC_CCCC_CCCC_CCCC);
-        let id_b = Uuid::from_u128(0xDDDD_DDDD_DDDD_DDDD_DDDD_DDDD_DDDD_DDDD);
-
-        for id in [id_a, id_b] {
-            let entry = SessionEntry::new(id, "testagent".to_string(), format!("{id}.jsonl"));
-            index.create_for_peer(entry, peer_key).await.unwrap();
-        }
-        assert_eq!(
-            index.get_active_session_id(peer_key).await.unwrap(),
-            Some(id_b.to_string())
-        );
-
-        index.clear_active_for_peer(peer_key).await.unwrap();
-
-        // Active pointer cleared, but the peer entry survives with both
-        // sessions still listable.
-        assert_eq!(index.get_active_session_id(peer_key).await.unwrap(), None);
-        let all = index.list_for_peer(peer_key).await.unwrap();
-        assert_eq!(all.len(), 2);
     }
 
     /// `remove_session_from_peer` scrubs the id from `session_ids`,

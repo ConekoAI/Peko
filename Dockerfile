@@ -63,7 +63,7 @@ WORKDIR /home/peko
 # PEKO_MASTER_PASSPHRASE_FILE (a Docker or Kubernetes secret).
 LABEL org.opencontainers.image.source="https://github.com/peko-labs/peko" \
       org.opencontainers.image.description="The Peko runtime: pekos on a server, managed from the command line" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="MIT OR Apache-2.0"
 ENV PEKO_HOME=/data \
     PEKO_UNLOCK_METHOD=passphrase \
     RUST_LOG=info

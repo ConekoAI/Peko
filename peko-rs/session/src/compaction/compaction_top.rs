@@ -12,14 +12,14 @@
 //!
 //! The pure-data types ([`CompactionConfig`], [`CompactionEntry`],
 //! [`CompactionState`], [`ContextUsageEstimate`], [`CompactionResult`],
-//! [`CompactionRequest`], [`CompactionResponse`], [`CompactionQuota`])
+//! [`CompactionRequest`], [`CompactionResponse`])
 //! moved into the `peko-engine` crate as part of the
 //! `compaction_driver.rs` lift. Root re-exports them below so
 //! the historical `crate::session::compaction::CompactionConfig` /
 //! etc. import paths keep compiling unchanged. The `Compactor` (LLM
 //! summarization helper), `BackgroundCompactor` (mpsc worker),
 //! `summary_format` (file-ops accumulator), `turn_boundaries`
-//! (tool-pairing preservation), `eviction`, and `cli` modules stay in
+//! (tool-pairing preservation), and `eviction` modules stay in
 //! root because they all depend on root-only types
 //! (`peko_providers::Provider`, `peko_quota::QuotaScope`, etc.).
 //!
@@ -31,8 +31,8 @@
 //! directly and convert at the boundary.
 
 pub use crate::compaction::types::{
-    CompactionConfig, CompactionEntry, CompactionQuota, CompactionRequest, CompactionResponse,
-    CompactionResponseResult, CompactionResult, CompactionState, ContextUsageEstimate,
+    CompactionConfig, CompactionEntry, CompactionRequest, CompactionResponse, CompactionResult,
+    CompactionState, ContextUsageEstimate,
 };
 pub use crate::compaction::{drop_oldest_respecting_pairs, CompactorBackend};
 
@@ -307,7 +307,6 @@ pub struct Compactor {
     previous_summary: Option<String>,
 }
 
-#[allow(dead_code)]
 impl Compactor {
     /// Create a new compactor with default config
     #[must_use]
@@ -325,23 +324,10 @@ impl Compactor {
         }
     }
 
-    /// Create compactor with previous summary loaded from session
-    #[must_use]
-    pub fn with_previous_summary(mut self, summary: Option<String>) -> Self {
-        self.previous_summary = summary;
-        self
-    }
-
     /// Get current compaction state
     #[must_use]
     pub fn state(&self) -> &CompactionState {
         &self.state
-    }
-
-    /// Get the current summary (for cumulative updates)
-    #[must_use]
-    pub fn current_summary(&self) -> Option<&String> {
-        self.previous_summary.as_ref()
     }
 
     /// Estimate token count for messages using simple heuristic.
@@ -385,23 +371,6 @@ impl Compactor {
                 last_usage_index: None,
             }
         }
-    }
-
-    /// Check if compaction is needed based on current token count.
-    ///
-    /// Uses the dual-threshold logic from ADR-022:
-    /// - Ratio threshold: `context_window * auto_threshold_percent / 100`
-    /// - Reserved threshold: `context_window - reserve_tokens`
-    ///
-    /// Compaction triggers when **either** threshold is met.
-    #[must_use]
-    pub fn should_compact(&self, estimated_tokens: usize, context_window: usize) -> bool {
-        if !self.config.enabled {
-            return false;
-        }
-        let ratio_threshold = (context_window * self.config.auto_threshold_percent as usize) / 100;
-        let reserved_threshold = context_window.saturating_sub(self.config.reserve_tokens);
-        estimated_tokens >= ratio_threshold || estimated_tokens >= reserved_threshold
     }
 
     /// Select messages to compact vs keep, respecting turn boundaries.
@@ -457,7 +426,10 @@ impl Compactor {
 
             // Truncate very long messages for the summary prompt
             let display = if content.len() > 500 {
-                format!("{}... [truncated]", &content[..500])
+                format!(
+                    "{}... [truncated]",
+                    &content[..content.floor_char_boundary(500)]
+                )
             } else {
                 content
             };
@@ -503,9 +475,7 @@ impl Compactor {
 
         // Use `chat_with_tools` (returns full `ChatResponse` including
         // usage) so we can account for the summarization call's cost.
-        // Phase 9b.N.5b.8 refactored `StackedMeteredProvider` to wrap
-        // `Arc<dyn ProviderView>`; the root-only `Provider::chat_response`
-        // method is no longer on the trait. Summarization is a pure
+        // Summarization is a pure
         // text task — pass an empty tools list and a single-message
         // `Vec<LlmMessage>` of the prompt.
         //
@@ -768,12 +738,6 @@ impl Compactor {
         })
     }
 
-    /// Quick check if compaction would help
-    #[must_use]
-    pub fn would_help(&self, estimated_tokens: usize, context_window: usize) -> bool {
-        self.config.enabled && estimated_tokens > context_window / 2
-    }
-
     /// Get a status summary
     #[must_use]
     pub fn status(&self) -> String {
@@ -820,17 +784,6 @@ mod tests {
         }
 
         messages
-    }
-
-    #[test]
-    fn test_should_compact() {
-        let compactor = Compactor::new();
-
-        // Should compact when near threshold (128k window, 85% = 108.8k)
-        assert!(compactor.should_compact(110_000, 128_000));
-
-        // Should not compact when well under
-        assert!(!compactor.should_compact(50_000, 128_000));
     }
 
     #[test]
@@ -1085,6 +1038,17 @@ mod tests {
         assert!(kept[0].ends_with("... [truncated]"));
     }
 
+    /// A long message whose 500th byte is inside a character is cut
+    /// before that character.
+    #[test]
+    fn test_format_history_cuts_long_text_at_a_character() {
+        let text = format!("a{}", "你".repeat(200));
+        assert!(!text.is_char_boundary(500));
+        let formatted = Compactor::new().format_history_for_summary(&[LlmMessage::user(text)]);
+        let kept = format!("a{}... [truncated]", "你".repeat(166));
+        assert!(formatted.contains(&kept), "got: {formatted}");
+    }
+
     /// PR1: image content blocks must surface in the summarizer
     /// prompt. Without this, the summarizer silently drops all
     /// multimodal context. The rendered marker includes mime type +
@@ -1141,27 +1105,6 @@ mod tests {
         let formatted = compactor.format_history_for_summary(&messages);
         assert!(formatted.contains("~1399 tokens]"));
         assert!(formatted.contains("kind=base64"));
-    }
-
-    #[test]
-    fn test_would_help() {
-        let compactor = Compactor::new();
-
-        assert!(compactor.would_help(100_000, 128_000)); // Over half window
-        assert!(!compactor.would_help(30_000, 128_000)); // Well under half
-    }
-
-    #[test]
-    fn test_cumulative_summary_tracking() {
-        let compactor = Compactor::with_previous_summary(
-            Compactor::with_config(CompactionConfig::default(), None),
-            Some("Initial summary".to_string()),
-        );
-
-        assert_eq!(
-            compactor.current_summary(),
-            Some(&"Initial summary".to_string())
-        );
     }
 
     #[test]

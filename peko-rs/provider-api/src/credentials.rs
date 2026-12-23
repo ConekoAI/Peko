@@ -2,8 +2,7 @@
 //!
 //! `peko-providers` is crate-agnostic about how credentials are
 //! persisted; it only needs to look up an API key for a configured
-//! model and load the rotation list for a `(namespace, name)` slot.
-//! Both operations go through the [`CredentialProvider`] trait defined
+//! model, which it does through the [`CredentialProvider`] trait defined
 //! here.
 //!
 //! The full credential vault (writes, OAuth token management, binding
@@ -11,10 +10,6 @@
 //! depends on `peko-identity` for encryption and on the daemon's
 //! runtime-state lifecycle. `peko-providers` never sees the concrete
 //! vault type — only this trait.
-//!
-//! Phase 6 of the post-migration cleanup. This trait replaces the
-//! direct `crate::common::vault::Vault` field that
-//! `LlmResolver`/`RotationState` held before the extraction.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -36,18 +31,6 @@ pub struct CredentialMaterial {
     /// The secret material. Providers hold the `SecretString` through
     /// an `Arc` so the `Display`/`Debug` redacting semantics from the
     /// `secrecy` crate survive the trait boundary.
-    pub material: SecretString,
-}
-
-/// One entry in a rotation binding, in rotation order.
-#[derive(Debug, Clone)]
-pub struct RotationEntry {
-    /// Credential id used for test-outcome reporting and for `KeyProbeReport`
-    /// diagnostics.
-    pub credential_id: String,
-    /// The secret material for this slot. Stored pre-resolved so
-    /// `RotationState` can advance the cursor without re-querying the
-    /// backend on every 401.
     pub material: SecretString,
 }
 
@@ -77,22 +60,6 @@ pub trait CredentialProvider: Send + Sync {
     /// credential with that id exists in the backend; returns
     /// `Err(Backend(...))` for unrecoverable I/O failures.
     fn get_credential(&self, id: &str) -> Result<Option<Arc<CredentialMaterial>>, CredentialError>;
-
-    /// Load the ordered credential list bound to `(namespace, name)`.
-    /// Returns `Ok(vec![])` if no binding exists; returns
-    /// `Err(Backend(...))` for unrecoverable I/O failures.
-    fn load_rotation_credentials(
-        &self,
-        namespace: &str,
-        name: &str,
-    ) -> Result<Vec<RotationEntry>, CredentialError>;
-
-    /// Record the outcome of a key-probe test against the credential
-    /// identified by `id`. Best-effort: implementations may log and
-    /// swallow errors (e.g., if the backend has been torn down). Used
-    /// by `RotationState::record_current_test` so future rotation
-    /// cursors can skip dead credentials.
-    fn record_test(&self, credential_id: &str, ok: bool);
 
     /// A source of short-lived bearer tokens for the credential `id`,
     /// when it is one that renews itself (an OAuth sign-in such as a

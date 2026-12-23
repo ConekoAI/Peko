@@ -5,11 +5,9 @@
 
 use crate::extensions::mcp::protocol::transport::{McpTransport, TransportError};
 use crate::extensions::mcp::protocol::types::{
-    ClientCapabilities, GetPromptRequest, GetPromptResult, Implementation, InitializeRequest,
-    InitializeResult, JsonRpcError, JsonRpcErrorResponse, JsonRpcMessage, JsonRpcNotification,
-    JsonRpcRequest, JsonRpcResponse, JsonRpcSuccess, ListToolsRequest, ListToolsResult,
-    ReadResourceRequest, ReadResourceResult, RequestId, ResourceContents, ServerInfo, Tool,
-    MCP_PROTOCOL_VERSION,
+    ClientCapabilities, Implementation, InitializeRequest, InitializeResult, JsonRpcError,
+    JsonRpcErrorResponse, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse,
+    RequestId, ServerInfo, JSONRPC_VERSION, MCP_PROTOCOL_VERSION,
 };
 use async_trait::async_trait;
 use std::collections::HashMap;
@@ -31,9 +29,6 @@ pub enum ClientError {
     #[error("Serialization error: {0}")]
     Serialization(#[from] serde_json::Error),
 
-    #[error("Client not initialized")]
-    NotInitialized,
-
     #[error("Already initialized")]
     AlreadyInitialized,
 
@@ -45,9 +40,6 @@ pub enum ClientError {
 
     #[error("Invalid response: {0}")]
     InvalidResponse(String),
-
-    #[error("Server does not support capability: {0}")]
-    UnsupportedCapability(String),
 }
 
 /// Result type for client operations
@@ -56,8 +48,8 @@ pub type Result<T> = std::result::Result<T, ClientError>;
 /// Handler for server-initiated JSON-RPC requests.
 ///
 /// MCP servers can send requests to the client (e.g. `sampling/createMessage`).
-/// Implementations are registered on `McpClient` via `with_handler` and are
-/// invoked from the background receive loop.
+/// `McpClient` answers every such request with "method not found"; the SDK
+/// connection hands sampling requests to an implementation of this.
 #[async_trait]
 pub trait ServerRequestHandler: Send + Sync {
     /// Handle a server-initiated request.
@@ -128,46 +120,6 @@ impl std::fmt::Debug for McpClient {
 }
 
 impl McpClient {
-    /// Create a new MCP client with the given transport
-    ///
-    /// # Arguments
-    /// * `transport` - The transport to use for communication
-    ///
-    /// # Returns
-    /// A new un-initialized MCP client with a background receive loop running.
-    #[must_use]
-    pub fn new(transport: Box<dyn McpTransport>) -> Self {
-        Self::with_handler_and_capabilities(
-            transport,
-            None,
-            ClientCapabilities::for_peko(),
-            Implementation {
-                name: "peko".to_string(),
-                version: env!("CARGO_PKG_VERSION").to_string(),
-            },
-        )
-    }
-
-    /// Create a new MCP client with a handler for server-initiated requests.
-    ///
-    /// This is used when the host wants to support server-to-client methods such
-    /// as `sampling/createMessage`.
-    #[must_use]
-    pub fn with_handler(
-        transport: Box<dyn McpTransport>,
-        handler: Arc<dyn ServerRequestHandler>,
-    ) -> Self {
-        Self::with_handler_and_capabilities(
-            transport,
-            Some(handler),
-            ClientCapabilities::for_peko(),
-            Implementation {
-                name: "peko".to_string(),
-                version: env!("CARGO_PKG_VERSION").to_string(),
-            },
-        )
-    }
-
     /// Create a new MCP client with custom capabilities
     ///
     /// # Arguments
@@ -180,30 +132,13 @@ impl McpClient {
         capabilities: ClientCapabilities,
         client_info: Implementation,
     ) -> Self {
-        Self::with_handler_and_capabilities(transport, None, capabilities, client_info)
-    }
-
-    /// Internal constructor that wires up the shared transport and background loop.
-    fn with_handler_and_capabilities(
-        transport: Box<dyn McpTransport>,
-        handler: Option<Arc<dyn ServerRequestHandler>>,
-        mut capabilities: ClientCapabilities,
-        client_info: Implementation,
-    ) -> Self {
-        if handler.is_none() {
-            capabilities.sampling = None;
-        }
         let transport = Arc::from(transport);
         let pending: Arc<Mutex<HashMap<RequestId, tokio::sync::oneshot::Sender<JsonRpcResponse>>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let (shutdown_tx, shutdown_rx) = mpsc::channel::<()>(1);
 
-        let receive_task = Self::spawn_receive_loop(
-            Arc::clone(&transport),
-            Arc::clone(&pending),
-            handler,
-            shutdown_rx,
-        );
+        let receive_task =
+            Self::spawn_receive_loop(Arc::clone(&transport), Arc::clone(&pending), shutdown_rx);
 
         Self {
             transport,
@@ -221,7 +156,6 @@ impl McpClient {
     fn spawn_receive_loop(
         transport: Arc<dyn McpTransport>,
         pending: Arc<Mutex<HashMap<RequestId, tokio::sync::oneshot::Sender<JsonRpcResponse>>>>,
-        handler: Option<Arc<dyn ServerRequestHandler>>,
         mut shutdown_rx: mpsc::Receiver<()>,
     ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
@@ -252,30 +186,19 @@ impl McpClient {
                             request.id,
                             request.method
                         );
-                        if let Some(handler) = handler.clone() {
-                            let transport = Arc::clone(&transport);
-                            tokio::spawn(async move {
-                                let id = request.id.clone();
-                                let result = handler
-                                    .handle_request(&request.method, request.params.clone())
-                                    .await;
-                                let response = Self::build_response(id, result);
-                                if let Err(e) = transport.send(response).await {
-                                    warn!("Failed to send response to server request: {}", e);
-                                }
-                            });
-                        } else {
-                            let response = Self::build_response(
-                                request.id.clone(),
-                                Err(JsonRpcError {
+                        let response = JsonRpcMessage::Response(JsonRpcResponse::Error(
+                            JsonRpcErrorResponse {
+                                jsonrpc: JSONRPC_VERSION.to_string(),
+                                id: request.id,
+                                error: JsonRpcError {
                                     code: JsonRpcError::METHOD_NOT_FOUND,
                                     message: format!("Method '{}' not found", request.method),
                                     data: None,
-                                }),
-                            );
-                            if let Err(e) = transport.send(response).await {
-                                warn!("Failed to send method-not-found response: {}", e);
-                            }
+                                },
+                            },
+                        ));
+                        if let Err(e) = transport.send(response).await {
+                            warn!("Failed to send method-not-found response: {}", e);
                         }
                     }
                     Ok(Some(JsonRpcMessage::Notification(notification))) => {
@@ -297,26 +220,9 @@ impl McpClient {
                     }
                 }
             }
+            // No answer can arrive any more: every waiting call ends now.
+            pending.lock().await.clear();
         })
-    }
-
-    /// Build a JSON-RPC response message from a result.
-    fn build_response(
-        id: RequestId,
-        result: std::result::Result<serde_json::Value, JsonRpcError>,
-    ) -> JsonRpcMessage {
-        match result {
-            Ok(value) => JsonRpcMessage::Response(JsonRpcResponse::Success(JsonRpcSuccess {
-                jsonrpc: crate::extensions::mcp::protocol::types::JSONRPC_VERSION.to_string(),
-                id,
-                result: value,
-            })),
-            Err(error) => JsonRpcMessage::Response(JsonRpcResponse::Error(JsonRpcErrorResponse {
-                jsonrpc: crate::extensions::mcp::protocol::types::JSONRPC_VERSION.to_string(),
-                id,
-                error,
-            })),
-        }
     }
 
     /// Initialize the connection to the MCP server
@@ -366,6 +272,11 @@ impl McpClient {
         Ok(self.server_info.as_ref().unwrap())
     }
 
+    /// Whether the server can still answer.
+    pub fn is_healthy(&self) -> bool {
+        self.transport.is_healthy()
+    }
+
     /// Get server information
     ///
     /// # Returns
@@ -373,117 +284,6 @@ impl McpClient {
     /// * `None` if not initialized
     pub fn server_info(&self) -> Option<&ServerInfo> {
         self.server_info.as_ref()
-    }
-
-    /// Check if the server supports a specific capability
-    pub fn supports_capability(&self, capability: &str) -> bool {
-        let Some(info) = &self.server_info else {
-            return false;
-        };
-
-        match capability {
-            "tools" => info.capabilities.tools.is_some(),
-            "resources" => info.capabilities.resources.is_some(),
-            "prompts" => info.capabilities.prompts.is_some(),
-            "logging" => info.capabilities.logging.is_some(),
-            _ => false,
-        }
-    }
-
-    // ==========================================================================
-    // Tool Operations
-    // ==========================================================================
-
-    /// List available tools from the server
-    ///
-    /// # Returns
-    /// List of tool definitions
-    ///
-    /// # Errors
-    /// * `ClientError::NotInitialized` if not initialized
-    /// * `ClientError::UnsupportedCapability` if server doesn't support tools
-    pub async fn list_tools(&self) -> Result<Vec<Tool>> {
-        self.check_initialized()?;
-        self.check_capability("tools")?;
-
-        let request = ListToolsRequest::default();
-        let result: ListToolsResult = self
-            .request("tools/list", Some(serde_json::to_value(request)?))
-            .await?;
-
-        Ok(result.tools)
-    }
-
-    // ==========================================================================
-    // Resource Operations
-    // ==========================================================================
-
-    /// Read a resource from the server
-    ///
-    /// # Arguments
-    /// * `uri` - The resource URI
-    ///
-    /// # Returns
-    /// Resource contents
-    pub async fn read_resource(&self, uri: &str) -> Result<Vec<ResourceContents>> {
-        self.check_initialized()?;
-        self.check_capability("resources")?;
-
-        let request = ReadResourceRequest {
-            uri: uri.to_string(),
-        };
-
-        let result: ReadResourceResult = self
-            .request("resources/read", Some(serde_json::to_value(request)?))
-            .await?;
-
-        Ok(result.contents)
-    }
-
-    // ==========================================================================
-    // Prompt Operations
-    // ==========================================================================
-
-    /// Get a prompt from the server
-    ///
-    /// # Arguments
-    /// * `name` - The prompt name
-    /// * `arguments` - Prompt arguments (optional)
-    ///
-    /// # Returns
-    /// Prompt result with messages
-    pub async fn get_prompt(
-        &self,
-        name: &str,
-        arguments: Option<serde_json::Value>,
-    ) -> Result<GetPromptResult> {
-        self.check_initialized()?;
-        self.check_capability("prompts")?;
-
-        let request = GetPromptRequest {
-            name: name.to_string(),
-            arguments,
-        };
-
-        let result: GetPromptResult = self
-            .request("prompts/get", Some(serde_json::to_value(request)?))
-            .await?;
-
-        Ok(result)
-    }
-
-    // ==========================================================================
-    // Ping
-    // ==========================================================================
-
-    /// Ping the server to check connectivity
-    ///
-    /// # Returns
-    /// `Ok(())` if the server responded
-    pub async fn ping(&self) -> Result<()> {
-        self.check_initialized()?;
-        let _: serde_json::Value = self.request("ping", None).await?;
-        Ok(())
     }
 
     // ==========================================================================
@@ -578,22 +378,6 @@ impl McpClient {
         RequestId::Number(id as i64)
     }
 
-    /// Check if client is initialized
-    fn check_initialized(&self) -> Result<()> {
-        if self.server_info.is_none() {
-            return Err(ClientError::NotInitialized);
-        }
-        Ok(())
-    }
-
-    /// Check if server supports a capability
-    fn check_capability(&self, capability: &str) -> Result<()> {
-        if !self.supports_capability(capability) {
-            return Err(ClientError::UnsupportedCapability(capability.to_string()));
-        }
-        Ok(())
-    }
-
     /// Shutdown the client gracefully
     pub async fn shutdown(&mut self) -> Result<()> {
         debug!("Shutting down MCP client");
@@ -646,27 +430,27 @@ mod tests {
     use super::*;
     use crate::extensions::mcp::protocol::transport::InMemoryTransport;
 
+    fn client_over(transport: InMemoryTransport) -> McpClient {
+        McpClient::with_capabilities(
+            Box::new(transport),
+            ClientCapabilities::default(),
+            Implementation {
+                name: "peko".to_string(),
+                version: "0.0.0".to_string(),
+            },
+        )
+    }
+
     fn create_test_client() -> (McpClient, McpClient) {
         let (transport1, transport2) = InMemoryTransport::pair();
 
         // Client 1 will be our MCP client
-        let client1 = McpClient::new(Box::new(transport1));
+        let client1 = client_over(transport1);
 
         // Client 2 will simulate the server (not a real server, just for testing transport)
-        let _client2 = McpClient::new(Box::new(transport2));
+        let _client2 = client_over(transport2);
 
         (client1, _client2)
-    }
-
-    #[tokio::test]
-    async fn test_client_not_initialized() {
-        let (client, _) = create_test_client();
-
-        // Should fail because not initialized
-        assert!(matches!(
-            client.list_tools().await.unwrap_err(),
-            ClientError::NotInitialized
-        ));
     }
 
     #[tokio::test]
@@ -681,16 +465,6 @@ mod tests {
         assert_eq!(id1, RequestId::Number(1));
         assert_eq!(id2, RequestId::Number(2));
         assert_eq!(id3, RequestId::Number(3));
-    }
-
-    #[tokio::test]
-    async fn test_check_capability_without_init() {
-        let (client, _) = create_test_client();
-
-        // Should return false when not initialized
-        assert!(!client.supports_capability("tools"));
-        assert!(!client.supports_capability("resources"));
-        assert!(!client.supports_capability("prompts"));
     }
 
     // Note: Full integration tests with a mock server would go here

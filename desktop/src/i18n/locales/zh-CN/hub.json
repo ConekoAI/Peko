@@ -9,11 +9,8 @@
     "notSignedIn": "PekoHub · 未登录",
     "signInAgain": "重新开始登录",
     "signInWith": "使用 PekoHub 登录",
-    "signOut": "退出登录",
     "logOut": "退出登录",
     "waiting": "正在等待 PekoHub 跳转回来…请在浏览器中完成登录以继续。如果页面没有打开，请重新开始。",
-    "connectFailed": "已登录，但这台电脑无法连接到 PekoHub：{{error}}",
-    "unknownError": "未知错误",
     "signInFailed": "登录失败。请检查浏览器后重试。",
     "useSignInPicture": "使用登录时的图片",
     "editProfile": "编辑个人资料"

@@ -23,7 +23,7 @@ use serde_json::Value;
 /// Lightweight tool call DTO with optional result.
 ///
 /// Used by `peko_extension_host::principal_message::PrincipalMessageResponse`,
-/// by `peko_engine::stream_types::ChannelOutput`, and by any
+/// by `peko_session::SessionCore`, and by any
 /// extension/handler that wants to render a tool-call summary
 /// without depending on `tools::builtin` concrete impls.
 #[derive(Debug, Clone, Serialize, Deserialize)]

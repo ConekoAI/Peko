@@ -20,7 +20,6 @@ use anyhow::Result;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use peko_fs_persistence::{append_bytes_durable, FileLock};
-use peko_message::LlmMessage;
 use std::path::{Path, PathBuf};
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
@@ -242,8 +241,8 @@ impl SessionStorage {
     /// 3. If `size + serialized_len > rotate_bytes()`, call
     ///    `sink.request_rotation(session_id, SizeExceeded)`. The
     ///    sink is responsible for the locked rename of `<id>.jsonl`
-    ///    to the next `<id>.<n>.jsonl` page plus context-cache
-    ///    invalidation (see `manager::SessionManagerRotationSink`).
+    ///    to the next `<id>.<n>.jsonl` page
+    ///    (see `manager::SessionManagerRotationSink`).
     /// 4. Drop the lock, re-acquire on the (now free) live path,
     ///    and append — this recreates a fresh `<id>.jsonl`.
     /// 5. Return `RotationOutcome::Paged { session_id, page_n }` so
@@ -865,7 +864,9 @@ impl SessionStorage {
             .join(format!("{}.tmp", safe_filename_component(session_id)))
     }
 
-    /// Get context cache file path for a session (ADR-022)
+    /// Path of the `.context.cache` file older versions wrote beside a
+    /// session. Nothing writes or reads one now; the path is known only so
+    /// that a left-over file is removed.
     #[must_use]
     pub fn context_cache_path(&self, session_id: &str) -> PathBuf {
         self.storage_dir.join(format!(
@@ -874,153 +875,18 @@ impl SessionStorage {
         ))
     }
 
-    // ============================================================
-    // Context Cache (Derived, Discardable) — ADR-022 Phase 2
-    // ============================================================
-
-    /// Write the context cache for a session.
-    ///
-    /// The cache is a derived file that can be rebuilt from the JSONL at any time.
-    /// Format:
-    /// ```text
-    /// # peko-context-cache v1
-    /// # checksum: <blake3 of jsonl content>
-    /// # entries: <number of jsonl entries>
-    /// <json array of ChatMessage>
-    /// ```
-    pub async fn write_context_cache(
-        &self,
-        session_id: &str,
-        messages: &[LlmMessage],
-        jsonl_checksum: &str,
-        entry_count: usize,
-    ) -> Result<()> {
-        let cache_path = self.context_cache_path(session_id);
-        let _lock = FileLock::acquire(&cache_path, SESSION_LOCK_TIMEOUT_MS).await?;
-
-        let header = format!(
-            "# peko-context-cache v1\n# checksum: {}\n# entries: {}\n",
-            jsonl_checksum, entry_count
-        );
-        let messages_json = serde_json::to_string(messages)?;
-        let content = header + &messages_json + "\n";
-
-        let temp_path = cache_path.with_extension("cache.tmp");
-        let mut file = fs::File::create(&temp_path).await?;
-        file.write_all(content.as_bytes()).await?;
-        file.flush().await?;
-        drop(file);
-
-        fs::rename(&temp_path, &cache_path).await?;
-        debug!(
-            "Wrote context cache for {} ({} messages, checksum: {})",
-            session_id,
-            messages.len(),
-            jsonl_checksum
-        );
-        Ok(())
-    }
-
-    /// Load the context cache for a session if it is valid.
-    ///
-    /// Returns `Ok(Some(messages))` if the cache exists and its checksum/entry count
-    /// matches the current JSONL. Returns `Ok(None)` if the cache is stale or missing.
-    pub async fn load_context_cache(
-        &self,
-        session_id: &str,
-        expected_checksum: &str,
-        expected_entry_count: usize,
-    ) -> Result<Option<Vec<LlmMessage>>> {
-        let cache_path = self.context_cache_path(session_id);
-
-        if !cache_path.exists() {
-            return Ok(None);
-        }
-
-        let _lock = FileLock::acquire(&cache_path, SESSION_LOCK_TIMEOUT_MS).await?;
-        let content = fs::read_to_string(&cache_path).await?;
-
-        // Parse header lines
-        let mut lines = content.lines();
-        let version_line = lines.next();
-        let checksum_line = lines.next();
-        let entries_line = lines.next();
-
-        // Validate version
-        if version_line != Some("# peko-context-cache v1") {
-            warn!("Context cache version mismatch for {}", session_id);
-            return Ok(None);
-        }
-
-        // Validate checksum
-        let actual_checksum = checksum_line
-            .and_then(|l| l.strip_prefix("# checksum: "))
-            .unwrap_or("");
-        if actual_checksum != expected_checksum {
-            debug!(
-                "Context cache checksum mismatch for {} (expected {}, got {})",
-                session_id, expected_checksum, actual_checksum
-            );
-            return Ok(None);
-        }
-
-        // Validate entry count
-        let actual_entries = entries_line
-            .and_then(|l| l.strip_prefix("# entries: "))
-            .and_then(|n| n.parse::<usize>().ok())
-            .unwrap_or(0);
-        if actual_entries != expected_entry_count {
-            debug!(
-                "Context cache entry count mismatch for {} (expected {}, got {})",
-                session_id, expected_entry_count, actual_entries
-            );
-            return Ok(None);
-        }
-
-        // Parse messages JSON (remaining content after header lines)
-        let json_str: String = lines.collect::<Vec<_>>().join("\n");
-        let messages: Vec<LlmMessage> = serde_json::from_str(&json_str)?;
-
-        debug!(
-            "Loaded valid context cache for {} ({} messages)",
-            session_id,
-            messages.len()
-        );
-        Ok(Some(messages))
-    }
-
-    /// Delete the context cache for a session (e.g., after external modification).
+    /// Remove the `.context.cache` file an older version left for a session.
     pub async fn invalidate_context_cache(&self, session_id: &str) -> Result<()> {
         let cache_path = self.context_cache_path(session_id);
         if cache_path.exists() {
             fs::remove_file(&cache_path).await?;
-            debug!("Invalidated context cache for {}", session_id);
+            debug!("Removed old context cache for {}", session_id);
         }
         Ok(())
     }
 
-    /// Compute a simple checksum (blake3 hash) of the JSONL file content.
-    pub async fn compute_jsonl_checksum(&self, session_id: &str) -> Result<String> {
-        let path = self.session_path(session_id);
-        if !path.exists() {
-            return Ok("empty".to_string());
-        }
-        let content = fs::read_to_string(&path).await?;
-        let hash = blake3::hash(content.as_bytes());
-        Ok(hash.to_string())
-    }
-
-    /// Count the number of entries (non-empty lines) in the JSONL file.
-    pub async fn count_jsonl_entries(&self, session_id: &str) -> Result<usize> {
-        let path = self.session_path(session_id);
-        if !path.exists() {
-            return Ok(0);
-        }
-        let content = fs::read_to_string(&path).await?;
-        Ok(content.lines().filter(|l| !l.trim().is_empty()).count())
-    }
-
     /// Check if session exists (current page or any numbered page)
+    #[cfg(test)]
     pub async fn session_exists(&self, session_id: &str) -> bool {
         self.session_path(session_id).exists()
             || !page_numbers(&self.storage_dir, session_id).is_empty()
@@ -1077,7 +943,8 @@ impl SessionStorage {
         Ok(())
     }
 
-    /// Delete a session file, all its numbered pages, and its derived cache
+    /// Delete a session file, all its numbered pages, and any
+    /// `.context.cache` an older version left
     pub async fn delete_session(&self, session_id: &str) -> Result<()> {
         let path = self.session_path(session_id);
         let cache_path = self.context_cache_path(session_id);
@@ -1721,110 +1588,6 @@ mod tests {
         assert!(!storage.session_exists("to_delete").await);
     }
 
-    // ============================================================
-    // ADR-022: Context Cache Tests
-    // ============================================================
-
-    #[tokio::test]
-    async fn test_context_cache_roundtrip() {
-        let temp = TempDir::new().unwrap();
-        let storage = SessionStorage::new(temp.path().to_path_buf());
-
-        // Create a session with some events
-        storage.create_session("cache_test", None).await.unwrap();
-
-        let messages = vec![
-            peko_message::LlmMessage::system("You are a helpful assistant."),
-            peko_message::LlmMessage::user("Hello"),
-        ];
-
-        let checksum = storage.compute_jsonl_checksum("cache_test").await.unwrap();
-        let entry_count = storage.count_jsonl_entries("cache_test").await.unwrap();
-
-        // Write cache
-        storage
-            .write_context_cache("cache_test", &messages, &checksum, entry_count)
-            .await
-            .unwrap();
-
-        // Load cache with matching checksum/entries
-        let loaded = storage
-            .load_context_cache("cache_test", &checksum, entry_count)
-            .await
-            .unwrap();
-
-        assert!(loaded.is_some());
-        let loaded = loaded.unwrap();
-        assert_eq!(loaded.len(), 2);
-        assert_eq!(loaded[0].role, peko_providers::MessageRole::System);
-        assert_eq!(loaded[1].role, peko_providers::MessageRole::User);
-    }
-
-    #[tokio::test]
-    async fn test_context_cache_checksum_mismatch_returns_none() {
-        let temp = TempDir::new().unwrap();
-        let storage = SessionStorage::new(temp.path().to_path_buf());
-
-        storage.create_session("cache_test", None).await.unwrap();
-
-        let messages = vec![peko_message::LlmMessage::user("Hello")];
-
-        let checksum = storage.compute_jsonl_checksum("cache_test").await.unwrap();
-        let entry_count = storage.count_jsonl_entries("cache_test").await.unwrap();
-
-        storage
-            .write_context_cache("cache_test", &messages, &checksum, entry_count)
-            .await
-            .unwrap();
-
-        // Load with wrong checksum
-        let loaded = storage
-            .load_context_cache("cache_test", "wrong_checksum", entry_count)
-            .await
-            .unwrap();
-
-        assert!(loaded.is_none());
-    }
-
-    #[tokio::test]
-    async fn test_context_cache_entry_count_mismatch_returns_none() {
-        let temp = TempDir::new().unwrap();
-        let storage = SessionStorage::new(temp.path().to_path_buf());
-
-        storage.create_session("cache_test", None).await.unwrap();
-
-        let messages = vec![peko_message::LlmMessage::user("Hello")];
-
-        let checksum = storage.compute_jsonl_checksum("cache_test").await.unwrap();
-        let entry_count = storage.count_jsonl_entries("cache_test").await.unwrap();
-
-        storage
-            .write_context_cache("cache_test", &messages, &checksum, entry_count)
-            .await
-            .unwrap();
-
-        // Load with wrong entry count
-        let loaded = storage
-            .load_context_cache("cache_test", &checksum, entry_count + 1)
-            .await
-            .unwrap();
-
-        assert!(loaded.is_none());
-    }
-
-    #[tokio::test]
-    async fn test_context_cache_missing_returns_none() {
-        let temp = TempDir::new().unwrap();
-        let storage = SessionStorage::new(temp.path().to_path_buf());
-
-        let loaded = storage
-            .load_context_cache("nonexistent", "checksum", 0)
-            .await
-            .unwrap();
-
-        assert!(loaded.is_none());
-    }
-
     #[tokio::test]
     async fn test_invalidate_context_cache() {
         let temp = TempDir::new().unwrap();
@@ -1832,17 +1595,10 @@ mod tests {
 
         storage.create_session("cache_test", None).await.unwrap();
 
-        let messages = vec![peko_message::LlmMessage::user("Hello")];
-
-        let checksum = storage.compute_jsonl_checksum("cache_test").await.unwrap();
-        let entry_count = storage.count_jsonl_entries("cache_test").await.unwrap();
-
-        storage
-            .write_context_cache("cache_test", &messages, &checksum, entry_count)
+        // A file an older version left behind.
+        fs::write(storage.context_cache_path("cache_test"), "[]")
             .await
             .unwrap();
-
-        assert!(storage.context_cache_path("cache_test").exists());
 
         storage
             .invalidate_context_cache("cache_test")
@@ -1850,44 +1606,6 @@ mod tests {
             .unwrap();
 
         assert!(!storage.context_cache_path("cache_test").exists());
-    }
-
-    #[tokio::test]
-    async fn test_compute_jsonl_checksum() {
-        let temp = TempDir::new().unwrap();
-        let storage = SessionStorage::new(temp.path().to_path_buf());
-
-        // Empty/nonexistent session
-        let checksum1 = storage.compute_jsonl_checksum("no_session").await.unwrap();
-        assert_eq!(checksum1, "empty");
-
-        // After creating session
-        storage.create_session("checksum_test", None).await.unwrap();
-        let checksum2 = storage
-            .compute_jsonl_checksum("checksum_test")
-            .await
-            .unwrap();
-        assert_ne!(checksum2, "empty");
-
-        // Checksum should be stable for same content
-        let checksum3 = storage
-            .compute_jsonl_checksum("checksum_test")
-            .await
-            .unwrap();
-        assert_eq!(checksum2, checksum3);
-    }
-
-    #[tokio::test]
-    async fn test_count_jsonl_entries() {
-        let temp = TempDir::new().unwrap();
-        let storage = SessionStorage::new(temp.path().to_path_buf());
-
-        assert_eq!(storage.count_jsonl_entries("no_session").await.unwrap(), 0);
-
-        storage.create_session("count_test", None).await.unwrap();
-        // SessionCreated + optional cwd — create_session may write 1 or 2 lines
-        let count = storage.count_jsonl_entries("count_test").await.unwrap();
-        assert!(count >= 1);
     }
 
     // ============================================================

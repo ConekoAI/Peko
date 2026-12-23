@@ -2,7 +2,7 @@
 //!
 //! Encapsulates tool execution via [`ToolFunnel`], including:
 //! - Workspace and agent context resolution
-//! - Tool execution via `peko_engine::funnel::execute_tool_via_core_with_context`
+//! - Tool execution via `peko_engine::funnel::execute_tool_via_core_with_invocation`
 //! - Session recording of tool results (via [`SessionView`])
 //! - Event emission (ToolEnd)
 //! - Duration tracking
@@ -154,21 +154,15 @@ impl ToolExecutor {
     /// * `agent_workspace` - The agent's configured workspace
     /// * `session` - Session sink for recording tool results
     ///   (via [`SessionView`]).
-    /// * `session_id` - The session id, supplied by the caller (the
-    ///   agentic loop already holds it for `HookInput::ToolCall`
-    ///   stamping). Pre-Phase 9b.N.3 the executor fetched this
-    ///   internally via `session.read().await`; the trait port keeps
-    ///   the read out of `peko-engine`.
+    /// * `session_id` - The session id, supplied by the caller.
     /// * `run_id` - The current run ID (for events)
     /// * `acting_for` - The run's stamp (ADR-078), forwarded to the
     ///   dispatcher, which enforces the trust floor and audits it.
     /// * `principal_id` - Principal scope for extension-scoped tool state.
-    ///   Required in the agentic-loop path; converted back to an option only
-    ///   at the `HookInput::ToolCall` boundary for legacy/standalone callers.
     /// * `principal_name` - Human-readable Principal name for Principal-scoped
     ///   tools (e.g. cron).
     /// * `cancel` - Soft-interrupt `CancellationToken` (PR #128). Bridged
-    ///   inside `execute_tool_via_core_with_context` into the tool
+    ///   inside `execute_tool_via_core_with_invocation` into the tool
     ///   layer's `AbortSignal` so the trait-default `is_aborted()`
     ///   check works in production.
     /// * `on_event` - Event callback

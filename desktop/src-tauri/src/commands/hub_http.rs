@@ -28,8 +28,6 @@ pub struct HubResponse {
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum HubResource {
-    /// `GET /v1/runtimes`: the signed-in account's runtimes.
-    Runtimes,
     /// `GET /v1/me/accessible-pekos`: pekos the account can reach.
     AccessiblePekos,
     /// `GET /v1/search`: one search over people, pekos and seeds. People
@@ -46,7 +44,6 @@ pub enum HubResource {
 impl HubResource {
     fn path(self) -> &'static str {
         match self {
-            Self::Runtimes => "/v1/runtimes",
             Self::AccessiblePekos => "/v1/me/accessible-pekos",
             Self::Search => "/v1/search",
             Self::Seeds => "/v1/seeds",
@@ -56,7 +53,7 @@ impl HubResource {
 
     /// Only the signed-in account may read it.
     fn needs_account(self) -> bool {
-        matches!(self, Self::Runtimes | Self::AccessiblePekos)
+        matches!(self, Self::AccessiblePekos)
     }
 }
 
@@ -218,8 +215,8 @@ pub async fn hub_seed(
 }
 
 /// `POST /oauth/token` on the hub at `base_url`: the authorization-code
-/// exchange or a refresh. `params` is the JSON body; only those two
-/// grant types are sent.
+/// exchange. `params` is the JSON body; no other grant type is sent.
+/// The app renews a sign-in itself (`clients::hub_auth`).
 #[tauri::command]
 pub async fn hub_oauth_token(
     state: tauri::State<'_, AppState>,
@@ -227,15 +224,10 @@ pub async fn hub_oauth_token(
     params: serde_json::Map<String, serde_json::Value>,
 ) -> Result<HubResponse, String> {
     check_grant(&params)?;
-    if params.get("grant_type").and_then(|v| v.as_str()) == Some("refresh_token") {
-        signed_in_hub_only(&base_url).await?;
-    }
     let url = hub_url(&base_url, "/oauth/token")?;
     let host = host_of(&url);
     let answer = send(state.http.post(url).json(&params), &host).await?;
-    if params.get("grant_type").and_then(|v| v.as_str()) == Some("authorization_code")
-        && (200..300).contains(&answer.status)
-    {
+    if (200..300).contains(&answer.status) {
         // Signed in again: what the hub turned down before is asked anew.
         crate::clients::hub_auth::signed_in_again();
     }
@@ -278,7 +270,7 @@ async fn signed_in_hub_only(base_url: &str) -> Result<(), String> {
 
 fn check_grant(params: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
     match params.get("grant_type").and_then(|v| v.as_str()) {
-        Some("authorization_code" | "refresh_token") => Ok(()),
+        Some("authorization_code") => Ok(()),
         other => Err(format!("unsupported grant type: {other:?}")),
     }
 }
@@ -503,9 +495,7 @@ pub async fn hub_account_avatar_set(
     let token = crate::clients::hub_auth::access_token(&state.http, &api)
         .await
         .ok_or_else(|| "Sign in to PekoHub first.".to_string())?;
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let made = client
         .avatar_prepare(&image)
         .await
@@ -716,9 +706,7 @@ pub async fn hub_report_picture(
     let token = crate::clients::hub_auth::access_token(&state.http, &api)
         .await
         .ok_or_else(|| "Sign in to PekoHub first.".to_string())?;
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let shown = client
         .avatar_get(&hash, None, None, None, None, false)
         .await
@@ -771,9 +759,7 @@ pub async fn peko_share_link(
     state: tauri::State<'_, AppState>,
     name: String,
 ) -> Result<Option<String>, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let peko = client
         .principal_get(&name)
         .await
@@ -867,25 +853,21 @@ mod tests {
 
     #[test]
     fn resources_map_to_fixed_paths() {
-        let url = hub_url(
-            "https://api.pekohub.ai/",
-            HubResource::AccessiblePekos.path(),
-        )
-        .unwrap();
+        let path = HubResource::AccessiblePekos.path();
+        let url = hub_url("https://api.pekohub.ai/", path).unwrap();
         assert_eq!(
             url.as_str(),
             "https://api.pekohub.ai/v1/me/accessible-pekos"
         );
         // The website's address reaches its API.
-        let url = hub_url("https://pekohub.ai", HubResource::Runtimes.path()).unwrap();
-        assert_eq!(url.as_str(), "https://api.pekohub.ai/v1/runtimes");
+        let url = hub_url("https://pekohub.ai", path).unwrap();
+        assert_eq!(
+            url.as_str(),
+            "https://api.pekohub.ai/v1/me/accessible-pekos"
+        );
         // An absolute path replaces any path on the base, as `new URL(path, base)` does.
-        let url = hub_url(
-            "http://localhost:3000/somewhere",
-            HubResource::Runtimes.path(),
-        )
-        .unwrap();
-        assert_eq!(url.as_str(), "http://localhost:3000/v1/runtimes");
+        let url = hub_url("http://localhost:3000/somewhere", path).unwrap();
+        assert_eq!(url.as_str(), "http://localhost:3000/v1/me/accessible-pekos");
         assert_eq!(host_of(&url), "localhost:3000");
     }
 
@@ -939,14 +921,14 @@ mod tests {
     }
 
     #[test]
-    fn only_the_two_oauth_grants() {
+    fn only_the_code_exchange_is_a_grant() {
         let grant = |g: &str| {
             let mut m = serde_json::Map::new();
             m.insert("grant_type".into(), g.into());
             check_grant(&m)
         };
         assert!(grant("authorization_code").is_ok());
-        assert!(grant("refresh_token").is_ok());
+        assert!(grant("refresh_token").is_err());
         assert!(grant("client_credentials").is_err());
         assert!(check_grant(&serde_json::Map::new()).is_err());
     }

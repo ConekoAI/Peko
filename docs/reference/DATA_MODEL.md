@@ -1,24 +1,68 @@
 # Peko — Data Model Specification
 
-> Current actor addressing and conversation binding are defined in ADR-073 and
-> the ADR-073 section below. Earlier sprint records describe retired contracts:
-> DIDs are signing credentials, actor references use local/Hub IDs, and sessions
-> bind only to channels.
-
-**Version:** 0.1.0
-**Date:** 2026-10-03 (ADR-067)
-**Status:** Current
 **Companion docs:** [`API_SURFACE.md`](API_SURFACE.md) (public Rust API), [How it works](../HOW_IT_WORKS.md)
 
-Output-limit recovery preserves partial assistant output with its usage and
-existing tool-call/result entries. Continuation guidance is a Hook-origin user
-message tagged `<output-limit-recovery attempt="N/2">`, never a human instruction.
-The counter is run-local and allows two continuations; quota remains persisted
-by the existing meter. This adds no wire or on-disk schema fields.
-Empty billing-only assistant entries remain in JSONL for usage reconciliation,
-but are omitted when building provider request history.
+This document describes the files Peko keeps on disk and the messages it
+exchanges, as the code reads and writes them. A change that breaks an on-disk
+format, an IPC request or a tunnel wire type goes out in a minor version, not a
+patch.
 
-This document defines every on-disk and in-memory data format used by the Peko runtime. It is the authoritative reference for anyone implementing the filesystem loader, session manager, image builder, or any component that reads or writes Peko data. All formats described here must be treated as stable contracts — breaking changes require a version increment.
+## Contents
+
+- [Community participation (ADR-159)](#community-participation-adr-159)
+- [Chat themes (ADR-158)](#chat-themes-adr-158)
+- [Where the Peko folder is (`home.toml`)](#where-the-peko-folder-is-hometoml)
+- [Sealed envelopes (ADR-110)](#sealed-envelopes-adr-110)
+- [Direct links (ADR-125)](#direct-links-adr-125)
+- [Group posts that prove their author (ADR-150 D3–D5)](#group-posts-that-prove-their-author-adr-150-d3d5)
+- [A group's roster chain (ADR-150 D2, D6, D10)](#a-groups-roster-chain-adr-150-d2-d6-d10)
+- [Devices and the person's read mark (ADR-108, ADR-111)](#devices-and-the-persons-read-mark-adr-108-adr-111)
+- [Scheduled messages](#scheduled-messages)
+- [Bootstrap commands (`[bootstrap]`)](#bootstrap-commands-bootstrap)
+- [The seed a peko grew from, and a seed's ancestry (ADR-127)](#the-seed-a-peko-grew-from-and-a-seeds-ancestry-adr-127)
+- [Peko folders, file names, and address spellings (0.1.0)](#peko-folders-file-names-and-address-spellings-010)
+- [Acting-for stamps and the trust floor (ADR-078)](#acting-for-stamps-and-the-trust-floor-adr-078)
+- [A peko's name and handle (ADR-142)](#a-pekos-name-and-handle-adr-142)
+- [Usage record (ADR-141)](#usage-record-adr-141)
+- [Models a peko has used (`seen_models.json`)](#models-a-peko-has-used-seen_modelsjson)
+- [Tool ledger (ADR-079)](#tool-ledger-adr-079)
+- [Static page releases (ADR-162)](#static-page-releases-adr-162)
+- [Built-in tool names and availability](#built-in-tool-names-and-availability)
+- [Cron interval audit timing](#cron-interval-audit-timing)
+- [Anthropic-compatible prompt cache markers](#anthropic-compatible-prompt-cache-markers)
+- [Cron Send history after daemon restart](#cron-send-history-after-daemon-restart)
+- [Principal bootstrap completion (ADR-054)](#principal-bootstrap-completion-adr-054)
+- [Principal avatar (`identity.avatar`)](#principal-avatar-identityavatar)
+- [Principal agent run limit (ADR-067)](#principal-agent-run-limit-adr-067)
+- [Hook manifests (ADR-143)](#hook-manifests-adr-143)
+- [Runtime contract cleanup (ADR-066 P6)](#runtime-contract-cleanup-adr-066-p6)
+- [1. Conventions](#1-conventions)
+- [2. Model catalog (`models.toml`, ADR-068)](#2-model-catalog-modelstoml-adr-068)
+- [3. runtime.toml — Runtime Config](#3-runtimetoml--runtime-config)
+- [5. Session JSONL — Conversation History](#5-session-jsonl--conversation-history)
+  - [5.1 File Conventions](#51-file-conventions)
+  - [5.2 Event Envelope](#52-event-envelope)
+  - [5.3 Event Types](#53-event-types)
+  - [5.4 Session Index Files](#54-session-index-files)
+  - [5.5 Context Cache (`<session-id>.context.cache`)](#55-context-cache-session-idcontextcache)
+  - [5.6 Planning Todo Sidecar](#56-planning-todo-sidecar)
+  - [5.7 Compaction](#57-compaction)
+  - [5.8 The session tree and its paths](#58-the-session-tree-and-its-paths)
+  - [5.9 The trunk session](#59-the-trunk-session)
+  - [5.10 Conversation sessions](#510-conversation-sessions)
+- [5¾. Channel Store — Multi-Principal Chat Event Log](#5-channel-store--multi-principal-chat-event-log)
+- [6. Principal Snapshot Format (.peko)](#6-principal-snapshot-format-peko)
+- [12. Workspace MCP server definitions](#12-workspace-mcp-server-definitions)
+- [13½. IPC — `ExecuteTool` Packet (ADR-061 phase 1)](#13-ipc--executetool-packet-adr-061-phase-1)
+- [13⅝. IPC — `principal_send_stream` packets](#13-ipc--principal_send_stream-packets)
+- [13⅞. The HTTP door (ADR-121)](#13-the-http-door-adr-121)
+- [13¾. `ModelCall` — one-shot inference + the judgment wire (ADR-061 phase 2a)](#13-modelcall--one-shot-inference--the-judgment-wire-adr-061-phase-2a)
+- [13⅞. `Workflow` runner + the `workflows/` directory (ADR-061 phase 2b)](#13-workflow-runner--the-workflows-directory-adr-061-phase-2b)
+- [15. Type Reference](#15-type-reference)
+- [Retired formats](#retired-formats)
+- [Tool binding lifetimes (ADR-069)](#tool-binding-lifetimes-adr-069)
+- [ADR-073 dual identities and conversations](#adr-073-dual-identities-and-conversations)
+- [ADR-081 portable identity](#adr-081-portable-identity)
 
 ---
 
@@ -130,6 +174,13 @@ place when they log in, stops the engine when they log out, and moves an
 older folder (and the `~/.peko-<name>` folders its pointer listed as
 `folders`) into `people/` before it starts the engine.
 
+Peko Chat keeps the pekos on other computers that a place lists in
+`remote-principals.json` there. The app alone reads and writes it, and
+replaces it whole (temp file + rename), as it does `config.toml` when a
+setting changes. A copy that is not valid is renamed
+`remote-principals.json.unreadable` (a later one gets a number,
+`.unreadable.2`) and the list starts empty.
+
 ## Sealed envelopes (ADR-110)
 
 **On the wire.** Every `tunnel_*` envelope one computer sends another
@@ -175,6 +226,25 @@ list's (ADR-111), not this file's.
 first seen with. `changes`: `[{ hub_id, name?, pinned, offered,
 reported_at }]`, waiting for the owner as approval requests
 `apr_keychange<hex>` (kind `key_change`).
+
+**`<config>/runtime/invite_revocations.json`** — mode `0600`. The invite
+links (`peko invite`) the owner revoked: `{ "revoked": { "<jti>": "<RFC
+3339>" } }`, each until no token with that id can be valid any more (30
+days, the longest an invite lasts); at most 1024. Written before
+`principal_revoke_invite` answers. A missing file revokes nothing. While
+one that cannot be read is there, every such link is refused and nothing
+is written to it. An engine that does not know the file ignores it.
+
+**State files that cannot be read.** `peko_keys.json`,
+`device_lists.json`, `channel_forwards.json`,
+`channel_delivery/wanted_files.json`, `usage/allowances.json`, and in a
+peko's `<local>/` `blocks.json`, `parked.json`, `group_wakes/*.json`,
+`hub_matches.json`, `access_pending.json` and `board_stamps.json`: one
+that is not valid JSON for its shape is renamed to `<name>.unreadable`
+(`.unreadable.2`, … when that is taken), the engine logs an error, and the
+store starts empty. One that cannot be opened is left alone: nothing is
+saved over it. `sealing.json` and `links.json` are learned again and are
+overwritten.
 
 ## Direct links (ADR-125)
 
@@ -981,8 +1051,9 @@ registered to, while the computer is on their device list; the answer is
     not parse, leaves `access_last.toml` in force and files a `hand_edit`
     card. No file tool writes any of these, or `ACCESS.toml`, for any run.
   - `board_stamps.json` (also `<local>/`): the stamp of the run that last
-    claimed or updated each board item, `{"<channel>/<item>": ActingFor}`,
-    the newest 500. A check-in on the item acts for it, capped at the
+    claimed or updated each board item, `{"<channel>|<item>": {…ActingFor,
+    at?}}`, the newest 500 by `at` (when it was recorded; an entry without
+    it is the oldest). A check-in on the item acts for it, capped at the
     check-in job's own stamp (ADR-134 D2 rule 4).
   - `<runtime>/remote_owners.json`: what the directory last said of each
     peko on PekoHub this computer knows, `{"<hub id>": {owner, runtime}}`.
@@ -1086,7 +1157,8 @@ registered to, while the computer is on their device list; the answer is
   `pending`|`approved`|`denied`, `digest` of tool + arguments, and optional
   `grant: {kind: "tool"|"mcp"|"read"|"write"|"part", value}` when the call was not
   listed in `ACCESS.toml` (ADR-113 D10): *always* adds it to the actor's
-  `[contact]` section there). At most 5 pending per conversation, tasks handed
+  `[contact]` section there). Removed 30 days after `expires_at`, decided or
+  not. At most 5 pending per conversation, tasks handed
   to the owner (ADR-100) not counted. The owner
   lists and decides them over IPC: `approval_list {name}` →
   `approval_list {name, approvals: [{id, actor, actor_name?, trust, summary,
@@ -1101,8 +1173,8 @@ registered to, while the computer is on their device list; the answer is
   parses in an old `peko.toml`, confers nothing, and is refused when
   granted. At boot each named actor's grant becomes a `[contact."<address>"]`
   section in `ACCESS.toml` (`[visitors]` plus the `MCP` tool and every MCP
-  server) and the grant is dropped. `Trust::Trusted` stays in the stamp
-  enum so older records still read, but is never minted.
+  server) and the grant is dropped. `trusted` in an older record's stamp
+  reads as `untrusted`.
 - IPC `principal_send` / `principal_send_stream` take an optional
   `send_as: {actor: "visitor:<id>", name?}` (ADR-113 D7): the message is
   from that visitor (`visitor:local:<id>`; ids are 1–128 of letters, digits
@@ -1205,6 +1277,19 @@ name, UTC when absent); `by` is up to two of `day`, `model`, `provider`,
 and `labels` by grouping name, `calls`, `input`, `cached`, `output`,
 `cost_usd` and `unpriced_calls`; rows are sorted by cost, then tokens.
 `peko usage` prints it.
+
+---
+
+## Models a peko has used (`seen_models.json`)
+
+`{config_dir}/pekos/<name>/seen_models.json` is
+`{ "version": 1, "models": ["<model id>", …] }`: the configured model ids the
+peko's root runs have called, sorted. A model's id is added the first time one
+of those runs calls it, and that call's `model.selected` audit event is a
+`Warning` with `first_use: true`; later ones are `Info`. The file is only a
+memory of what was reported: when it is missing or unreadable it starts over
+and each model is reported once more. `.peko` snapshots carry it with the rest
+of the workspace.
 
 ---
 
@@ -1348,6 +1433,13 @@ next future slot.
 For an async run still `running` after the completion wait budget, `finished_at`
 is null. `wait_finished_at` marks the end of that wait; `duration_ms` is its
 duration. These fields do not fabricate task completion or full task duration.
+
+A `Cron` schedule with no occurrence left (an expression whose year has
+passed) gets a `next_run` a century away after its last fire, like a one-shot
+time that has passed; creating a job on such an expression, or changing one to
+it, is refused. A run that crashes ends as `failed` with the reason in `error`,
+as does one whose outcome could not be recorded; a job whose schedule cannot be
+read is parked the same way after that failure.
 
 ## Anthropic-compatible prompt cache markers
 
@@ -1558,8 +1650,9 @@ stamp it acts for. An `Incoming` hook prints nothing or one object,
 sessions: `held.json` (held posts `{id: "held_…", at, channel, post?, author,
 text, hook, reason, released}`, the newest 500), `hooks_pending.json` (`{id:
 digest}`, hooks written but waiting for Confirm; a hook whose manifest and
-workflow still hash to that digest is not loaded) and `hook_failures.json`
-(`{id: {at, error, count}}`). Hooks are read at each turn's edges.
+workflow still hash to that digest is not loaded; while the file is there but
+cannot be read, no hook that acts for the owner with tools loads, and the file
+is left as it is) and `hook_failures.json` (`{id: {at, error, count}}`). Hooks are read at each turn's edges.
 
 The six older points (`PreToolUse`, `PostToolUse`, `Stop`, `AfterAgent`,
 `PromptSection`, `SessionContextBuild`) are retired: a manifest naming one
@@ -1591,39 +1684,6 @@ no longer advertise an empty capability allowlist. Completion and steering
 payload shapes remain unchanged and are owned by `peko-session`; background
 task statuses remain unchanged and are owned by `peko-tools-core`.
 
-## Table of Contents
-
-1. [Conventions](#1-conventions)
-2. [config.toml — Agent Image Config](#2-configtoml--agent-image-config)
-3. [runtime.toml — Runtime Config](#3-runtimetoml--runtime-config)
-4. [team.toml — Team Definition (RETIRED)](#4-teamtoml--team-definition-retired)
-5. [Session JSONL — Conversation History](#5-session-jsonl--conversation-history)
-   - [5.1 File Conventions](#51-file-conventions)
-   - [5.2 Event Envelope](#52-event-envelope)
-   - [5.3 Event Types](#53-event-types)
-   - [5.4 Session Index File](#54-session-index-file)
-   - [5.5 Context Cache (Derived)](#55-context-cache-derived)
-   - [5.6 Compaction](#56-compaction)
-   5½. [Chat Log — Consumer-Visible Conversation History (RETIRED)](#5½-chat-log--consumer-visible-conversation-history-retired)
-   5¾. [Channel Store — Multi-Principal Chat Event Log](#5¾-channel-store--multi-principal-chat-event-log)
-6. [Principal Snapshot Format (.peko)](#6-principal-snapshot-format-peko)
-7. [Team Package Format (.team) (RETIRED)](#7-team-package-format-team-retired)
-8. [Extension Package Format (.ext) (RETIRED)](#8-extension-package-format-ext-retired)
-9. [Local Registry Store (RETIRED)](#9-local-registry-store-retired)
-10. [Instance State](#10-instance-state)
-11. [Markdown Files](#11-markdown-files)
-12. [Workspace MCP server definitions](#12-workspace-mcp-server-definitions)
-13. [Tool Protocol — stdin/stdout](#13-tool-protocol--stdinstdout)
-   13½. [IPC — `ExecuteTool` Packet (ADR-061 phase 1)](#13½-ipc--executetool-packet-adr-061-phase-1)
-   13⅝. [IPC — `principal_send_stream` packets](#13⅝-ipc--principal_send_stream-packets)
-   13¾. [`ModelCall` — one-shot inference + the judgment wire (ADR-061 phase 2a)](#13¾-modelcall--one-shot-inference--the-judgment-wire-adr-061-phase-2a)
-   13⅞. [`Workflow` runner + the `workflows/` directory (ADR-061 phase 2b)](#13⅞-workflow-runner--the-workflows-directory-adr-061-phase-2b)
-14. [Extension Manifest (RETIRED)](#14-extension-manifest-retired)
-15. [Type Reference](#15-type-reference)
-16. [Changelog](#16-changelog)
-
----
-
 ## 1. Conventions
 
 ### 1.1 Null vs. Absent
@@ -1632,30 +1692,32 @@ Fields marked **optional** may be omitted entirely from the file. A present fiel
 
 ### 1.2 Unknown Fields
 
-Parsers must ignore unknown fields. This allows forward-compatible additions without breaking older runtime versions.
+Parsers ignore unknown fields unless a section says otherwise (workspace MCP definitions refuse them). This allows forward-compatible additions without breaking older runtime versions.
 
 ### 1.3 Timestamps
 
-All timestamps are ISO 8601 in UTC with millisecond precision: `2026-03-16T08:00:00.000Z`.
+Timestamps are RFC 3339 in UTC, with a varying number of fractional digits, except where a section says epoch milliseconds (`sessions.json`).
 
 ### 1.4 IDs
 
-Runtime-assigned IDs use a `prefix_` + 8-character base36 string:
+IDs the engine mints carry a prefix that says what they name:
 
-| Prefix | Resource |
+| Format | Resource |
 |--------|----------|
-| `inst_` | Agent instance |
-| `sess_` | Session |
-| `team_` | Team (RETIRED — ADR-039/041) |
-| `evt_` | Session event |
-| `tc_` | Tool call |
-| `msg_` | Message |
+| `prin_` + 32 hex characters | A peko's local id |
+| `evt_` + 32 hex characters | Session event (`model_…` and `compact_…` for those two) |
+| `msg_` + 32 hex characters | Session message, and a post in a channel |
+| `run_…` | Run |
+| `cron_` + 32 hex characters | Scheduled job |
+| `chan_` + 8 base36 characters | Channel (`dm_` + 64 hex characters for a pair DM, §5¾.½) |
+| `plan_` / `node_` + 8 base36 characters | Plan, and a node in a plan |
+| `apr_` / `sec_` + 12 hex characters | Approval request, secret request |
 
-Image IDs use `sha256:` + the full hex digest of the image manifest.
+Session ids are plain UUIDs. A tool call keeps the id the model gave it.
 
 ### 1.5 Defaults
 
-When a field is omitted and a default is listed, the runtime behaves as if the default value was written. Defaults are never written to disk by the runtime — they remain implicit.
+When a field is omitted and a default is listed, the runtime behaves as if the default value was written.
 
 ### 1.6 TOML Versions
 
@@ -1663,92 +1725,7 @@ All TOML files conform to TOML v1.0. String values use double quotes. Multi-line
 
 ---
 
-## 2. config.toml — Agent Image Config
-
-`config.toml` is the only required file in an agent image. It defines the agent's identity, LLM provider, capabilities, hooks, and optional inheritance from a base image.
-
-**Location:** `<agent-image-root>/config.toml`
-
-### 2.1 Full Schema
-
-```toml
-# ── Identity ─────────────────────────────────────────────────────────────────
-
-[agent]
-name        = "researcher"          # REQUIRED. Lowercase alphanumeric + hyphens
-version     = "1.0.0"              # REQUIRED. Semver string
-description = "..."                 # Optional. Free text, shown in registry listings
-author      = "user@example.com"   # Optional
-license     = "MIT"                # Optional
-
-# ── Provider preference (v3+) ────────────────────────────────────────────────
-# Provider/model/API-key wiring lives in the runtime-owned catalog at
-# `~/.peko/providers.toml` plus the OS keychain (service "peko",
-# account = provider_id). An agent only carries soft hints:
-
-preferred_provider_id = "anthropic"   # Optional. Provider id from the catalog.
-preferred_model_id    = "claude-sonnet-4-5"  # Optional. Model id within that provider.
-
-# These are *hints* — `LlmResolver` chooses the actual provider/model
-# at request time using this precedence:
-#   1. explicit caller override (`peko send --model <id>`)
-#   2. session-pinned choice from a prior turn
-#   3. agent.preferred_model_id  <-- here
-#   4. first enabled catalog entry
-
-# v3 agents only carry soft hints. The actual provider wiring
-# (base_url, api_key, model catalog) lives in `~/.peko/models.toml`
-# and the encrypted vault via `peko model add` / `peko credential set`.
-
-# ── Base image inheritance ─────────────────────────────────────────────────
-
-[base]
-image = "pekohub.com/agents/base-researcher:v2"  # Optional. Full image ref or digest
-
-# Tools are available by presence. There is no extension allowlist.
-
-# ── Hooks ──────────────────────────────────────────────────────────────────
-
-[[hooks]]
-type     = "cron"
-schedule = "0 8 * * *"            # Standard crontab syntax (5-field)
-action   = "run"                  # "run" = start a session with trigger as first message
-session  = "new"                  # "new" | "active". Default: "new"
-enabled  = true                   # Optional. Default: true
-
-[[hooks]]
-type    = "webhook"
-path    = "/hooks/github"         # Path suffix under /webhooks/{instance_id}/{token}
-token   = "wh_7kxmnqp4vrlbsdcf8e2nthz9a0yqw5j"  # Optional shared secret
-action  = "run"
-session = "new"
-enabled = true
-
-[[hooks]]
-type    = "event"
-topic   = "tasks.assigned"        # Event bus topic pattern (glob supported)
-action  = "run"
-session = "active"                # Inject into the running active session
-enabled = true
-
-[[hooks]]
-type    = "file_watch"
-path    = "./inbox/"              # Relative to instance workspace
-pattern = "*.pdf"                 # Optional glob filter
-action  = "run"
-session = "new"
-enabled = true
-
-# ── Resource limits ────────────────────────────────────────────────────────
-
-[resources]
-max_concurrent_tools = 5          # Optional. Default: 5
-tool_timeout_seconds = 30         # Optional. Default: 30
-session_timeout_seconds = 3600    # Optional. Idle session timeout. Default: no timeout
-max_session_tokens  = 200000      # Optional. Truncate context if exceeded
-```
-
-### 2.2 Model catalog (v4, ADR-068)
+## 2. Model catalog (`models.toml`, ADR-068)
 
 Models live in the runtime-owned `~/.peko/models.toml`. Each entry describes
 one endpoint/model combination; there is no vendor registry or preset list.
@@ -1855,93 +1832,23 @@ A model without a `context_window` runs as if it took 300,000 tokens
 (`peko_engine::agentic_loop::FALLBACK_CONTEXT_WINDOW_TOKENS`; 128,000 before
 2026-11-25).
 
-Agent configs carry `preferred_model_id` only — never an inline
-`[provider]` block. The v3-cleanup series
-deleted the deprecated field entirely (PR #43 follow-up).
-
-### 2.3 Inheritance and Merging
-
-When `[base]` is specified, the runtime loads the base image's `config.toml` first, then merges the local config on top. Merge rules:
-
-- Scalar fields: local value overwrites base.
-- Workspace tooling is supplied by plain files; capability arrays are retired.
-- `[[hooks]]`: local hooks are appended to base hooks. Base hooks cannot be removed, only added to.
-- `[provider]`: entire section replaced by local if present; otherwise base provider is used.
-
-#### 2.3.1 Circular Dependency Detection
-
-The runtime detects circular base image dependencies and aborts with error `circular_base_dependency`.
-
-**Detection rules:**
-- Maximum inheritance depth: 10 levels
-- If loading a base image that is already in the current inheritance chain, the operation fails
-- Error includes the chain of inheritance that caused the cycle (e.g., `A → B → C → B`)
-
-**Example error:**
-```json
-{
-  "error": {
-    "code": "circular_base_dependency",
-    "message": "Circular base image dependency detected",
-    "details": {
-      "chain": ["my-agent", "base-v2", "base-v1", "base-v2"],
-      "depth_limit": 10
-    }
-  }
-}
-```
-
-### 2.4 Validation Rules
-
-- `name` must match `^[a-z0-9][a-z0-9-]*[a-z0-9]$` (3–64 chars).
-- `version` must be a valid semver string.
-- `schedule` (cron hooks) must be a valid 5-field crontab expression.
-- `token` (webhook hooks), if present, must be 32–128 printable ASCII characters.
-- Duplicate `path` values across `webhook` hooks within the same agent are not permitted.
-
-#### 2.4.1 Webhook Token Security
-
-Webhook tokens are optional but **strongly recommended**. The runtime enforces token requirements based on configuration:
-
-**In `runtime.toml`:**
-```toml
-[daemon]
-require_webhook_tokens = false  # Default: false (development)
-                                # Set to true for production
-```
-
-| Setting | Behavior |
-|---------|----------|
-| `require_webhook_tokens = false` (default) | Token optional; omission logs a warning |
-| `require_webhook_tokens = true` | Token mandatory; webhook hooks without tokens fail validation with `missing_webhook_token` error |
-
-**Best practice:** Always set tokens in production. Tokens should be:
-- Randomly generated (32+ characters)
-- Treated as secrets (stored in environment variables, not committed to version control)
-- Rotated periodically
+A peko names its model with `preferred_model_id` in its `peko.toml`; provider
+settings and keys never go there.
 
 ---
 
 ## 3. runtime.toml — Runtime Config
 
-The daemon's own configuration. Lives at the runtime root.
+The engine's own configuration. Every table is optional; a missing file means
+the defaults, and unknown keys are ignored.
 
-**Location:** `.peko/config.toml` (project-level) or `~/.peko/config.toml` (global)
+**Location:** `$PEKO_HOME/runtime.toml` (`~/.peko/runtime.toml` when
+`PEKO_HOME` is not set). A `peko.toml` found there, the file's name before
+0.1.0, is renamed to `runtime.toml` when the engine starts.
 
 ### 3.1 Full Schema
 
 ```toml
-# ── Daemon ─────────────────────────────────────────────────────────────────
-
-[daemon]
-port        = 11435               # Optional. Default: 11435
-host        = "127.0.0.1"        # Optional. Default: 127.0.0.1 (localhost only)
-log_level   = "info"             # Optional. "error"|"warn"|"info"|"debug"|"trace". Default: "info"
-log_format  = "text"             # Optional. "text"|"json". Default: "text"
-pid_file    = ".peko/run/daemon.pid"  # Optional. Default: as shown
-
-# Remote registry settings are retired (ADR-066).
-
 # ── HTTP door (ADR-121) ────────────────────────────────────────────────────
 
 [network]
@@ -1990,16 +1897,33 @@ direct_peers     = []             # Optional. host:port to dial untold (any
 [computer]
 enabled = true                   # Optional. false: no peko gets `Computer`.
 
-# Tooling is supplied by workspace files; no capability installation settings.
+# ── Retries of model calls ─────────────────────────────────────────────────
+# Values shown are the defaults. Values that do not fit together
+# (max_retries > max_attempts, a zero delay) are replaced by the defaults
+# with a warning.
 
-# ── Principal workspace ──────────────────────────────────────────────────────
-#
-# Teams and the standalone `.peko/agents` / `.peko/teams` roots were RETIRED in
-# favor of the Principal-as-container model (ADR-039/041). Agents are thin
-# Markdown prompts that live inside a Principal (`.peko/pekos/<name>/` or
-# bundled in a `.principal` package). The old `[teams]` / `[agents]` config
-# tables and their `workspace_root` keys no longer exist.
+[provider.retry]
+max_retries        = 5
+retry_delay_ms     = 1000        # doubles per attempt
+retry_max_delay_ms = 30000
+retry_jitter       = 0.1         # 0.1 = ±10%
+max_attempts       = 8           # across the transport and the agent loop
 ```
+
+A second file, `config.toml` in the same folder, holds two tables of its own:
+`[compaction]` (§5.7) and `[power]`, whose `keep_awake = true` (the default)
+holds off idle sleep while a peko works. `Computer` is also off when
+`config.toml` says `[computer] enabled = false`. The daemon's log level comes
+from `RUST_LOG`, not from a file.
+
+### 3.1½ The vault's write lock
+
+`{config_dir}/vault.lock` lies beside `vault.enc`, is empty and is never
+removed. Whoever writes the vault, engine or command line, holds an exclusive
+operating-system lock on it while it reads `vault.enc`, applies its change and
+replaces the file. A process whose key no longer opens the file (another one
+ran `peko vault migrate`), or that finds it damaged, writes nothing and must
+unlock the vault again.
 
 ### 3.1a ChatGPT plan credentials (ADR-115)
 
@@ -2304,571 +2228,223 @@ shell, undone_at?}]}` (paths relative to the workspace when inside it);
 `turn_undo {name, turn}` → `turn_undone {turn, restored: [path], skipped:
 [{path, why}]}`.
 
-### 3.2 Registry settings (retired)
-
-Remote registry configuration and source credentials are retired in ADR-066 P5.
-Local `.peko` snapshots need no registry connection. PekoHub login remains a
-separate credential flow.
-
-
-## 4. team.toml — Team Definition (RETIRED)
-
-> **RETIRED.** Teams were removed in favor of the Principal-as-container model (ADR-039/041). There is no `team.toml` and no `.peko/teams/` directory in the current data model — agents are thin Markdown prompts inside a Principal (`.peko/pekos/<name>/` or bundled in a `.principal` package). The schema below is preserved only as historical reference for the pre-ADR-039 layout.
-
-**Historical location:** `.peko/teams/<team-name>/config.toml`
-
-### 4.1 Full Schema
-
-```toml
-# ── Team identity ──────────────────────────────────────────────────────────
-
-[team]
-name        = "research-team"     # REQUIRED. Lowercase alphanumeric + hyphens
-description = "..."               # Optional
-
-# ── Agent definitions ──────────────────────────────────────────────────────
-
-[[agents]]
-name      = "coordinator"         # REQUIRED. Unique within this team
-image     = "./agents/coordinator" # REQUIRED. Local path, image ref, or digest
-instances = 1                     # Optional. Default: 1
-role      = "coordinator"         # Optional. "coordinator"|"worker"|null
-env       = { CUSTOM_VAR = "value" }  # Optional. Instance-level env overrides
-
-[[agents]]
-name      = "researcher"
-image     = "pekohub.com/agents/researcher:v2.5"
-instances = 3
-role      = "worker"
-
-[[agents]]
-name      = "writer"
-image     = "pekohub.com/agents/writer:v1.0"
-instances = 1
-
-# ── Shared services ────────────────────────────────────────────────────────
-
-[shared.bus]
-backend = "in-memory"             # "in-memory"|"redis"|"nats". Default: "in-memory"
-url     = null                    # Required for redis/nats. e.g. "redis://localhost:6379"
-
-[shared.memory]
-type    = "chroma"                # "chroma"|"qdrant"|"in-memory". Default: "in-memory"
-url     = null                    # Required for chroma/qdrant
-persist = true                    # Optional. Default: true
-
-[shared.files]
-enabled = true                    # Optional. Default: true
-path    = ".peko/teams/research-team/shared/files"  # Optional. Default: as shown
-
-# ── Shared MCPs ────────────────────────────────────────────────────────────
-# These are started once and proxied to all agents in the team.
-
-[[shared.mcps]]
-name    = "browser"
-command = ["npx", "-y", "@browserbasehq/mcp"]
-env     = { BROWSERBASE_API_KEY = "${BROWSERBASE_API_KEY}" }
-```
-
-### 4.2 Agent `image` Resolution
-
-| Value pattern | Resolution |
-|---------------|------------|
-| Starts with `./` or `/` | Filesystem path to agent directory |
-| Contains `:` but not `/` | Local image `name:tag` |
-| Contains `/` | Full registry ref `host/path:tag` |
-| `sha256:...` | Exact digest, registry-independent |
-
-### 4.3 Agent Instance Naming and Identity
-
-When a team is deployed, the runtime creates instances from the `[[agents]]` definitions:
-
-| Field | Usage | Instance Naming |
-|-------|-------|-----------------|
-| `name` | Agent type identifier within the team | Used as prefix for instance names |
-| `instances` | Count of identical instances to create | Instances are named `{name}-{N}` where N starts at 1 |
-
-**Example:**
-```toml
-[[agents]]
-name = "researcher"
-instances = 3
-```
-
-Creates instances with IDs like `inst_7k2mxp3q`, named:
-- `researcher-1` (ID: `inst_7k2mxp3q`)
-- `researcher-2` (ID: `inst_2nqkrp8x`)
-- `researcher-3` (ID: `inst_5vlmds4w`)
-
-**Addressing instances:**
-- Via daemon API: Use the instance ID (`inst_...`)
-- Via A2A bus: Use the instance name (`researcher-1`) with `Direct` message type
-- Instance names are unique within a team; instance IDs are globally unique
-
-### 4.4 Shared Bus Backend Requirements
-
-| Backend | Requirement |
-|---------|-------------|
-| `in-memory` | None. All instances must be in the same process |
-| `redis` | Redis 6.2+ with Streams support. Set `url` |
-| `nats` | NATS 2.2+ with JetStream. Set `url` |
-
 ---
 
 ## 5. Session JSONL — Conversation History
 
-Sessions are stored as JSONL (newline-delimited JSON) files. Each line is exactly one event. The file is append-only — events are never modified or deleted in place.
+Sessions are stored as JSONL (newline-delimited JSON) files, one event a line. New events are appended; what the model sees after a compaction is worked out when the file is read (§5.7). Only a page limit (§5.4) deletes events.
 
-**Location:** `<instance-workspace>/sessions/<session-id>.jsonl`
-
-**Example (current):** `<principal-workspace>/sessions/sess_9nrwbf1v.jsonl` — sessions are blackboxed under the owning Principal (ADR-041). *(Pre-ADR-039 historical form: `.peko/teams/<team>/agents/<instance>/sessions/...`.)*
+**Location:** `<data dir>/pekos/<name>/local/sessions/<session-id>.jsonl`. A session belongs to one peko and is that peko's private working memory: the conversation people see is the channel (§5¾).
 
 ### 5.1 File Conventions
 
-- Each line is a complete, independently parseable JSON object.
-- Lines are separated by `\n` (Unix line endings).
-- No trailing comma. No outer array wrapper.
-- The file is written atomically: new events are first written to `<filename>.tmp`, then `rename()` appends to the live file. A partial `.tmp` file indicates a crash mid-write and must be discarded.
-- Files are UTF-8 encoded.
+- Each line is a complete, independently parseable JSON object, UTF-8, ended by `\n`.
+- An event is one appended write, flushed to disk under a file lock. A last line cut short by a crash is skipped when the file is read.
+- When an append would take the file past 10 MiB, the file is renamed to `<session-id>.<n>.jsonl` (`n` counts up from 1, the oldest) and appending goes on in a fresh `<session-id>.jsonl`. Every reader sees the pages and the live file as one transcript. The session keeps its id.
 
 ### 5.2 Event Envelope
 
-Every line shares this envelope:
-
-```json
-{
-  "id":         "evt_001",
-  "type":       "<event-type>",
-  "session_id": "sess_9nrwbf1v",
-  "ts":         "2026-03-16T08:05:00.000Z",
-  "seq":        1,
-  ...type-specific fields
-}
-```
+Every line carries:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `id` | string | Unique event ID within the session |
 | `type` | string | Event type (see §5.3) |
-| `session_id` | string | ID of the session this event belongs to |
-| `ts` | string | ISO 8601 timestamp of when the event was written |
-| `seq` | integer | Monotonically increasing sequence number, starting at 1 |
+| `id` | string | Unique event id (§1.4) |
+| `ts` | string | When the event was written |
+
+The fields of the event's type follow beside them.
 
 ### 5.3 Event Types
 
+The engine writes three types: `session.created`, `message.v2` and `system`. Files may hold others from older versions (`thinking`, `spawn.request`, `spawn.result`, `a2a.sent`, `a2a.received`, `hook.trigger`, `session.ended`); they parse and are not shown to the model.
+
 #### `session.created`
 
-Written as the very first line of every new session file.
+The first line of every session file.
 
 ```json
 {
-  "id": "evt_001",
   "type": "session.created",
-  "session_id": "sess_9nrwbf1v",
-  "ts": "2026-03-16T08:05:00.000Z",
-  "seq": 1,
-  "instance_id": "inst_7k2mxp3q",
-  "image_digest": "sha256:a3b5c7d9e1f2...",
+  "id": "evt_6f0d…",
+  "ts": "2026-12-16T08:05:00.123Z",
+  "instance_id": "0b7c5a7e-…",
+  "image_digest": "",
   "parent_session_id": null,
   "trigger": "user"
 }
 ```
 
-> **Reparenting:** the `Session` tool's `move` action rewrites
-> `parent_session_id` in the session index (the source of truth for
-> parentage) and appends a `system` event (`event: "reparent"`, with
-> `old_parent` / `new_parent` in `detail`) to the session's JSONL as an
-> audit trail. The `session.created` header's `parent_session_id` is
-> **stale after a reparent** — it records parentage at creation time and
-> is never read back. Moves that would create a parent↔child cycle are
-> refused.
+`instance_id` is the session's own id and `image_digest` is empty. `trigger` says how the session started: `user`, `cron`, `branch` or `spawn` (`webhook`, `event` and `file_watch` are accepted when read).
 
-| `trigger` | Meaning |
-|-----------|---------|
-| `user` | Interactive session started by a user |
-| `cron` | Started by a cron hook |
-| `webhook` | Started by a webhook delivery |
-| `event` | Started by an event bus message |
-| `file_watch` | Started by a file watch trigger |
-| `branch` | Created from a branch of another session |
-| `spawn` | Created as a subagent by a parent session |
+> **Moving a session:** the `Session` tool's `move` action rewrites
+> `parent_session_id` in `sessions.json`, the source of truth for parentage,
+> and appends a `system` event (`event: "reparent"`, with `old_parent` and
+> `new_parent` in `detail`). The `parent_session_id` of `session.created`
+> keeps the parent at creation and is never read back. A move that would make
+> a session its own ancestor is refused.
 
----
+#### `message.v2`
 
-#### `user.message`
-
-A message sent by the user (or a hook trigger payload).
+One message of the conversation, tool calls and their results included.
 
 ```json
 {
-  "id": "evt_002",
-  "type": "user.message",
-  "session_id": "sess_9nrwbf1v",
-  "ts": "2026-03-16T08:05:00.000Z",
-  "seq": 2,
-  "message_id": "msg_3xpwqr7n",
-  "content": "Summarise the Q4 earnings report.",
-  "source": "user"
+  "type": "message.v2",
+  "id": "evt_91c2…",
+  "ts": "2026-12-16T08:05:04.100Z",
+  "message_id": "msg_3b7e…",
+  "role": "assistant",
+  "content": [ { "type": "text", "text": "Here is the summary." } ],
+  "timestamp": "2026-12-16T08:05:04.100Z",
+  "metadata": {},
+  "usage": { "input": 1200, "output": 85, "total": 1285 },
+  "role_metadata": { "Assistant": { "provider": "work-model", "model": "claude-sonnet-4-5",
+                                    "usage": { "input": 1200, "output": 85, "total": 1285 } } }
 }
 ```
 
-| `source` | Meaning |
-|----------|---------|
-| `user` | Typed by a human |
-| `hook` | Injected by a hook trigger |
-| `a2a` | Sent by another agent via the event bus |
-| `spawn_parent` | Sent by the spawning parent agent |
+| Field | Description |
+|-------|-------------|
+| `message_id` | The message's own id |
+| `role` | `user`, `assistant`, `system` or `tool` |
+| `content` | Content blocks (`peko_message::ContentBlock`): text, thinking, media, tool calls and tool results |
+| `timestamp`, `metadata` | The message's time and free-form extras |
+| `tool_call_id` | On a `tool` message, the call it answers |
+| `usage` | Tokens the provider reported, when it did (§2) |
+| `role_metadata` | `{"User": {"source"}}`, `{"Assistant": {"provider", "model", "usage"}}`, `"System"`, or `{"Tool": {"tool_call_id"}}` |
 
----
+A user message's `source` is `user`, `hook`, `a2a`, `spawn_parent`, `cron` or `agent`. The tool ledger (ADR-079) is the durable record of every tool call.
 
-#### `assistant.message`
-
-The final, complete text response from the LLM for a turn.
-
-```json
-{
-  "id": "evt_003",
-  "type": "assistant.message",
-  "session_id": "sess_9nrwbf1v",
-  "ts": "2026-03-16T08:05:04.100Z",
-  "seq": 5,
-  "message_id": "msg_7xpwqr9n",
-  "content": "The Q4 earnings report shows revenue of $4.2B...",
-  "usage": {
-    "input_tokens": 1240,
-    "output_tokens": 382,
-    "total_tokens": 1622
-  }
-}
-```
-
-`usage` reflects the token counts for the entire turn (all LLM calls combined, including tool result re-submissions).
-
----
-
-#### `thinking`
-
-Extended thinking content produced before or during a response. Only written if the provider and model support it and it is enabled in `[provider]`.
-
-```json
-{
-  "id": "evt_004",
-  "type": "thinking",
-  "session_id": "sess_9nrwbf1v",
-  "ts": "2026-03-16T08:05:00.800Z",
-  "seq": 3,
-  "content": "I need to search for recent financial data for ACME Corp..."
-}
-```
-
----
-
-#### Tool calls and results
-
-Tool calls and their results are `message.v2` content blocks
-(`ContentBlock::ToolCall` / `ContentBlock::ToolResult`). The standalone
-`tool.call` / `tool.result` event types were never written and are retired;
-the per-principal tool ledger (ADR-079) is the durable record of every call.
-
----
-
-#### `spawn.request`
-
-This agent spawned a subagent.
-
-```json
-{
-  "id": "evt_007",
-  "type": "spawn.request",
-  "session_id": "sess_9nrwbf1v",
-  "ts": "2026-03-16T08:06:00.000Z",
-  "seq": 6,
-  "tool_call_id": "tc_5cxnor",
-  "child_image": "researcher:v2",
-  "child_instance_id": "inst_9pqrst2x",
-  "child_session_id": "sess_2kxmnqp4",
-  "task": "Summarise the Q4 earnings report at https://...",
-  "async": false
-}
-```
-
----
-
-#### `spawn.result`
-
-The spawned subagent completed.
-
-```json
-{
-  "id": "evt_008",
-  "type": "spawn.result",
-  "session_id": "sess_9nrwbf1v",
-  "ts": "2026-03-16T08:06:45.200Z",
-  "seq": 7,
-  "tool_call_id": "tc_5cxnor",
-  "child_instance_id": "inst_9pqrst2x",
-  "child_session_id": "sess_2kxmnqp4",
-  "output": "The Q4 report summary is...",
-  "error": null,
-  "duration_ms": 45200
-}
-```
-
----
-
-#### `a2a.sent`
-
-This agent sent a message on the A2A event bus.
-
-```json
-{
-  "id": "evt_009",
-  "type": "a2a.sent",
-  "session_id": "sess_9nrwbf1v",
-  "ts": "2026-03-16T08:07:00.000Z",
-  "seq": 8,
-  "message_type": "Task",
-  "topic": "tasks",
-  "to": "inst_2nqkrp8x",
-  "payload": {
-    "task": "Find recent news about ACME Corp",
-    "priority": "high"
-  }
-}
-```
-
----
-
-#### `a2a.received`
-
-This agent received a message from the A2A event bus.
-
-```json
-{
-  "id": "evt_010",
-  "type": "a2a.received",
-  "session_id": "sess_9nrwbf1v",
-  "ts": "2026-03-16T08:07:01.100Z",
-  "seq": 9,
-  "message_type": "TaskResult",
-  "topic": "tasks.results",
-  "from": "inst_2nqkrp8x",
-  "payload": {
-    "result": "ACME Corp announced a new product line...",
-    "task_id": "tc_5cxnor"
-  }
-}
-```
-
----
-
-#### `hook.trigger`
-
-The session was activated by a hook.
-
-```json
-{
-  "id": "evt_011",
-  "type": "hook.trigger",
-  "session_id": "sess_9nrwbf1v",
-  "ts": "2026-03-16T08:00:00.000Z",
-  "seq": 1,
-  "hook_type": "cron",
-  "schedule": "0 8 * * *",
-  "payload": null
-}
-```
-
-For webhook hooks, `payload` contains the decoded request body. For `file_watch`, it contains `{ "path": "...", "event": "created" }`.
-
----
+A reply cut off by the output limit is kept as it is, and the turn goes on from
+a user message with source `hook` tagged `<output-limit-recovery attempt="N/2">`,
+at most two in a run. A reply that ends in a tool call whose arguments are not
+valid JSON is continued the same way with
+`<tool-call-recovery attempt="N/2">`, at most two in a row. Assistant messages
+that hold only usage stay in the file and are left out of what the model is
+sent.
 
 #### `system`
 
-A system-level annotation. Used for recording significant runtime events that affect the session but are not part of the conversation content.
+Something the engine records that is not part of the conversation.
 
 ```json
 {
-  "id": "evt_012",
   "type": "system",
-  "session_id": "sess_9nrwbf1v",
-  "ts": "2026-03-16T09:00:00.000Z",
-  "seq": 10,
-  "event": "context_truncated",
-  "detail": {
-    "reason": "max_session_tokens exceeded",
-    "tokens_before": 210000,
-    "tokens_after": 180000,
-    "events_dropped": 4
-  }
+  "id": "model_7a10…",
+  "ts": "2026-12-16T11:00:00.000Z",
+  "event": "model_change",
+  "detail": { "provider": "work-model", "model_id": "claude-sonnet-4-5" }
 }
 ```
-
-Common `event` values:
 
 | `event` | Meaning | `detail` fields |
 |---------|---------|-----------------|
-| `context_truncated` | Context was truncated due to token limit | `reason`, `tokens_before`, `tokens_after`, `events_dropped` |
-| `session_resumed` | Session was resumed from storage | `resumed_at` |
-| `instance_restarted` | The instance was restarted | `restart_count` |
-| `plugin_applied` | A plugin was applied | `plugin_id` |
-| `compaction` | Conversation history was compacted (ADR-022) | `summary`, `messages_compacted`, `tokens_before`, `tokens_after`, `compaction_number`, optional `details` (file ops, phase, `user_messages`) |
-| `model_change` | The LLM model was changed mid-session | `provider`, `model_id` |
+| `compaction` | Earlier messages were summarized (ADR-022) | `summary`, `messages_compacted`, `tokens_before`, `tokens_after`, `compaction_number`, optional `details` |
+| `model_change` | The session went on with another model | `provider`, `model_id` |
+| `cwd` | The working directory the session started in | `path` |
+| `reparent` | The session was moved | `old_parent`, `new_parent` |
 
-**Compaction event (ADR-022):**
+The `details` of a `compaction`:
 
 ```json
 {
-  "id": "evt_015",
-  "type": "system",
-  "session_id": "sess_9nrwbf1v",
-  "ts": "2026-04-26T10:30:00.000Z",
-  "seq": 15,
-  "event": "compaction",
-  "detail": {
-    "summary": "## Goal\nSummarise Q4 earnings...",
-    "messages_compacted": 12,
-    "tokens_before": 45000,
-    "tokens_after": 8000,
-    "compaction_number": 1,
-    "details": {
-      "read_files": ["src/main.rs"],
-      "modified_files": [],
-      "image_token_count": 0,
-      "phase": "pre_turn",
-      "user_messages": [
-        "Summarise the Q4 earnings report.",
-        "Keep the summary under 200 words"
-      ]
-    }
+  "read_files": ["src/main.rs"],
+  "modified_files": [],
+  "image_token_count": 0,
+  "phase": "pre_turn",
+  "user_messages": [
+    "Summarise the Q4 earnings report.",
+    "Keep the summary under 200 words"
+  ]
+}
+```
+
+`phase` is `pre_turn`, `mid_turn` or `standalone_turn`. `user_messages` holds the user messages of the summarized part word for word (oldest first, each at most 2,000 characters, chosen newest first within 20,000 tokens), so what was asked survives the summary; §5.7.5 shows how it is given back to the model.
+
+---
+
+### 5.4 Session Index Files
+
+Two files beside the transcripts describe the sessions of the peko.
+
+`sessions.json` maps each session id to its entry:
+
+```json
+{
+  "0b7c5a7e-…": {
+    "session_id": "0b7c5a7e-…",
+    "agent_name": "root",
+    "created_at": 1766649900000,
+    "updated_at": 1766653500000,
+    "message_count": 13,
+    "turn_count": 6,
+    "last_total_tokens": 9840,
+    "total_input_tokens": 41200,
+    "total_output_tokens": 3100,
+    "transcript_file": "0b7c5a7e-….jsonl",
+    "title": "Q4 earnings analysis",
+    "parent_session_id": "5d1f…",
+    "trigger": "spawn",
+    "peer_type": null,
+    "peer_id": null,
+    "slug": "q4-earnings",
+    "pruned_pages": 0,
+    "compaction_count": 0,
+    "consecutive_auto_compactions": 0,
+    "consecutive_compaction_failures": 0,
+    "compartment": { "kind": "internal" }
   }
 }
 ```
 
-The optional `details` object carries the tracked file operations plus, since compaction audit fix #6, `user_messages`: the compacted-away region's verbatim user messages (oldest first, each capped at 2,000 characters, selected newest-first under a fixed 20,000-token budget). On context rebuild, the summary system message appends them as a `<user-messages>` block (see §5.6.5) so the user's exact intent survives summarization loss. Pre-fix-#6 events have no `user_messages` field and render exactly as before.
+| Field | Description |
+|-------|-------------|
+| `created_at`, `updated_at`, `last_compaction_at` | Epoch milliseconds |
+| `last_total_tokens` | Tokens of the latest assistant message (`context_window` in older files) |
+| `model_context_limit` | The model's context window, when known |
+| `parent_session_id` | The parent in the session tree; `null` for the trunk (§5.9) |
+| `channel_id` | The conversation the session belongs to, when it is one (§5.10) |
+| `community` | A hosted community's channel instead (ADR-159) |
+| `peer_type`, `peer_id` | An older form of the same binding; cleared once `channel_id` is set |
+| `slug` | The session's path segment, unique under its parent (§5.8) |
+| `page_limit`, `pruned_pages` | How many closed compaction pages to keep (absent = all), and how many have been deleted; page numbers do not shift |
+| `compaction_count` | Compactions so far; the source of `compaction_number` and of the per-session limit |
+| `last_compaction_at`, `consecutive_auto_compactions`, `consecutive_compaction_failures` | The cooldown and back-off between compactions, kept across runs |
+| `compartment` | `{"kind": "internal"}` or `{"kind": "conversation", "channel"}` (ADR-078), set at creation and kept when the session moves |
 
-When a `compaction` event is present, the runtime builds the LLM context by emitting the summary as a system message, followed only by messages that appear **after** the compaction event in the JSONL. Messages before the compaction are not sent to the LLM — they are preserved in the JSONL for audit but do not contribute to the context window.
-
-**Model change event:**
-
-```json
-{
-  "id": "evt_016",
-  "type": "system",
-  "session_id": "sess_9nrwbf1v",
-  "ts": "2026-04-26T11:00:00.000Z",
-  "seq": 16,
-  "event": "model_change",
-  "detail": {
-    "provider": "openai",
-    "model_id": "gpt-4o"
-  }
-}
-```
-
----
-
-#### `session.ended`
-
-Written as the final line when a session is explicitly closed. Not written on crash — the absence of this event indicates an unclean termination.
-
-```json
-{
-  "id": "evt_013",
-  "type": "session.ended",
-  "session_id": "sess_9nrwbf1v",
-  "ts": "2026-03-16T09:05:00.000Z",
-  "seq": 11,
-  "reason": "user_closed",
-  "turn_count": 6,
-  "total_tokens": 9840
-}
-```
-
-| `reason` | Meaning |
-|----------|---------|
-| `user_closed` | User explicitly ended the session |
-| `instance_stopped` | Instance was stopped while session was active |
-| `idle_timeout` | Session exceeded `session_timeout_seconds` |
-| `max_tokens_reached` | Hard token limit hit and session cannot continue |
-
----
-
-### 5.4 Session Index File
-
-Alongside each `.jsonl` file is a `.index.json` sidecar. It is maintained by the runtime and provides O(1) lookup of session metadata without scanning the full JSONL.
-
-**Location:** `<session-id>.index.json`
-
-```json
-{
-  "session_id": "sess_9nrwbf1v",
-  "instance_id": "inst_7k2mxp3q",
-  "created_at": "2026-03-16T08:05:00.000Z",
-  "updated_at": "2026-03-16T09:05:00.000Z",
-  "turn_count": 6,
-  "event_count": 13,
-  "total_tokens": 9840,
-  "parent_session_id": null,
-  "trigger": "user",
-  "ended": true,
-  "title": "Q4 earnings analysis"
-}
-```
+Optional fields are left out when unset. `archived`, `standing` and `privileged` in older files are ignored.
 
 The `title` field is the session's readable name beside its slug. A session an agent creates takes the `title` its creator gave (`Agent` `title`, one line of at most 80 characters), else the first line of its task (at most 60 characters); channel sessions and the seeded `tmp` / `trash` nodes get fixed titles. `Session move` changes it, and `Session find` matches it.
 
+`peers.json` lists the sessions of each peer:
+
+```json
+{ "peers": { "<peer key>": { "active_session_id": "0b7c5a7e-…", "session_ids": ["0b7c5a7e-…"] } } }
+```
+
+Deleting a session takes its id out of `session_ids` and clears `active_session_id` when it pointed there; the peer's entry goes with its last session.
+
 ---
 
-### 5.5 Context Cache (Derived)
+### 5.5 Context Cache (`<session-id>.context.cache`)
 
-Alongside each `.jsonl` file is an optional `.context.cache` file. It is a **derived, discardable** cache that provides fast session resume by storing the current LLM message list after compaction has been applied.
-
-**Location:** `<session-id>.context.cache`
-
-**Format:**
-
-```text
-# peko-context-cache v1
-# checksum: <blake3 hash of .jsonl content>
-# entries: <number of lines in .jsonl>
-[<array of ChatMessage>]
-```
-
-**Properties:**
-
-- **Derived**: Can be rebuilt at any time by walking the `.jsonl` and applying compaction events.
-- **Discardable**: Safe to delete. The runtime will transparently rebuild it on next load.
-- **Validated**: On load, the runtime verifies the blake3 checksum and entry count match the current `.jsonl`. If stale, the cache is ignored and rebuilt.
-- **Rewritten after compaction**: When compaction occurs, the cache is rewritten to contain `[system_prompt, summary_message, …recent_messages]`.
-
-**Lifecycle:**
-
-```
-1. Session created → .jsonl written, no cache yet
-2. First resume → build_context() walks .jsonl, writes cache
-3. Subsequent resumes → load_context_cache() validates checksum, loads directly
-4. Compaction occurs → update_context_cache() rewrites cache
-5. External .jsonl modification → checksum mismatch on next load → cache rebuilt
-```
-
-**Backward compatibility:** Old single-file sessions (`.jsonl` only) work transparently. The cache is generated on first `load_context_fast()`.
+Older versions kept a copy of the message list here. Nothing reads or writes it now and it is safe to delete; the engine removes it when the session starts a new page, is pruned or is deleted.
 
 ---
 
 ### 5.6 Planning Todo Sidecar
 
-Planning todos created via the `Task action create`/`Task action get`/`Task action list`/`Task action update` tools are persisted in a per-session JSONL sidecar alongside the main conversation JSONL.
+Planning todos created with the `Task` tool (`create` / `get` / `list` / `update`) are persisted in a per-session JSONL sidecar alongside the main conversation JSONL.
 
 **Location:** `<session-id>.todos.jsonl`
 
-**Format:** Each line is an independently parseable JSON object representing the current state of a single todo. Lines are separated by `\n` and the file is rewritten atomically on every mutation (`<filename>.todos.tmp` + `rename()`).
+**Format:** Each line is an independently parseable JSON object representing the current state of a single todo. Lines are separated by `\n` and the file is rewritten atomically on every mutation (a temporary file, then `rename()`).
 
 ```json
 {
-  "taskId": "todo:abc123",
+  "taskId": "todo:5f0c…",
   "subject": "Write tests",
-  "description": "Add unit tests for Task action create",
+  "description": "Add unit tests for the parser",
   "activeForm": "Writing tests",
   "status": "in_progress",
   "owner": "claude",
@@ -2879,7 +2455,7 @@ Planning todos created via the `Task action create`/`Task action get`/`Task acti
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `taskId` | string | Unique todo identifier |
+| `taskId` | string | `todo:` + 32 hex characters |
 | `subject` | string | Short imperative title |
 | `description` | string? | Longer details |
 | `activeForm` | string? | Present-continuous form for UI spinners |
@@ -2891,23 +2467,22 @@ Planning todos created via the `Task action create`/`Task action get`/`Task acti
 **Properties:**
 
 - **Session-scoped**: Todos are tied to the session key; different sessions have independent sidecars.
-- **Atomic**: Every create/update rewrites the entire sidecar via tmp + rename, so a crash cannot produce a partially updated file.
+- **Atomic**: Every create/update rewrites the entire sidecar through a temporary file and a rename, so a crash cannot produce a partially updated file.
 - **Optional**: Sessions that never use planning tools have no `.todos.jsonl` file.
 
 ---
-
 ### 5.7 Compaction
 
-Compaction is the process of summarizing old conversation history to stay within the LLM's context window. It is triggered automatically when token usage crosses a configurable threshold. The `peko session compact` CLI command was removed in ADR-041; compaction is now initiated automatically by the Principal or through extensions/hooks that target the Principal's session-router.
+Compaction is the process of summarizing old conversation history to stay within the LLM's context window. It starts by itself when token usage crosses a configurable threshold, or when a peko asks for it with the `Agent` tool's `compact` action.
 
-#### 5.6.1 Trigger Conditions
+#### 5.7.1 Trigger Conditions
 
 Compaction triggers when **either** condition is met:
 
 1. **Ratio threshold**: `estimated_tokens >= (context_window * auto_threshold_percent / 100)`
 2. **Reserved headroom**: `estimated_tokens >= (context_window - reserve_tokens)`
 
-Default values (from `config.toml` `[compaction]` section):
+Settings, with their defaults, in the `[compaction]` table of `config.toml` in the config folder (`~/.peko/config.toml`):
 
 ```toml
 [compaction]
@@ -2915,20 +2490,22 @@ enabled = true
 auto_threshold_percent = 85
 reserve_tokens = 16384
 keep_recent_tokens = 20000
+max_compactions_per_session = 100
+cooldown_seconds = 60
 ```
 
-#### 5.6.2 Context Building with Compaction
+#### 5.7.2 Context Building with Compaction
 
 When building the LLM context from a session that contains compaction events:
 
 1. Find the **latest** `system` event with `event: "compaction"`.
-2. Emit the compaction's `summary` as a system message (with `<read-files>` / `<modified-files>` and, when `details.user_messages` is present, the `<user-messages>` block — see §5.6.5).
+2. Emit the compaction's `summary` as a system message (with `<read-files>` / `<modified-files>` and, when `details.user_messages` is present, the `<user-messages>` block — see §5.7.5).
 3. Emit only messages that appear **after** the compaction event in the JSONL.
 4. Messages before the compaction are preserved in `.jsonl` for audit but excluded from the LLM context.
 
 If multiple compaction events exist, only the latest one is applied. Earlier compactions are superseded.
 
-#### 5.6.3 Turn Boundaries
+#### 5.7.3 Turn Boundaries
 
 Compaction respects conversation turn boundaries:
 
@@ -2937,7 +2514,7 @@ Compaction respects conversation turn boundaries:
 
 If the token-based cut would land on a tool result, it is moved backward to the nearest valid cut point.
 
-#### 5.6.4 Split-Turn Handling
+#### 5.7.4 Split-Turn Handling
 
 When a single turn exceeds `keep_recent_tokens`, the cut may land mid-turn. In this case:
 
@@ -2945,7 +2522,7 @@ When a single turn exceeds `keep_recent_tokens`, the cut may land mid-turn. In t
 2. A **turn-prefix summary** is generated from the early part of the split turn.
 3. The two summaries are merged with a `**Turn Context (split turn):**` separator.
 
-#### 5.6.5 Structured Summary Format
+#### 5.7.5 Structured Summary Format
 
 The built-in compactor produces summaries in this structured format:
 
@@ -2999,8 +2576,7 @@ Keep the summary under 200 words
 
 File operations are tracked across compactions by scanning tool calls in the messages being summarized.
 
-The `<user-messages>` block (compaction audit fix #6, the Codex
-`COMPACT_USER_MESSAGE_MAX_TOKENS` pattern) preserves the compacted-away
+The `<user-messages>` block preserves the compacted-away
 region's verbatim user messages so exact user intent survives
 summarization loss. The compactor collects them newest-first under a
 fixed 20,000-token budget (chars/4 estimate), caps each message at
@@ -3011,7 +2587,7 @@ live compaction path and the resume path render it from
 `details.user_messages`, so the reconstructed summary message is
 identical after a restart.
 
-The `<archived-pages>` footer (ADR-051, 2026-09-05) is appended after
+The `<archived-pages>` footer (ADR-051) is appended after
 the `<user-messages>` block whenever the session has at least one
 compaction-archived page. It lists one line per page — page number,
 compaction number, chars/4 token estimate, first-user-message title
@@ -3025,574 +2601,84 @@ regenerate it by scanning the stored events
 identical text and the catalog is always current.
 
 ---
+### 5.8 The session tree and its paths
 
-### 5.8 Agent-Owned Session Management (2026-08-09)
+A peko's sessions form a tree through `parent_session_id`. The tree is
+organization, not privilege: what a run may reach follows whom it acts for
+(ADR-078). An owner run reaches every session of the peko; any other run only
+those of its own compartment, and everything else reads as missing.
 
-The unified session/run framework ("coin model") adds the following
-format-level changes. Sessions stay blackboxed under the owning
-Principal (ADR-041) and user-invisible (ADR-042); every surface here
-is agent-facing only.
+A session may carry a `slug`, a path segment unique under its parent (1 to 64
+characters, no `/`, no `:`, no space at either end). Tools name a session by
+its path from the root of the caller's tree, `sess:/a/b`; a bare `/a/b` is
+read the same way. `sess:/` is the trunk. A step that names no child is
+refused with the slugs that exist there. Tools never take a raw session id.
+In listings, ancestors without a slug are skipped and a session without one
+shows its id as the last segment, which cannot be used as an address.
 
-**`SessionEntry` / `SessionMetadata` new fields** (both
-`#[serde(default)]` — pre-2026-08-09 `sessions.json` files load with
-both = `false`):
+- `Agent` `new` creates a session at `path`, or continues the one that is
+  there. `branch` copies a session's live context to `path`; the copy is a
+  session of its own.
+- `Session` `copy` and `move` take a `target` path. A slug that a sibling
+  already has is refused, naming the other session.
+- A run cannot move or delete the session it runs in or one above it, nor the
+  trunk, nor a session with a run going on.
+- Deleting a session removes its transcript and every page.
 
-| Field | Type | Description |
-|-------|------|-------------|
-| ~~`archived`~~ | — | Retired 2026-09-26; ignored when present in old files |
-| ~~`standing`~~ | — | Retired; ignored when present in old files |
-| ~~`privileged`~~ | — | Retired 2026-09-12 with the subtree rule; reach is now a property of the run (ADR-078: owner runs reach the whole store, others only their own compartment); ignored when present in old files |
-| `slug` | string \| null | Per-parent-unique path segment for `/a/b` addressing (2026-08-15, Phase 1b). `#[serde(default, skip_serializing_if = "Option::is_none")]` on the entry. See "Session path addressing" below |
-| `compaction_count` | u32 | Successful compactions recorded for this session (compaction audit fix #4, 2026-09-04). The per-session sequence the JSONL boundary event's `compaction_number` derives from; the per-run `BackgroundCompactor` hydrates from it at run start so `max_compactions_per_session` is a per-session limit, not per-run |
-| `last_compaction_at` | u64 \| null | Last compaction attempt (success or failure) as epoch milliseconds; drives the cross-run cooldown / escalating failure backoff |
-| `consecutive_auto_compactions` | u32 | Consecutive auto-compactions; the per-session gate behind `max_consecutive_auto` |
-| `consecutive_compaction_failures` | u32 | Consecutive failed compaction attempts (reset on success); drives the escalating failure backoff across runs |
+`Session` `find` matches titles and slugs first, then the text of user and
+assistant messages (upper and lower case alike), and answers with a short
+excerpt around each match.
 
-**`PeerInfo.active_session_id` is now `Option<String>`**
-(`#[serde(default)]`). Deleting a session scrubs its id from the
-peer's `session_ids` and clears the active pointer only when it
-pointed at the deleted session — the peer entry (and its other
-sessions) survives, staying routable/listable; the entry is dropped
-only when no sessions remain. Pre-change `peers.json` (`String`
-values) deserializes unchanged.
+Every new peko gets two ordinary sessions, `/tmp` for work to be thrown away
+and `/trash` for sessions about to be deleted. They are made once: a peko that
+removes one keeps it removed, and nothing empties `/trash` by itself.
 
-**Session ids are stable for life.** The trunk id (the session with
-`parent_session_id = None`, looked up via
-`peko_session::ownership::find_trunk_session(metas)`) and
-spawned/peer-child session ids never change. **Sprint 6 (2026-08-20)
-collapsed all engine-internal ids to opaque UUIDs** —
-`peko_session::SessionId` is a newtype around `Uuid`, and the legacy
-`root:self` magic string is retired. The per-peer
-deterministic conversational ids (`root:{peer}`, `root:cron:{peer}`)
-were RETIRED on 2026-08-17 (Phase 7) — external ingress lands in
-per-peer standing children of the trunk (§5.10); those ids are never
-created anymore, and legacy files carrying them are ordinary
-unprotected sessions. The 2026-08-09 chapter mechanism (pending
-changes in `<sessions_dir>/chapters.json`, id rotation to
-`{live}#{YYYYMMDD-HHMMSS}`) was removed on 2026-08-13 (round 7) —
-legacy `#`-suffixed JSONLs stay on disk but are inert: never paged,
-never stitched, never listed.
+### 5.9 The trunk session
 
-**Transcript paging.** When appending an event would push a session's
-JSONL past `rotate_bytes`, the file pages in place instead of
-rotating the id:
+The trunk is the session without a parent, the root of the tree: the peko's
+own ongoing work, with no one on the other side. There is one per peko and it
+always has the same id. The engine manages it, so tools cannot move or delete
+it. On disk it is an ordinary session.
 
-- `<session-id>.jsonl` — the current page (append target, always the
-  newest).
-- `<session-id>.1.jsonl` … `<session-id>.N.jsonl` — older pages,
-  chronological by number (1 = oldest). Page numbers are discovered
-  by scanning the sessions dir for `<session-id>.<n>.jsonl` and
-  parsing `<n>` numerically; there is no page index in the metadata
-  controller.
+Trunk turns act only for the owner. They come from the keepalive and other
+scheduled jobs: a `Cron` job with a `message` runs its turn there, and its
+answer stays there unless the turn posts it with `ChannelSend`. The job's
+`target` is absent or `"trunk"`, which mean the same; anything else is refused
+when the file loads and when the job is added. A job that fires on an interval
+needs one of at least 60 seconds. A job that runs a tool with
+`wake_on_completion` puts a note in the trunk when the tool ends.
 
-Rotation renames `<session-id>.jsonl` → `<session-id>.<n>.jsonl`
-(`n = max(existing pages) + 1`) under the append `FileLock` and
-appends continue into a fresh `<session-id>.jsonl`; the
-`sessions.json` entry and `transcript_file` are untouched.
-`SessionStorage::load_events` / `load_normalized` stitch pages 1..N
-plus the current page transparently, so every reader (history,
-context build, compaction, transcript search) sees one continuous
-transcript. `delete_session` removes the current page, every page,
-and the `.index.json` / `.context.cache` sidecars; `branch_session`
-copies all pages preserving relative names under the new id. A boot
-sweep pages any oversized live JSONLs found.
+### 5.10 Conversation sessions
 
-**Transcript search.** `session search` is a case-insensitive
-substring scan over the text content of user/assistant message events
-in each in-scope session's JSONL (tool-call JSON is not matched).
-Hits are `(session_id, role, timestamp, snippet)` with a ~160-char
-snippet centered on the match. Subtree (spawned) callers are scoped
-to their own subtree; archived sessions are excluded.
+Each conversation has a session of its own, a child of the trunk, made the
+first time it is needed and found again by its `channel_id`. The peko's
+answers there are worked out in that session and posted to the channel.
 
-**Session path addressing (slugs).** Sessions form trees via
-`parent_session_id`; each session may carry a `slug` — a
-per-parent-unique path segment (1–64 chars, no `/`, no `:`, no
-leading/trailing whitespace) — so a session is addressable as
-`/a/b/c` from anywhere inside its own tree. `:` is reserved for raw
-session ids (the tree-root shape `root:<dim>:<name>` and the
-runtime-extension prefixes `spawn:<uuid>:` / `channel:<id>:`); the
-`validate_slug` `:` arm keeps the LLM-facing grammar unambiguous
-by construction (slugs cannot look like raw ids).
-`title` stays free-form display text; the slug is the machine-stable
-segment.
-
-- **Uniqueness is per parent**: two sessions may share a slug iff
-  their parents differ. Enforced at every set point (`session
-  rename`'s `slug` param, the Agent tool's `name` param at spawn,
-  `branch`'s derived `<source-slug>-branch` — uniquified
-  `-branch-2`, … — and `move`, which re-checks against the
-  DESTINATION's siblings) by scanning siblings in the metadata slice;
-  a conflict is a structured error naming the conflicting session id.
-- **LLM-facing addressing grammar (sprint 5)** — every tool
-  parameter that takes a session reference (`session_key` on the
-  `Session` tool incl. `move`'s `new_parent`; `session_key` on the
-  Agent tool's `resume`/`compact`) accepts one of three forms via
-  the canonical `peko_session::path::resolve_reference` entry point:
-
-  | Form | Example | Resolver branch |
-  |------|---------|-----------------|
-  | Absolute slug path | `/a/b/c` | `resolve_path` (caller-anchored) |
-  | Caller's own session id (UUID) | engine self-reference | Self-reference shortcut |
-  | Anything else | non-`/`, non-self | **REFUSED** with structured error |
-
-  - `/` alone anchors at the caller's **topmost ancestor** (the root
-    of the caller's tree); each further segment selects the child
-    of the current node whose slug equals the segment. An unknown
-    segment errors with the available child slugs at the failing
-    level.
-  - The engine self-reference shortcut returns the caller's own
-    UUID verbatim — every `current_session` shape at the engine
-    boundary (and nothing else) flows through this arm.
-  - **Sprint 6 commit 2 collapsed the three-form grammar to two:**
-    the caller-relative slug arm (`resolve_relative`) and the shape
-    heuristic (`looks_like_session_id`) are retired now that
-    engine-internal ids are opaque UUIDs and the only legitimate
-    non-`/` input on the LLM-facing surface is the engine's own
-    session id. The engine-internal entrypoint
-    (`resolve_id_or_path`) is also retired — engine sites
-    canonicalize via `SessionId::from` directly.
-
-  Resolution is cycle-safe and happens in the runtime adapter layer
-  before the (unchanged) ownership guards; ids remain the canonical
-  key everywhere else, and resolver input is slug-only on the
-  LLM-facing surface — raw ids are never accepted there.
-- The trunk carries no slug and is addressable only as
-  `sess:/` (legacy `/`) from inside its own tree. Listings and prompt context
-  return `sess:/`, which round-trips through read tools and list/find scopes.
-  Mutation path validation remains unchanged; storage ids and transcripts
-  are unchanged (2026-10-07).
-- `session list` shows every session the run may reach — the whole
-  store for an owner run, its own compartment for any other run
-  (ADR-078) — and the `path` parameter narrows to a subtree within that.
-  (The earlier subtree default and `scope: "principal"` widening were
-  retired with the subtree rule.)
-- `session list` entries carry `slug` and a computed absolute `path`:
-  ancestors without a slug are skipped as
-  intermediate segments; the trunk is `sess:/`, and other slugless targets fall back to their raw
-  id as the last segment (e.g. `/memory/550e8400-…`).
-- `Agent` `action = "new"` REQUIRES a `name` slug (validated
-  upfront via `validate_slug`); standing-child attach by name still
-  works — a `name` matching an existing `standing == true`
-  session in the caller's subtree re-attaches via the resume path
-  instead of minting a fresh session.
-
-The pure resolver/validators live in `peko_session::path`
-(`resolve_reference`, `resolve_path`, `compute_path`,
-`validate_slug`, `slug_conflict`, `derive_branch_slug`) over
-`&[SessionMetadata]` slices — no IO, no locks, mirroring the
-ownership-guard style. **Sprint 6 commit 2** retired
-`resolve_id_or_path`, `resolve_relative`, and `looks_like_session_id`
-(now that engine-internal ids are opaque UUIDs and the LLM-facing
-grammar is strict two-form).
-
-**Standing named children (`[children]` in `peko.toml`, Phase
-2).** A principal may declare standing first-level children that
-persist for the principal's lifetime and are resumed by name:
-
-```toml
-[children.memory]
-subagent_type = "archivist"        # required, nonempty
-description = "Long-term memory"   # optional; becomes the session title
-```
-
-**Principal runtime id (2026-09-06).** `peko.toml` carries an
-optional top-level `id = "prin_..."` — the principal's stable runtime
-`PrincipalId`. Written at create; on load a missing `id` (legacy file)
-is generated once and re-persisted. Before this field the id was
-regenerated on every load, which forked peer DM channels on each daemon
-restart. **Agent name-keyed identities:** the root agent's DID is
-resolved through `<identities_dir>/by-name/<name>.json` (a small
-`{"did": "..."}` alias) instead of re-minting per turn.
-
-Each table key (`memory`) is the child's slug and must pass
-`validate_slug` (1–64 chars, no `/`, no surrounding whitespace); a bad
-name or a missing/blank `subagent_type` is a structured load error.
-
-At root-agent run setup the runtime ensures each declared child EXISTS
-(`principal::children::ensure_declared_children`): a session whose
-`slug == <name>` AND `standing == true` AND `trigger == "spawn"` whose
-parent chain roots at the principal's trunk session (looked up via
-`peko_session::ownership::find_trunk_session(metas)` — sprint 6
-re-anchored from the retired owner root `root:{owner}` in Phase 7
-and from the retired `root:self` magic string in sprint 6) is left
-untouched; otherwise the child is created — metadata + JSONL
-created-event only, **no LLM turn, no run** — with:
-
-| Field | Value |
-|-------|-------|
-| `trigger` | `"spawn"` |
-| `standing` | `true` (prune-exempt) |
-| `slug` | the declaration name |
-| `parent_session_id` | the trunk session UUID (resolved via `find_trunk_session(metas)`); may DANGLE until the first self-turn creates the trunk — the ownership walks tolerate this by design |
-| `title` | `description`, falling back to the name |
-
-The declaration is also recorded as a `system` event
-(`"event": "standing_child_declared"`, detail `{name, subagent_type,
-description}`) in the child's JSONL so a later attach can recover the
-declared `subagent_type` without re-reading the principal config.
-Ensure-declared failures (corrupt config, storage errors) warn and
-continue — they never crash principal init.
-
-The `Agent` tool's `new` action with a `name` param attaches by name:
-when the caller's subtree already contains a session with `slug ==
-name` AND `standing == true` AND `trigger == "spawn"`, the run
-re-attaches to it via the resume guard stack (the call's `prompt`
-drives the turn; `subagent_type` must match the recorded declaration
-when one is recoverable). A `name` colliding with a NON-standing
-session is a structured refusal — rename semantics live in the
-`Session` tool. No `name` → unchanged fresh-UUID spawn.
-
-### 5.9 The Principal Trunk Session (2026-08-15, Phase 3; Phase 7 re-route 2026-08-17; sprint 6 re-anchor 2026-08-20)
-
-A principal has a forever-continuous SELF session — the trunk `/` of
-its session tree — anchored as the session with
-`parent_session_id = None`, looked up via
-`peko_session::ownership::find_trunk_session(metas)`. **Sprint 6
-(2026-08-20) retired the legacy `root:self` magic-string id**:
-engine-internal ids are now opaque UUIDs, and the trunk anchor is
-"the root of the tree" rather than a literal. The trunk is keyed by
-no peer: it is the principal's own ongoing working session, keeping
-the principal an active actor (supervising children, organizing
-memory) instead of a passive request handler.
-
-**Phase 7 (2026-08-17): the trunk is the ONLY root-family session.**
-The per-peer root sessions (`root:{peer}`, `root:cron:{peer}`) are
-retired — the routing code that minted them is deleted, and those ids
-are never created anymore:
-
-- **All external ingress lands in per-peer standing children of the
-  trunk** (§5.10). `PrincipalManager::receive` / `receive_streaming`
-  and the IPC `principal_send` handler find-or-create the peer's child
-  (`ensure_peer_child`) and drive the turn in it via the shared
-  `PeerChildTurns` bundle (`SubagentExecutor::resume_streaming` under
-  the hood). The permission check (`build_router_context`), DM-channel
-  projection (the peer's `dm-<slug>` channel), and the per-peer
-  serial queue all survive — the run permit and steering inbox are
-  re-keyed to the CHILD session id, and the child run drains that
-  shared inbox at iteration boundaries (a concurrent second send
-  steers the live child run). `ChannelKind::Cron` arriving at
-  `receive`/`receive_streaming` delegates to the trunk path.
-- **The `RootRouter` is trunk-only**: `route`/`route_streaming`
-  refuse peer channels loudly (a routing bug, not a fallback), and
-  `root_session_id_for_channel` resolves both `Trunk` and `Cron` via
-  `find_trunk_session`. The retired per-peer memory-recall artifact
-  writes are gone; `PrincipalManager::record_peer_recall` (keyed by
-  child session id) is the write path.
-- **Guards:** the engine-managed refusals (delete/archive/move
-  "managed by the engine" in the session tool surface) and the
-  idle-prune exemption match exactly the trunk UUID (resolved via
-  `find_trunk_session`). Retired-shape ids carry no protection —
-  they are plain sessions (and are never created).
-
-- **On disk** it is an ordinary session JSONL
-  (`<sessions_dir>/<trunk_uuid>.jsonl`) with the standard paging,
-  index, and metadata treatment; nothing about the file format is
-  special.
-- **Turns** arrive via `PrincipalManager::receive_trunk`, which uses
-  the principal's owner as the *proxy subject* for the permission
-  check and memory recall (existing gates work unchanged) but always
-  runs in the resolved trunk UUID (`ChannelKind::Trunk`). Trunk turns
-  skip slash preprocessing and keep the per-session run permit +
-  steering fallback (a second tick steers the live run).
-- **Conversation record:** trunk turns are NOT projected into any
-  per-peer conversation record — the trunk has no peer thread. The
-  trunk session JSONL is the durable record (the chat-log store that
-  once held per-peer projections was retired in Phase 13).
-- **Messenger:** `resolve_peer_via_parent_walk(trunk_uuid, metas)`
-  returns `None` — the trunk has no external peer (no `peer_type` /
-  `peer_id` stamped on its metadata) and must never resolve as a peer
-  literally named "self". The retired `root:{peer}` /
-  `root:cron:{peer}` key forms no longer parse as peer keys at all;
-  `originating_peer` resolves peer-child sessions from their stamped
-  `peer_type`/`peer_id` metadata plus the parent-linkage walk
-  (`resolve_peer_via_parent_walk`, sprint 6 commit 1 — replaces the
-  deleted `peer_from_session_key`). *Retired by ADR-078:* whom a run
-  serves is its `ActingFor` stamp; `originating_peer` is removed.
-
-**Cron targeting (Phase 7).** `CronJobAction::Send`'s optional
-`target` field (`#[serde(default, skip_serializing_if =
-"Option::is_none")]`, validated on deserialize) has collapsed to a
-single destination — the trunk:
-
-| Value | Fire behavior |
-|-------|---------------|
-| absent / `null` (default) | The turn fires into the trunk UUID via `receive_trunk`; the fired prompt lives in the trunk session JSONL (the `record_cron_input` chat-log projection was dropped in Phase 13), and the outcome is cross-posted as a `⏰ [cron job '<name>' fired] …` note to the OWNER'S PEER CHILD session (found via `find_peer_child` — the retired `root:{owner}` is never addressed) |
-| `"trunk"` | Identical to the default — the Phase-3 "trunk skips the note" special case is gone (the note lives in the owner child, not the trunk, so it no longer duplicates anything) |
-| anything else | Structured error at JSON load, at `CronScheduler::add_job`, and (defensively) at fire time |
-
-Cron `Notify` jobs (pure delivery, no turn) append their `⏰` note to
-the target peer's child session (find-only — a note never provisions
-a child) and the `[notify]` self-view line to the trunk's JSONL when
-the trunk exists.
-
-Creation surface: the `Cron action create` tool's `target` param (valid only
-together with `message`). The legacy `peko cron add / at / every /
-add-idle / add-event` CLI subcommands were retired on 2026-08-25
-when cron became a fully internal principal tool.
-
-**SpawnTool wake attribution (Phase 3b, 2026-08-15).** `SpawnTool`
-jobs take no `target` param; their `wake_on_completion` steer message
-posts to the trunk inbox (pre-3b: the owner's conversational
-`root:{owner}` inbox). PEKO.md §K requires cron `Send` and SpawnTool
-wakes to target the same principal root — the trunk.
-
-**Trunk keepalive floor (Phase 3b; widened in Phase 7).** A `Send`
-job with an `Every { every_ms }` schedule is refused at
-`CronScheduler::add_job` when `every_ms < 60_000`
-(`TRUNK_MIN_INTERVAL_MS`) — every tick is a full LLM turn in the
-trunk, so a floorless self-poke loop is a runaway token-burn
-anti-pattern. Since Phase 7 every Send job is trunk-bound, so the
-floor applies to the default target as well as explicit `"trunk"`.
-`At`, `Cron`, `Idle`, and `Event` schedules are exempt
-(explicit or event-driven cadence).
-
-### 5.10 Peer-Child Provisioning (sprint 2 Phase 5, 2026-08-17; sprint 6 re-anchored)
-
-Every external ingress peer gets a standing first-level child of the
-trunk that acts as that peer's permanent conversation
-with the principal. `principal::peer_children::ensure_peer_child`
-find-or-creates it (metadata + JSONL created-event only — no LLM turn,
-no run); idempotent per peer. The child's slug is derived by
-`peer_child_slug`:
-
-| Peer | Slug |
+| Conversation with | Slug |
 |------|------|
-| `user:local` (CLI owner) | `local-user` |
-| `user:{id}` | `user-{sanitized}` — lowercase ascii alnum kept, everything else → `-`, repeats collapsed, ends trimmed; empty result falls back to bare `user` |
-| `principal:{did}` | `principal-{fragment}` — first 16 lowercase ascii alnum chars of the DID |
-| `public` | structured error — public is not a session peer (ADR-039) |
+| The person at this computer | `local-user` |
+| Another person | `user-<id>`: lowercase letters and digits kept, everything else `-` |
+| A visitor | `visitor-<id>`, the same way |
+| A peko | `principal-` + the first 16 hex digits of the SHA-256 of its signing DID |
+| A group | `group-<channel>`, the same way |
 
-Slugs pass `validate_slug` and are capped at 64 chars. A slug already
-held under the trunk by a DIFFERENT session (sanitized collision, e.g.
-`user:Foo Bar` vs `user:foo-bar`) retries with `-2`, `-3`, … suffixes;
-each peer's lookup walks the same suffix chain so provisioning stays
-idempotent per peer.
+A slug another session already has gets `-2`, `-3` and so on. The session is
+created with `trigger: "spawn"` and the conversation's compartment.
 
-Created children carry:
-
-| Field | Value |
-|-------|-------|
-| `trigger` | `"spawn"` |
-| `slug` | the derived (possibly suffixed) slug |
-| `parent_session_id` | the trunk UUID (resolved via `find_trunk_session(metas)`); may DANGLE until the first self-turn creates the trunk — the ownership walks tolerate this by design |
-| `title` | the peer's display string (e.g. `user:alice`) |
-| `peer_type` / `peer_id` | the REAL peer (not the `standing_*` placeholder declared children use) |
-
-**Ownership semantics.** Reach comes from the run's acting-for stamp,
-not from the child (ADR-078): a run acting for the owner reaches the whole
-store, a run acting for anyone else only its own conversation's
-compartment. (The `privileged` flag the owner's child used to carry was
-retired 2026-09-12.) The self-safety guards — ancestor, self-mutation,
-trunk — apply to every run. The ingress re-route that sends peer traffic to these children landed in
-Phase 7 (§5.9): `PrincipalManager::receive` / `receive_streaming`, the
-IPC
-`principal_send` handler, and the group-channel wake all
-drive turns in the peer's child via the shared
-`principal::child_turns::PeerChildTurns` bundle.
-
-**Peer-facing T1 role (`[routing].peer_agent`, ADR-052 D3 —
-2026-09-11).** By default every peer-facing turn (peer-DM ingress
-children, passive channel bindings, group wakes) inherits the
-principal's ROOT persona. A principal may opt out per-workspace by
-naming a role in `peko.toml`:
+The role its turns run (ADR-087) is the first that resolves of: the channel
+binding's `role`; `routing.peer_agent` in `peko.toml`; in a group, the seeded
+`group` role; the seeded `conversation` role; `root`. A role is
+`roles/<name>.md` or `roles/<name>/ROLE.md` in the peko's workspace. A name
+that does not resolve logs a warning and the next is tried.
 
 ```toml
 [routing]
-peer_agent = "channel-comm"   # Optional. Default: None (root persona)
+peer_agent = "channel-comm"   # Optional
 ```
 
-The value resolves through the Agent tool's lookup order —
-`<workspace>/agents/<name>/AGENT.md` then
-`<workspace>/agents/<name>.md` — and that file's Markdown body
-replaces the root prompt body for those turns. Only the prompt body
-swaps: the agent/session naming stays the root prompt's name (the
-cross-path active-run guard keys on it). An unresolvable or
-unparseable role logs a warning and falls back to the root persona —
-a bad value never breaks peer ingress.
-
-**Recall artifact target (Phase 6, wired in Phase 7 — 2026-08-17).**
-The `memory_index.json` `SessionArtifact` shape is unchanged, but the
-`session_id` VALUE for peer-chat recall is re-pointed: pre-paradigm
-the root router artifacted the peer's `root:{peer}` session;
-`PrincipalManager::record_peer_recall` (called by the Phase 7 ingress
-wrappers around the child-turn driver) artifacts the peer's standing
-child session id instead. The read side
-(`PrincipalMemory::find_latest_session_for_peer`) is peer-keyed and
-unaffected. No migration: stale `root:{peer}` artifacts simply age
-out of use.
-
----
-
-## 5½. Chat Log — Consumer-Visible Conversation History (RETIRED)
-
-> **RETIRED (sprint 3 Phase 13, 2026-08-19).** The `peko-chat-log`
-> crate was deleted from the workspace once its last writer — the
-> cron `Send` fired-prompt projection
-> (`PrincipalManager::record_cron_input`) — was dropped (sprint 3
-> Phase 11 had already moved the peer-conversation projection onto
-> the per-peer DM channels, and Phase 12b moved the messenger's
-> notes there too). The consumer-visible conversation record is now
-> the **peer DM channel** (§5¾): `peko log` and the `principal_log`
-> IPC read the DM channel's `Posted` events, and the row type lives
-> on as `peko_core::ipc::packet::PrincipalLogMessage` (same wire
-> shape as the old `ChatLogMessage`). Pre-Phase-11 shards under
-> `<data-dir>/chat_logs/` stay on disk unread; nothing reads or
-> writes them anymore. The description below is preserved only as
-> historical reference for the on-disk history.
-
-The chat log is the runtime-owned, append-only, **consumer-visible**
-record of the text messages an external participant actually
-exchanged with a Principal. It is **distinct from the session
-JSONL** (§5): the session JSONL is mutable principal-owned working
-memory optimized for the agent loop, while the chat log was —
-pre-Phase-11 — the only record surfaced by `peko log`, the desktop's
-`principal_log` IPC, and any future chat-history surface.
-
-The two stores are intentionally separate so internal execution
-detail (prompts, tool calls, thinking blocks, compactions, model
-changes, branches) cannot leak into the user-visible chat surface
-and so internal session evolution cannot disturb the consumer
-contract.
-
-### 5½.1 File Conventions
-
-**Root:** `<data-dir>/chat_logs/` (resolved via
-`PathResolver::chat_logs_dir()`).
-
-**Shard layout:** one JSONL file per `(principal, peer)` pair:
-
-```
-<root>/<blake3(principal_did)>/<blake3(peer_subject)>.jsonl
-```
-
-Both directory and file names are full BLAKE3 hashes so the layout
-is self-validating (any mismatch between the hashed path and the
-shard's header record is treated as corruption) and so the layout
-is safe under arbitrary `ActorRef` and DID strings.
-
-**Per-shard header:** the first line of every shard is a
-self-describing record so the file can be validated without
-consulting any external index:
-
-```json
-{"kind":"thread","schema_version":1,"principal":"did:peko:principal:…","peer":{"kind":"user","id":"alice"}}
-```
-
-The header pins the `(principal, peer)` pair the shard claims to
-represent. A shard with a header that doesn't match its hashed
-path fails `ChatLogStore::read_page` with
-`ChatLogError::ThreadMismatch`.
-
-### 5½.2 Record Envelope
-
-Two record kinds appear on a shard; both are JSON objects on a
-single line:
-
-```jsonc
-// thread header — first line of every shard
-{"kind":"thread","schema_version":1,"principal":"…","peer":{…}}
-
-// one consumer-visible message
-{
-  "kind":"message",
-  "schemaVersion":1,
-  "id":"chat_<uuid-simple>",
-  "sender":<ActorRef>,
-  "timestamp":"2026-07-20T12:34:56.789Z",
-  "text":"…",
-  "correlationId":null|"<id>"
-}
-```
-
-Fields:
-
-| Field | Type | Notes |
-|-------|------|-------|
-| `schemaVersion` | u8 | Currently `1`. Bumping it forces a migration. |
-| `id` | string | `chat_` prefix + UUID simple-hex. Stable per shard. Used for paging dedupe on the desktop. |
-| `sender` | `ActorRef` | `{kind:user,id:…}`, `{kind:principal,id:<did>}`, or `{kind:public}`. Determines direction. |
-| `timestamp` | RFC 3339 | UTC. |
-| `text` | string | Plain text. The runtime never persists markdown, tool output, or thinking blocks here. |
-| `correlationId` | string? | Pairs request/response lines for principal-to-principal exchanges. |
-
-### 5½.3 Append Semantics
-
-Appends follow the same durability contract as the session JSONL
-(§5.1) so torn final lines and racing appenders behave the same
-way:
-
-- `O_APPEND` open so concurrent writers never interleave bytes
-  inside a single line.
-- `write_all` then `sync_data` per record, then `sync_dir` on the
-  parent directory so the directory entry is durable.
-- A `FileLock` keyed on the shard path is acquired before each
-  append and held until `sync_data` completes; the lock has a 10 s
-  acquire timeout and PID-based stale detection.
-- A process-local `tokio::sync::Mutex<()>` per shard serializes
-  in-process appenders before they reach the cross-process lock.
-- Torn final lines are detected on read (line does not end in
-  `\n` after `serde_json::from_slice::<ChatLogRecord>` returns
-  `Err`) and silently dropped — same shape as session JSONL.
-
-### 5½.4 Sender Constraints
-
-`ChatLogStore::append_message` rejects senders that aren't one of
-the two participants of the thread (`ActorRef::Principal(key.principal)`
-or `key.peer`) with `ChatLogError::InvalidSender`. The constraint
-is in place so a runtime bug can't sneak an unrelated ActorRef
-into a peer's thread and break the privacy contract — every
-line in a shard is provably between the two parties the shard
-is named after.
-
-### 5½.5 Paging and Cursors
-
-Reads start at EOF and walk backward in bounded 64 KiB chunks,
-collecting `limit + 1` messages so the caller can detect
-`has_more`. The page is then reversed so the caller sees
-oldest-to-newest within each page.
-
-Cursors are **opaque, versioned, thread-bound** base64-url strings
-carrying the thread fingerprint (BLAKE3 of `<principal>\0<peer>`)
-and the byte offset before the oldest returned line:
-
-```
-<version><fingerprint-hash-hex><base64-url(offset, 8 bytes BE)>
-```
-
-A cursor issued for thread A is rejected (`ChatLogError::Cursor`) if
-reused against thread B, and a cursor pointing past EOF or
-mid-line is rejected (`ChatLogError::InvalidOffset`). Cursors
-remain valid across subsequent appends because appends only grow
-the file monotonically — older byte offsets stay valid.
-
-### 5½.6 Lifetime
-
-Chat-log shards share the lifetime of the principal they belong
-to. `PrincipalManager::remove` resolves the principal's stable DID
-before evicting in-memory state, then calls
-`ChatLogStore::remove_principal` which deletes the principal's
-shard directory. Cleanup failures surface as
-`PrincipalManagerError::Io` rather than silently retaining
-removed data.
-
-There is no retention, no tombstones, no legacy fallback, and no
-migration path from session JSONL to chat log. The split is a
-clean pre-launch cutover.
-
-### 5½.7 Channel Filter
-
-Only peer-chat channels are logged: `Cli`, `Http`, `Hub`, `A2a`
-(covering both `A2a` and `P2p`), and `Webhook`. Automation
-inputs (`Cron`, `FileWatch`) are deliberately excluded because
-they're not conversations — they don't have a peer, and surfacing
-their outputs as chat messages would mislead the consumer.
-
-For principal-to-principal exchanges, **both sides record their
-own view** (the recipient via `PrincipalManager::receive` with
-`ChannelKind::A2a`; the caller via `SendPeerTool` in
-`tunnel::principal_send_tool.rs`). The two views are independent
-shards keyed on each principal's DID; deleting one principal
-removes only its own view.
+`<data dir>/pekos/<name>/local/memory_index.json` keeps one entry per
+conversation session (`sessions`, newest first), for finding a peer's latest
+session. It is derived and not part of a snapshot.
 
 ---
 
@@ -3601,9 +2687,8 @@ removes only its own view.
 `peko-channel` (`peko-rs/channel/`) storage. Distinct from the
 session JSONL (§5, the principal's private working memory): a
 channel's log is an append-only event log shared by its members.
-Since Phase 13 it also IS the consumer-visible conversation record
-(the chat log, §5½, is retired) — `peko log` reads the peer DM
-channels.
+It is also the conversation people see: `peko log` and Peko Chat read
+it.
 
 ### 5¾.1 On-Disk Layout
 
@@ -3678,7 +2763,10 @@ session finishes (ADR-096 D3). Only a channel's own conversation session
 keeps a list for it: owner runs elsewhere (the trunk, the owner's DM) are only
 told that posts came and where they are answered, and keep none (ADR-096 D2).
 `read_marks.json`, `attention.json`, and `board_check_ins.json` are
-written under a `FileLock` (`<file>.lock`) held across load → save.
+written under a `FileLock` (`<file>.lock`) held across load → save. A lock
+file is `{pid, created_at, token}`: `token` names the one acquisition that may
+remove it (older versions write none), and another process may take it
+over once `pid` is gone or it is 30 seconds old.
 `board_check_ins.json` keeps, per principal, the check-ins that already
 brought one of its board items back (a check-in fires once); the writer
 prunes it to items whose check-in is still due.
@@ -3724,7 +2812,7 @@ tunnel frame carries it.
 Shared-tier channels (PR-3d `pin_to_shared`) use the same layout
 under `<shared_dir>/channels/<channel_id>/`.
 
-### 5¾.½ ChannelId Typed Prefixes (sprint 4)
+### 5¾.½ ChannelId Typed Prefixes
 
 A `ChannelId` (`peko-rs/protocol/src/channel.rs`) is a `String` newtype
 whose wire form selects the dispatch branch of `ChannelSend`:
@@ -3737,10 +2825,8 @@ whose wire form selects the dispatch branch of `ChannelSend`:
 | `group:<slug>`        | `Group`    | Plain fire-and-forget post                 |
 
 `ChannelId::parse` accepts any of the four forms; `ChannelId::kind()`
-returns the dispatch kind in O(1). The wire form IS the routing
-identity for `principal:<did>` channels (sprint 4 — `peer_dm` sets
-`CreateOpts::id` to `ChannelId::for_principal(did)` so `peko log`
-consumers and `ChannelSend`'s dispatch agree without translation).
+returns the dispatch kind. `principal:` and `user:` forms are addresses to
+send to; the conversation itself is stored under its pair id, `dm_<64 hex>`.
 
 **On-disk path normalization**: typed-prefix ids contain colons
 (invalid in directory names on Windows / classic Unix filesystems).
@@ -3777,9 +2863,10 @@ Bare `chan_*` ids are unchanged (no colons). `channel_dir_name` and
 A binding names the principal's conversation session for the channel
 (a session id, or the bare `/slug` path of a DM's peer child) and its
 wake policy: `human` (every human root post starts a turn — a DM's fixed
-policy), `mention` (a human root post naming `@<name>` — a group's
-default), or `off`. Principal-authored posts and replies never start a
-turn under any policy (ADR-072). Only the runtime writes a binding, when
+policy), `mention` (a group's default), or `off`. In a group a post wakes
+the peko when it addresses it, whoever wrote it: a mention, a reply to its
+post, an answer to its card or a board item for it (ADR-128). In a DM another
+peko's post starts no turn. Only the runtime writes a binding, when
 it creates that session inside the channel's compartment: a DM's on
 first ingress or first `ChannelSend`, a group's on first wake or on
 `Channel create` / `wake`. The session side (`SessionEntry.channel_id`)
@@ -4322,7 +3409,7 @@ The owner's other computer reads the host's models through PekoHub:
 ```
 
 Signed payloads: `peko-peko-models-request/1` (every request field but the
-signature) and `peko-peko-models/1` (… with `modelsB64u`, the serialized
+signature) and `peko-peko-models/1` (… with `models_b64u`, the serialized
 list). `models` is the host's enabled catalog entries, id and display name
 only, when `sourcePrincipalDid` owns the peko; empty otherwise. PekoHub relays
 both only between two runtimes of the same account. IPC:
@@ -4363,7 +3450,7 @@ The owner's other computer lists and decides the peko's pending requests
 ```
 
 Signed payloads: `peko-peko-approvals-request/1`, `peko-peko-approvals/1`
-(… with `approvalsB64u`, the serialized list), `peko-peko-approval-decide/1`
+(… with `approvals_b64u`, the serialized list), `peko-peko-approval-decide/1`
 and `peko-peko-approval-decided/1` — every field but the signature, plus
 `iat`/`exp` (five minutes). The host lists, and applies a decision, only
 when `sourcePrincipalDid` owns the peko (an empty list, or `decided: false`
@@ -4400,7 +3487,8 @@ plus 30 s, and a message does not bring it forward.
 `conversation` is the DM or group channel id the continuation's reply is
 posted to; `lane` the model the run uses; `kind` `peko_limit`,
 `provider_quota`, or `provider_unreachable`. Written atomically on every
-change (temp file + rename); an unreadable file reads as nothing parked.
+change (temp file + rename); one that does not parse is set aside and
+reads as nothing parked.
 Sessions on one lane share `attempts` and `next_attempt_at`; a `peko_limit`
 entry holds every lane until the meter resets.
 
@@ -4413,12 +3501,15 @@ Under the channel runtime dir, `channel_delivery/`:
   recipient_runtime_id, item, created_at, attempts, last_attempt}`,
   where `item` is `{"kind":"event", channel, event, source}` or
   `{"kind":"invite", channel, inviter, creator_did, invitee}` or
-  `{"kind":"user_invite", channel, invitee}` (ADR-090) — the
+  `{"kind":"user_invite", channel, invitee}` (ADR-090),
+  `{"kind":"roster", channel}` (ADR-150),
+  `{"kind":"group_invitation", channel, account}` or
+  `{"kind":"group_join", channel, accept}` (ADR-092) — the
   unsigned parts, re-signed on every attempt. The zero-padded `seq`
   keeps send order. Deleted on receipt; dropped after 30 days.
 - `received.jsonl` — `{request_id, at}` per inbound envelope applied,
   so a resend is confirmed again but not applied twice; rows older than
-  30 days are pruned on load.
+  30 days are pruned on load (temp file + rename).
 
 Receipts travel as `{"kind":"received", channel, request_ids, at}`
 channel events inside `TunnelChannelEvent` envelopes and are never
@@ -4522,9 +3613,9 @@ learned this way) with IPC `channel_peko_dms` (local callers only) →
 `channel_peko_dms_result {dms: [{channel, peer: "principal:hub:<UUID>", hub_id,
 name?, runtime}]}`.
 
-Signed payloads: `peko-account-dms-request/1` (`requestId`, `sourceRuntimeId`,
-`recipientAccount`) and `peko-account-dms/1` (… `recipientRuntimeId`,
-`dmsB64u`, `peopleB64u`, `blocksB64u`). The list also carries the person's DMs
+Signed payloads: `peko-account-dms-request/1` (`request_id`,
+`source_runtime_id`, `recipient_account`) and `peko-account-dms/1` (…
+`recipient_runtime_id`, `dms_b64u`, `people_b64u`, `blocks_b64u`). The list also carries the person's DMs
 with people and whom they blocked (ADR-095 D6):
 `"people":[{"channelId":"dm_…","peer":"user:hub:<id>","peerName":"bob","routes":[{"runtimeId":"did:key:…","person":"user:hub:<id>"}]}],"blocks":[{"person":"user:hub:<id>","blocked":true,"at":"<RFC 3339>"}]`
 (every block and unblock with its time; the receiver keeps the latest per person).
@@ -4540,7 +3631,7 @@ runtime to runtime, only from a runtime of the person it names:
 {"type":"tunnel_dm_route","requestId":"…","sourceRuntimeId":"did:key:…","recipientRuntimeId":"did:key:…","sourcePrincipalDid":"user:hub:<b>","channelId":"dm_…","routes":[{"runtimeId":"did:key:…","person":"user:hub:<a>"}],"signature":"<JWS>"}
 ```
 
-Signed payloads: `peko-person-dm-invite/1` and `peko-dm-route/1` (`routesB64u`).
+Signed payloads: `peko-person-dm-invite/1` and `peko-dm-route/1` (`routes_b64u`).
 The invite's `name` is the asker's PekoHub display name (else namespace),
 read at registration into `<runtime>/person_display_name` and removed on
 unregister.
@@ -4659,6 +3750,25 @@ ed25519 key (D1); the seed lives in the vault under the
 `principal-identity` namespace as `{did}#keys-1` (base64-STANDARD
 32-byte seed, `ed25519-raw-base64`, `system_owned`).
 
+### 5¾.3¾ Conversation requests over IPC
+
+About a conversation the caller is a member of; annotations and sitting in are
+for local callers only:
+
+- `channel_annotations { channel_id }` → `channel_annotations_result { channel,
+  rev, annotations }`, and `channel_annotate { channel_id, on?, label?, text?,
+  remove?, id? }` → `channel_annotated { channel, rev, annotation?, removed? }`
+  (ADR-155 D1).
+- `channel_sit_in { channel_id }` and `channel_sit_in_set { channel_id,
+  principal?, on: others|all|off, brief? }` → `channel_sit_in_result { channel,
+  peko?: {local_id, name}, on, brief }` (ADR-155 D4).
+- `channel_undelivered { channel }` → `channel_undelivered_result { channel,
+  msg_ids }`: posts still in the outbox (§5¾.2⅞) for a member on another
+  computer, oldest first.
+
+Rows of `channel_read_state_result` carry `annotations_rev` and `sit_in: {peko,
+on}` for these.
+
 ### 5¾.4 Read/write performance notes (2026-09-03)
 
 The append path is O(1) in the common case: `ChannelStore` keeps a
@@ -4706,7 +3816,6 @@ for search.
 
 A `.peko` file is a runtime-local tar.gz snapshot, inspectable with
 `tar -tf snapshot.peko` and `tar -xOf snapshot.peko manifest.toml`.
-The former `.agent` package and OCI manifest/layer format are retired (ADR-066 P5).
 
 ```text
 manifest.toml
@@ -4717,7 +3826,7 @@ roles/                         # role prompts
 sessions/                      # JSONL pages + routing/ownership indexes
 cron/                          # authored schedule and run history
 plans/                         # plan DAGs
-tools/ skills/ mcp/ hooks/ kb/  # workspace files
+tools/ skills/ mcp/ hooks/ kb/ workflows/ plugins/ avatar/  # workspace files
 workspace/                     # the rest of the workspace
 ```
 
@@ -4760,8 +3869,7 @@ ownership and special mode bits are discarded. Missing metadata means no
 executable files. Collection rejects links and special files; linked workspace
 restore destinations are rejected before writes.
 `PrincipalManifest::from_toml` rejects old `[principal]`/`[layers]` manifests with
-“re-export from the source runtime” guidance. No layer tarballs, signatures,
-TOFU pins, registry blobs, or embedded `.ext` archives are consumed.
+“re-export from the source runtime” guidance.
 
 Snapshot collection excludes `cache/`, `locks/`, and `memory_index.json`. Import
 preserves DID and verbatim boot state when the package carries Local state;
@@ -4777,291 +3885,6 @@ changing the displayed manifest before import. Checksums then bind payload bytes
 `principal.snapshot_import` records the same `ExecutableInventory` as a Security
 event with caller attribution, before writes. Definitions are retained verbatim,
 including malformed ones; preview does not execute them. There is no approval UI.
-
----
-
-## 7. Team Package Format (.team) (RETIRED)
-
-> **RETIRED.** Teams were removed (ADR-039/041); there is no `.team` package format. Use `.principal` packages instead. The schema below is preserved only as historical reference.
-
-A `.team` file was a gzip-compressed tar archive containing multiple agents plus team metadata.
-
-### 7.1 Package Structure
-
-```
-my-team.team (gzip-compressed tar)
-├── team/
-│   ├── manifest.toml      # Team metadata + packaging checksums
-│   └── team.toml          # Original team definition (optional)
-└── agents/
-    └── {agent-name}/
-        ├── config/agent.toml
-        ├── identity/did.json
-        └── ...
-```
-
-### 7.2 Team Manifest Schema (TOML)
-
-```toml
-[team]
-name = "research-squad"
-description = "A team of research agents"
-agent_count = 2
-created_at = "2026-05-08T10:00:00Z"
-peko_version = "0.1.0"
-
-[packaging]
-files = [
-  "team/manifest.toml",
-  "team/team.toml",
-  "agents/researcher/config/agent.toml",
-  "agents/writer/config/agent.toml",
-]
-checksums = {
-  "team/team.toml" = "sha256:abc...",
-  "agents/researcher/config/agent.toml" = "sha256:def...",
-}
-compression = "gzip"
-archive_format = "tar"
-```
-
-### 7.3 Checksum Validation
-
-On import, all file checksums are verified before any agent is imported. If a checksum mismatch is detected, the import fails fast with a clear error. Legacy packages without `packaging` metadata import successfully with a warning.
-
-### 7.4 Team Registry Format (Push/Pull)
-
-When a team is pushed to a registry via `peko team push`, it is **not** stored as a single opaque blob. Instead, the team is decomposed into content-addressable layers, enabling cross-team agent deduplication.
-
-#### Layer Types
-
-| Layer Type | `LayerType` variant | Contents |
-|-----------|---------------------|----------|
-| TeamConfig | `TeamConfig` | `team.toml` (optional) + `manifest.toml` with agent index |
-| Config | `Config` | `config/agent.toml` |
-| Identity | `Identity` | `identity/did.json`, `identity/keys.enc` |
-| Skills | `Skills` | `skills/{name}/SKILL.md` |
-| Workspace | `Workspace` | `workspace/` files |
-| Sessions | `Sessions` | `sessions/` JSONL files |
-| MCP | `Mcp` | `mcp/` configuration |
-
-#### TeamConfig Layer
-
-The `TeamConfig` layer is a gzipped tarball containing:
-
-```
-manifest.toml   # TeamAgentIndex: team metadata + agent → layer digest mapping
-```
-
-The `manifest.toml` inside the `TeamConfig` layer uses this schema:
-
-```toml
-[team]
-name = "prod-team"
-version = "1.0.0"
-agent_count = 3
-
-[agents]
-# agent_name → layer digests (same format as AgentManifest.layers)
-researcher = { config = "sha256:abc...", identity = "sha256:def...", skills = "sha256:ghi..." }
-coder = { config = "sha256:jkl...", identity = "sha256:mno..." }
-reviewer = { config = "sha256:pqr...", identity = "sha256:stu...", workspace = "sha256:vwx..." }
-```
-
-#### RegistryManifest for Teams
-
-```json
-{
-  "schema_version": 1,
-  "kind": "team",
-  "name": "prod-team",
-  "version": "1.0.0",
-  "ref": "pekohub.com/teams/prod-team:v1.0",
-  "digest": "sha256:...",
-  "created_at": "2026-05-08T10:00:00Z",
-  "source": "local",
-  "layers": [
-    { "digest": "sha256:tc...", "type": "team_config", "size_bytes": 256 },
-    { "digest": "sha256:a1c...", "type": "config", "size_bytes": 512 },
-    { "digest": "sha256:a1i...", "type": "identity", "size_bytes": 384 },
-    { "digest": "sha256:a2c...", "type": "config", "size_bytes": 512 },
-    { "digest": "sha256:a2i...", "type": "identity", "size_bytes": 384 }
-  ]
-}
-```
-
-#### Deduplication Mechanics
-
-When two teams share the same agent:
-
-1. **Team A push**: Stores `TeamConfig(A)` + `Config(X)` + `Identity(X)` + ... as new blobs
-2. **Team B push**: `HEAD /blobs/Config(X)` → 200 (exists), skipped. Only `TeamConfig(B)` + any unique agent layers are uploaded
-
-Registry storage grows with **unique agent count**, not team count. The existing `RegistryClient::check_existing_layers()` handles this automatically.
-
-#### Pull Flow
-
-1. `client.pull()` downloads all layers into local `AgentRegistry`
-2. Find the `TeamConfig` layer, extract `manifest.toml`
-3. Parse the agent index to discover which agents exist and their layer digests
-4. Reconstruct each agent's files from its layers in-memory
-5. Import each agent directly via `Unpackager::import_from_files()` — no temporary `.team` file is created
-
----
-
-## 8. Extension Package Format (.ext) (RETIRED)
-
-Historical schema only. ADR-066 P5 removed embedded-extension import and the
-remaining packaging model. Workspace skills/MCP/hooks travel as plain files in
-the `.peko` snapshot; there is no extension archive install path.
-
-A `.ext` file is a gzip-compressed tar archive containing an installed extension.
-
-### 8.1 Package Structure
-
-```
-docker-skill.ext (gzip-compressed tar)
-├── manifest.toml          # Extension metadata + checksums
-└── extension/
-    ├── manifest.yaml      # Extension manifest
-    ├── SKILL.md           # Skill definition (for skill types)
-    └── ...
-```
-
-### 8.2 Extension Manifest Schema (TOML)
-
-```toml
-[format]
-version = "1.0"
-peko_version = "0.1.0"
-
-[extension]
-id = "docker-skill"
-name = "docker-skill"
-extension_type = "skill"
-version = "1.0.0"
-description = "Manage Docker containers"
-
-[packaging]
-files = ["extension/manifest.yaml", "extension/SKILL.md"]
-checksums = {
-  "extension/manifest.yaml" = "sha256:abc...",
-  "extension/SKILL.md" = "sha256:def...",
-}
-compression = "gzip"
-archive_format = "tar"
-```
-
----
-
-## 9. Local Registry Store (RETIRED)
-
-ADR-066 P5 deleted runtime registry storage, the remote client, OCI wire
-manifests, and push/pull/search. Snapshots are local files (§6); PekoHub
-distributes plain seed TOML outside the runtime. Peer tunnel transport remains.
-
----
-
-## 10. Instance State
-
-Runtime state for a running or stopped instance. Stored in SQLite.
-
-**Location:** `.peko/run/state.db`
-
-This is not a user-editable file. It is the daemon's working state — sessions and instance metadata. It is rebuilt from the filesystem if deleted. The JSONL session files are the source of truth; the SQLite file is a read-optimised index over them.
-
-### 7.1 Tables
-
-#### `instances`
-
-| Column | Type | Description |
-|--------|------|-------------|
-| `id` | TEXT PK | Instance ID (`inst_...`) |
-| `name` | TEXT | Human name |
-| `image_ref` | TEXT | Image ref at creation time |
-| `image_digest` | TEXT | Pinned image digest |
-| `status` | TEXT | Current `InstanceStatus` |
-| `team_id` | TEXT NULL | RETIRED — foreign key to `teams.id` (teams removed, ADR-039/041) |
-| `workspace_path` | TEXT | Absolute path to instance workspace |
-| `active_session_id` | TEXT NULL | Currently active session |
-| `created_at` | TEXT | ISO 8601 timestamp |
-| `started_at` | TEXT NULL | ISO 8601 timestamp |
-| `stopped_at` | TEXT NULL | ISO 8601 timestamp |
-| `error` | TEXT NULL | Error message if `status = 'error'` |
-
-#### `sessions`
-
-| Column | Type | Description |
-|--------|------|-------------|
-| `id` | TEXT PK | Session ID (`sess_...`) |
-| `instance_id` | TEXT | Foreign key to `instances.id` |
-| `jsonl_path` | TEXT | Absolute path to `.jsonl` file |
-| `created_at` | TEXT | ISO 8601 timestamp |
-| `updated_at` | TEXT | ISO 8601 timestamp |
-| `turn_count` | INTEGER | Number of complete turns |
-| `event_count` | INTEGER | Total events in the JSONL |
-| `total_tokens` | INTEGER | Cumulative token usage |
-| `parent_session_id` | TEXT NULL | Parent session id (set for spawned/branched sessions; rewritten by the `Session` tool's `move` action) |
-| `trigger` | TEXT | How the session was started |
-| `ended` | INTEGER | Boolean (0/1) |
-| `title` | TEXT NULL | Auto-generated or user-set |
-
-#### `teams` (RETIRED)
-
-> **RETIRED.** Teams were removed (ADR-039/041); this table no longer exists. Preserved as historical reference.
-
-| Column | Type | Description |
-|--------|------|-------------|
-| `id` | TEXT PK | Team ID (`team_...`) |
-| `name` | TEXT | Team name |
-| `status` | TEXT | `starting` / `running` / `stopping` / `stopped` |
-| `config_path` | TEXT | Absolute path to `config.toml` |
-| `created_at` | TEXT | ISO 8601 timestamp |
-
----
-
-## 11. Markdown Files
-
-Optional markdown files in the agent image root provide identity, behavior, and context. All follow the same conventions.
-
-### 8.1 General Conventions
-
-- UTF-8 encoded.
-- Standard CommonMark markdown.
-- No required internal structure — the runtime loads the full file content and passes it to the LLM as part of the system prompt. Authors may structure with headings for readability, but the runtime does not parse internal structure.
-- Files are loaded at instance startup and held in memory for the session lifetime. Changes to files on disk are not hot-reloaded in a running instance (only in `--watch` dev mode).
-
-### 8.2 Load Order and Prompt Assembly
-
-When the runtime assembles the system prompt, markdown files are concatenated in this order:
-
-```
-1. BOOTSTRAP.md   — sets the high-level framing
-2. IDENTITY.md    — who the agent is
-3. SOUL.md        — values and personality
-4. AGENT.md       — responsibilities and behaviour
-5. TOOLS.md       — tool usage guidelines
-6. USER.md        — context about the user
-7. SKILLS.md      — available skills description
-```
-
-If a file is absent, its slot is skipped. If `[provider] system_prompt` is also set in `config.toml`, it is prepended before `BOOTSTRAP.md`.
-
-### 8.3 File Reference
-
-| File | Purpose | Typical Content |
-|------|---------|-----------------|
-| `BOOTSTRAP.md` | Sets the initial framing for every session | Opening context, task domain, high-level goals |
-| `IDENTITY.md` | Who the agent is | Name, role, communication style |
-| `SOUL.md` | Core values and personality traits | Tone, principles, what the agent cares about |
-| `AGENT.md` | Operational behaviour | Responsibilities, what to do, what not to do |
-| `TOOLS.md` | How to use available tools | When to call each tool, argument conventions |
-| `USER.md` | Context about the user | Name, preferences, background — populated by the user |
-| `SKILLS.md` | Available skills | Brief descriptions of skills the agent can invoke |
-
-### 8.4 Inheritance
-
-When a base image is used, markdown files from the base are loaded first. If the local image provides the same file (e.g. both have `AGENT.md`), the local file **replaces** the base file entirely. Files present only in the base are inherited as-is.
 
 ---
 
@@ -5129,91 +3952,6 @@ credential slots into the selected principal explicitly.
 
 ---
 
-## 13. Tool Protocol — stdin/stdout
-
-Custom tools in `tools/` are executables invoked by the runtime via a simple JSON-over-stdin/stdout protocol. Any language that can read stdin and write stdout works.
-
-### 10.1 Invocation
-
-The runtime spawns the tool as a subprocess and writes a single JSON object to its stdin, followed by a newline:
-
-```json
-{
-  "tool_call_id": "tc_4bwmnq",
-  "tool":         "my_tool",
-  "args":         { "query": "ACME Corp Q4 earnings" },
-  "timeout_ms":   30000,
-  "context": {
-    "instance_id": "inst_7k2mxp3q",
-    "session_id":  "sess_9nrwbf1v",
-    "workspace":   "/home/user/project/.peko/pekos/researcher/workspace"
-  }
-}
-```
-
-### 10.2 Response
-
-The tool writes a single JSON object to stdout, followed by a newline, then exits:
-
-**Success:**
-
-```json
-{
-  "tool_call_id": "tc_4bwmnq",
-  "output":       "ACME Corp reported $4.2B revenue in Q4 2025...",
-  "error":        null
-}
-```
-
-**Failure:**
-
-```json
-{
-  "tool_call_id": "tc_4bwmnq",
-  "output":       null,
-  "error":        "HTTP request failed: connection timeout"
-}
-```
-
-### 10.3 Exit Codes
-
-| Exit code | Meaning |
-|-----------|---------|
-| `0` | Success — parse stdout as JSON |
-| `1` | Tool error — runtime treats as a failed tool call; `error` in response is used |
-| `2` | Protocol error — runtime logs a warning and reports a generic failure to the LLM |
-
-Anything written to stderr is captured and appended to the daemon log at `debug` level.
-
-### 10.4 Tool Manifest (optional)
-
-A tool may include a `<toolname>.json` sidecar that describes its schema. The runtime uses this to generate the tool definition sent to the LLM. Without it, the runtime generates a minimal definition using just the tool name.
-
-```json
-{
-  "name":        "my_tool",
-  "description": "Searches the web for recent information.",
-  "parameters": {
-    "type": "object",
-    "properties": {
-      "query": {
-        "type":        "string",
-        "description": "The search query"
-      },
-      "max_results": {
-        "type":    "integer",
-        "default": 5
-      }
-    },
-    "required": ["query"]
-  }
-}
-```
-
-The `parameters` schema is JSON Schema draft-07.
-
----
-
 ## 13½. IPC — `ExecuteTool` Packet (ADR-061 phase 1)
 
 The daemon's IPC protocol is one JSON datagram per message over a unix socket
@@ -5224,8 +3962,7 @@ the same packets up to 16 MiB, so an answer clipped for the socket arrives
 whole there). `ExecuteTool` is the synchronous
 tool-execution variant — the callback surface for agent-authored workflow
 processes (`sdks/python/peko_workflow`), with server-side attribution
-(the retired `async_spawn`/`async_cancel`/`async_receipt` variants were
-removed 2026-09-27; the CLI never executed tools, ADR-021).
+(the command line never executes tools, ADR-021).
 
 **Request** (`RequestPacket::ExecuteTool`):
 
@@ -5243,8 +3980,7 @@ removed 2026-09-27; the CLI never executed tools, ADR-021).
 
 The wire carries *where the call lands* (`session_key`), never *who the caller
 claims to be* (ADR-057): the daemon parses the key and resolves the owning
-principal server-side. ADR-066 P2 deleted the capability gate — there are no
-grants to derive; an unknown key simply yields an unattributed call.
+principal server-side; an unknown key simply yields an unattributed call.
 
 **`run_token`** (phase 2b, ADR-061 D6): when present, the token must validate
 against the daemon's in-memory `RunTokenRegistry` (unknown or expired fails
@@ -5253,10 +3989,11 @@ packet's `session_key` — a mismatch fails closed. Validation failure answers
 with a transport-level `{"type": "error", ...}` (not a `success: false`
 result). The token only *authenticates*: identity still derives from the
 session key, never from the token. Tokens are minted by the `Workflow` tool
-at spawn (32 random bytes, base64url, TTL = run timeout + 60 s) and injected
+at spawn (32 random bytes, base64url; it lives as long as the run, at most the
+run's timeout plus 60 s when it has one) and injected
 into the workflow process as `PEKO_RUN_TOKEN`; the registry is in-memory and
-dies with the daemon. When `run_token` is absent, the pre-2b local-transport
-trust applies unchanged.
+dies with the daemon. Without a `run_token` the call is trusted as any local
+request is.
 
 **Caller-awareness** (in-memory record, *not* a wire change): each registry
 entry also carries `caller_session_id` — the canonical session UUID of the
@@ -5292,12 +4029,11 @@ session with missing metadata does on the agent path.
 - `content` — the display string the agentic loop would feed the model.
 - `result` — the structured value (`null` when truncated).
 - `success` — `false` for tool errors and dispatcher validation failures
-  (the fail-closed path surfaces as data, not a transport error; the denial
-  text in `content` reads `Error: Tool '<name>' is currently disabled…`).
+  (a refusal is data, not a transport error; `content` says why).
 - `truncated` — when the serialized payload would exceed the datagram budget,
   `result` is dropped to `null` and `content` is clipped until the packet
   fits, suffixed with `[truncated by peko: result exceeded the IPC packet
-  budget]`. (ADR-061's spill-to-workspace-file is a phase-2 refinement.)
+  budget]`.
 
 A funnel-internal failure instead answers `{"type": "error", "request_id": N,
 "message": "…"}`.
@@ -5357,7 +4093,10 @@ scopes = ["Owner"]               # Read | Write | Admin | Owner | Relay
 enabled = true                   # false once revoked
 ```
 
-The engine re-reads the file when it changes. `Owner` makes the caller
+The engine re-reads the file when it changes. While it does not parse, the
+keys already loaded go on working (none, if the engine started with it), and
+making, revoking or deleting a key is refused and leaves the file as it is.
+`Owner` makes the caller
 count as the local owner, except for `auth_api_key_*`, which only the
 socket answers. A `principal_send` or `principal_send_stream` with no
 `send_as` speaks as the owner, so only an `Owner` or `Admin` key may send
@@ -5435,8 +4174,7 @@ because the socket requires it, while the HTTP door fills one in).
 
 ## 13¾. `ModelCall` — one-shot inference + the judgment wire (ADR-061 phase 2a)
 
-`ModelCall` is a built-in tool (gated by `tool:ModelCall`; the starter bundle's
-`tool:*` covers it) providing **one-shot inference: no session persistence, no
+`ModelCall` is a built-in tool providing **one-shot inference: no session persistence, no
 tool-calling loop, no streaming**. Every call is attributed server-side to the
 calling principal (from `ToolContext.principal_name`, never from the params),
 refuses to run without one, and charges that principal's quota meter from
@@ -5557,7 +4295,7 @@ a dropped file appears in the per-turn `workflows` prompt catalog (the tail
 sorted, mtime-keyed cache, 8 KB cap with a list-the-directory pointer on
 overflow. No CLI tree, no restart.
 
-The `Workflow` built-in (gated by `tool:Workflow`) runs one as a subprocess:
+The `Workflow` built-in runs one as a subprocess:
 
 ```json
 { "path": "triage.py", "args": ["--fast"], "timeout_ms": 300000 }
@@ -5565,10 +4303,11 @@ The `Workflow` built-in (gated by `tool:Workflow`) runs one as a subprocess:
 
 - `path` is relative to `<workspace>/workflows/`; it is canonicalized and
   anything escaping that directory (absolute paths, `..`, symlink escapes)
-  is refused, as are non-`.py` targets and missing files. The interpreter is
-  `python3` on `PATH`.
-- `timeout_ms` defaults to 300 000 and is capped at 3 600 000; on timeout or
-  abort the child process is killed.
+  is refused, as are non-`.py` targets and missing files.
+- `timeout_ms` is optional; without it (or with 0) a run has no time limit. On
+  timeout or abort the script and every process it started are killed.
+- `input` is optional and is written to the script's stdin: an object as JSON,
+  a string as it is (ADR-143).
 - stdout/stderr are captured as bounded TAILs (16 KiB each); a truncated
   stream is prepended with `[… truncated by peko: showing the last 16 KiB …]`
   and carries `stdout_truncated` / `stderr_truncated: true`.
@@ -5598,6 +4337,8 @@ Windows platform vars pass through, plus the identity set:
 | `PEKO_SESSION_KEY` | the calling session's attribution key (below) |
 | `PEKO_RUN_TOKEN` | freshly minted run token (see §13½ `run_token`) |
 | `PEKO_WORKFLOW_DEPTH` | nesting depth of the spawned process (agent-spawned = 1) |
+| `PEKO_ACTING_FOR` | the actor the run acts for (ADR-078) |
+| `PEKO_ACTING_FOR_TRUST` | that actor's trust |
 
 `PEKO_SESSION_KEY` is constructed server-side so that
 `parse_session_key(key).agent` is the calling principal's name — the segment
@@ -5613,65 +4354,37 @@ guard cannot be spoofed from the wire.
 
 ---
 
-## 14. Extension Manifest (RETIRED)
-
-The extension manifest and id model was retired by ADR-066. Roles and skills
-are ordinary Markdown files; MCP servers use their workspace manifests; hooks
-use `hook.toml` with the turn points documented above (ADR-143). `.peko` is a
-flat local snapshot, described in §6.
-
----
-
 ## 15. Type Reference
 
-Quick-reference table of all primitive types used across formats.
-
-| Type name | Format | Example |
+| Type | Format | Example |
 |-----------|--------|---------|
-| `Timestamp` | ISO 8601 UTC, ms precision | `2026-03-16T08:00:00.000Z` |
-| `InstanceId` | `inst_` + 8 base36 chars | `inst_7k2mxp3q` |
-| `SessionId` | `sess_` + 8 base36 chars | `sess_9nrwbf1v` |
-| `TeamId` | `team_` + 8 base36 chars (RETIRED — ADR-039/041) | `team_4hsdcl8e` |
-| `EventId` | `evt_` + 8 base36 chars | `evt_001` |
-| `ToolCallId` | `tc_` + 6 base36 chars | `tc_4bwmnq` |
-| `MessageId` | `msg_` + 8 base36 chars | `msg_3xpwqr7n` |
-| `ImageDigest` | `sha256:` + 64 hex chars | `sha256:a3b5c7d9...` |
-| `ImageRef` | `[host/]name:tag` | `pekohub.com/agents/researcher:v2.5` |
-| `Semver` | Major.Minor.Patch | `1.2.0` |
-| `AgentName` | `^[a-z0-9][a-z0-9-]*[a-z0-9]$` | `my-researcher` |
-| `InstanceStatus` | Enum | `starting \| running \| stopping \| stopped \| error` |
-| `HookType` | Enum | `cron \| webhook \| event \| file_watch` |
+| `SessionId` | UUID | `0b7c5a7e-4a0e-4b0e-9a51-6d2c8e1f0a37` |
+| `PrincipalId` | `prin_` + 32 hex characters | `prin_5f0c…` |
+| `ChannelId` | `chan_…`, `dm_…`, `group:…`, `principal:…`, `user:…`, `visitor:…` (§5¾.½) | `chan_01qwjy2l` |
+| `ActorRef` | `<kind>:local:<id>` or `<kind>:hub:<UUID>` (ADR-073) | `user:local:local` |
 | `SessionTrigger` | Enum | `user \| cron \| webhook \| event \| file_watch \| branch \| spawn` |
-| `ExtensionType` | Enum | `tool \| skill \| mcp \| session` |
-| `BusBackend` | Enum | `in-memory \| redis \| nats` |
+| `WakePolicy` | Enum | `human \| mention \| off` |
 
 ---
 
-## 16. Changelog
+## Retired formats
 
-| Version | Date | Changes |
-|---------|------|---------|
-| Unreleased | 2026-12-16 | ADR-155 §2b: `about` is `{ channel_id, msg_id? }` (a conversation alone when `msg_id` is absent); `posted` events gain optional `about` (§5¾.2⅞⁻⁻⁻⁻⁻); `PrincipalLogMessage` gains `about`; the turn's block is `<about>` (was `<about-message>`). Hub ADR-016: `Hub` also reaches `POST /v1/seeds/<owner>/<name>/deals`. |
-| Unreleased | 2026-12-16 | ADR-155 D4: channels keep `sit_in.json` (§5¾.1); IPC `channel_sit_in { channel_id }` and `channel_sit_in_set { channel_id, principal?, on, brief? }` → `channel_sit_in_result { channel, peko?: {local_id, name}, on, brief }` (local callers, the person a member); `channel_read_state_result` rows gain `sit_in: {peko: {local_id, name}, on}`; `Channel` gains `sit` and `conversations`. ADR-156: built-in `Hub` (35 built-ins). |
-| Unreleased | 2026-12-16 | ADR-155 D1–D3: channels keep `annotations.json` (§5¾.1); IPC `channel_annotations { channel_id }` → `channel_annotations_result { channel, rev, annotations }` and `channel_annotate { channel_id, on?, label?, text?, remove?, id? }` → `channel_annotated { channel, rev, annotation?, removed? }` (local callers, the person a member); `channel_read_state_result` rows gain `annotations_rev`; `principal_send(_stream)` gain `about: { channel_id, msg_id }` (the owner's own message only), shown to the turn as an `<about-message>` block; `ChannelRead` gives owner runs each post's `annotations` and reads conversations the owner is in without the peko. |
-| Unreleased | 2026-11-25 | ADR-126: `posted` events gain optional `react` (§5¾.2⅞⁻⁻⁻⁻); `PrincipalLogMessage` gains `reply_to` and `reactions`; `channel_peek_result` gains `reactions`; `principal_send(_stream)` gain `reply_to`; `channel_post` gains `reply_to` and `react`; device verb `react`; `read_marks.json` keys `reactions:<session key>`. |
-| 0.5.0 | 2026-11-23 | ADR-114: `posted` events gain optional `ask` and `answers` (§5¾.2⅞⁻⁻ `ask`); `PrincipalLogMessage` gains `msg_id`, `ask`, `answers`; `principal_sent_done` gains `ask`; `principal_send(_stream)`, `channel_post`, and the phone `post` verb take `answers`. |
-| 0.1.0 | 2026-11-09 | IPC `channel_undelivered { channel }` → `channel_undelivered_result { channel, msg_ids }`: posts of a conversation still in the outbox for a member on another runtime, by `msg_id`, oldest first (members only). |
-| 0.1.0 | 2026-11-09 | ADR-101: `posted` events gain optional `board` (§5¾.2⅞⁻⁻⁻); channels keep `board_check_ins.json`; IPC `channel_board` / `channel_board_result`; group `meta.json` `history` retired (every member reads the whole group). |
-| 0.1.0 | 2026-11-04 | ADR-094: attachments gain optional `sha256`; channels keep crossing files in `<channel dir>/files/<sha256>/<safe name>`; `channel_post` gains `attachments`; tunnel gains `tunnel_attachment_request` / `tunnel_attachment_chunk`; `channel_delivery/wanted_files.json` (§5¾.2⅞⁻). |
-| 0.1.0 | 2026-11-04 | ADR-093: `posted` events gain optional `options` (§5¾.2⅞⁻⁻); `PrincipalLogMessage` and `principal_sent_done` gain `options`. |
-| 0.1.0 | 2026-10-30 | ADR-088: DM `posted` events gain optional `attachments` (§5¾.2⅞⁻); files are copied to `<workspace>/attachments/<YYYY-MM-DD>/`; `PrincipalLogMessage` gains `attachments` (absolute paths); `models.toml` `spec` gains `video_input` (default false). |
-| 0.1.0 | 2026-09-11 | ADR-052 D6: the workspace hook manifest (`<workspace>/hooks/<id>/hook.toml`, layout in `docs/architecture/PRINCIPAL_WORKSPACE.md`) gains a `PromptSection` bind point — `binds = [{ point = "PromptSection", section = "<name>", priority = <int?> }]` (new optional `section` / `priority` bind fields; `priority` defaults to 100). The hook command's stdout renders as a `## <name>` section of the per-iteration `<runtime-context>` tail message with the standard change-detection semantics (first injection plain, update notice on edit, one-shot retraction when output stops). Binding a built-in name (`identity` / `agents` / `skills`) augments the built-in catalog via registry aggregation instead of double-dispatching. |
-| 0.1.0 | 2026-08-20 | Sprint 6: opaque UUID session ids + peer via parent walk (§5, §5.9, §5.10). `peko_session::SessionId` newtype around `Uuid`; engine-internal `SessionMetadata.session_id` and `parent_session_id` are `SessionId`; the legacy `root:self` magic-string trunk is retired (anchor = `find_trunk_session(metas)`, the session with `parent_session_id = None`); peer routing walks the parent chain via `resolve_peer_via_parent_walk`, reading stamped `peer_type`/`peer_id`; `peer_from_session_key`, `parse_session_key_v2`, `parse_session_key` v1, `base_key_from_overlay`, `trunk_session_id`, `looks_like_session_id`, and `resolve_id_or_path` deleted. Path resolver grammar collapsed from three forms (sprint 5) to two: slug path or caller self-reference. |
-| 0.1.0 | 2026-08-19 | Phase 13 (sprint 3): §5½ Chat Log RETIRED — the `peko-chat-log` crate left the workspace; the cron `Send` fired-prompt projection (`record_cron_input`) dropped (fired prompts live in the trunk session JSONL); `PathResolver::chat_logs_dir` removed. The `peko log` row DTO moved to `peko_core::ipc::packet::PrincipalLogMessage` (wire shape unchanged); the peer DM channels (§5¾) are the consumer-visible conversation record. |
-| 0.1.0 | 2026-08-17 | Phase 7 ingress re-route (§5.9/§5.10): all external peer ingress lands in per-peer standing children of the trunk; per-peer root sessions (`root:{peer}`, `root:cron:{peer}`) retired (routing deleted); cron `Send` default target is the trunk (`target = "trunk"` accepted, same route); cron notes target the owner's peer child + `[notify]` self-view in the trunk; engine-managed guards + prune exemption narrowed to exactly `root:self`. |
-| 0.1.0 | 2026-08-15 | Principal trunk session (§5.9): constant `root:self` self session; `ChannelKind::Trunk`; `CronJobAction::Send.target` (`"trunk"` or absent, validated on load); trunk turns skip chat-log projection and the cron note cross-post. |
-| 0.1.0 | 2026-08-13 | Round 7 (§5.8): chapter concept deleted — session ids are stable for life; `chapters.json` removed; oversized JSONLs page in place to `<id>.N.jsonl` with transparent read-path stitching; legacy `#`-suffixed files inert on disk. |
-| 0.1.0 | 2026-08-09 | Agent-owned session management (§5.8): `archived`/`compact_requested` on session entries, `PeerInfo.active_session_id` → `Option<String>` with session-id scrubbing on delete, chapter id rotation format (`root:{peer}#<ts>`), `chapters.json` pending-change sidecar, transcript search scope. |
-| 0.1.0 | 2026-07-20 | Chat-session separation: added §5½ Chat Log (runtime-owned, append-only, consumer-visible conversation history) distinct from §5 Session JSONL (mutable principal-owned working memory). Sharded by `(principal_did, peer)` with BLAKE3-hashed paths, opaque thread-bound cursors, sender-participant validation, durable append under `FileLock`. Deletion tied to `PrincipalManager::remove`. |
-| 0.1.0 | 2026-04-26 | Initial draft. ADR-022: Session compaction — added `compaction` and `model_change` system events (§5.3), context cache file format (§5.5), compaction semantics including dual-threshold triggers, turn boundaries, split-turn handling, and structured summary format (§5.6) |
-| 0.1.0 | 2026-05-08 | Packaging restructure (Phases 1–7): `src/image/` merged into `src/portable/`. Clean manifest — `AgentManifest` stripped of `capabilities`, `tools`, `mcp`, `tool_sources`, `memory`. Added `layers` section with content-addressable digests. Added `.agent` build from directory (`AgentBuilder`). Added registry push/pull with mock server. Added team checksum validation and `team.toml` preservation. Added `.ext` export for extensions. `agent.toml` is the single source of truth for agent behaviour. |
-| 0.1.0 | 2026-05-11 | Issue 023: Team registry push/pull now decomposes teams into content-addressable layers (`TeamConfig` + per-agent `Config`/`Identity`/`Skills`/etc.) instead of a single opaque blob. Added `TeamAgentIndex` and `AgentLayerRef` types. Added `TeamLayerBuilder` and `TeamLayerReconstructor`. Cross-team agent deduplication works automatically via existing `RegistryClient::check_existing_layers()`. Pull reconstructs agents directly from layers without temporary `.team` files. Documented in §7.4. |
+Formats of earlier versions. Nothing reads them now unless the table says so.
+
+| Format | Replaced by | Decision |
+|---|---|---|
+| `config.toml` of an agent image (`[agent]`, `[base]`, `[[hooks]]`) | A peko's `peko.toml` and the plain files of its workspace | ADR-041, ADR-066 |
+| Prompt files of an agent image (`BOOTSTRAP.md`, `IDENTITY.md`, `SOUL.md`, …) | `peko.toml` `[identity]` / `[intent]`, `roles/` and `kb/` | ADR-064 |
+| `team.toml` and `.team` packages | Pekos and groups | ADR-039, ADR-041 |
+| `.agent` packages, OCI manifests and layers | The flat `.peko` snapshot (§6). An old snapshot is refused with a request to export it again on the computer it came from | ADR-066 |
+| `.ext` packages and extension manifests | Plain files under `skills/`, `mcp/` and `hooks/` | ADR-066 |
+| Local registry store, push and pull | Snapshots are files; PekoHub distributes seeds | ADR-066 |
+| `run/state.db` (instances, sessions, teams) | `sessions.json` and `peers.json` (§5.4) | |
+| Executables under `tools/`, called over stdin and stdout | MCP servers (§12) and workflows (§13⅞) | ADR-062 |
+| `chat_logs/` | The channel of the conversation (§5¾). Old files stay on disk, unread | ADR-048 |
+| `<session-id>.context.cache` | Nothing; see §5.5 | |
+
+---
 
 ## Tool binding lifetimes (ADR-069)
 
@@ -5689,10 +4402,6 @@ bindings fall back to daemon caller-aware adapters. Principal async executors
 retain their task registries across turns; each task still records its caller
 session for completion routing. These are runtime lifetime changes, with no new
 persisted session, task, cron, or workflow fields.
-
----
-
-*Version: 0.1.0 · Last Updated: 2026-04-26 · Status: Draft*
 
 ## ADR-073 dual identities and conversations
 

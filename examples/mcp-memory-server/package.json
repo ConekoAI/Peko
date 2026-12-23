@@ -6,7 +6,7 @@
   "type": "commonjs",
   "scripts": {
     "start": "node server.js",
-    "test": "echo 'After peko ext install, the server is started by: peko ext start mcp-memory-server'"
+    "test": "node --check server.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0"

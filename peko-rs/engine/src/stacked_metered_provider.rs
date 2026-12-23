@@ -5,10 +5,7 @@
 //! (root-only) into `peko-engine` and refactors it to wrap
 //! `Arc<dyn ProviderView>` instead of `Arc<crate::providers::Provider>`.
 //! The trait port (Phase 9b.N.5b.7) is the engine-facing view of the
-//! provider, so wrapping the trait object is the natural choice — the
-//! wrapper doesn't need any of the root-only `Provider` methods
-//! (`chat_response`, `chat_response_with_system`, `chat`, `chat_with_system`,
-//! `inner`) that root still has.
+//! provider, so wrapping the trait object is the natural choice.
 //!
 //! Reads the full nested-scope stack via
 //! [`QuotaScope::collect_stack`](peko_quota::QuotaScope::collect_stack)
@@ -75,13 +72,7 @@ use crate::ProviderView;
 /// per-agent slice.
 ///
 /// Phase 9b.N.5b.8: wraps `Arc<dyn ProviderView>` (engine-facing trait
-/// port) instead of `Arc<crate::providers::Provider>` (root-only). The
-/// methods dropped in this refactor (`chat_response`,
-/// `chat_response_with_system`, `chat`, `chat_with_system`, `inner`)
-/// were root-only `Provider` methods not part of the trait port —
-/// their sole external caller (`src/session/compaction.rs:414`,
-/// `BackgroundCompactor::summarize`) was updated to use
-/// `chat_with_tools` with an empty tool list.
+/// port) instead of `Arc<crate::providers::Provider>` (root-only).
 pub struct StackedMeteredProvider {
     inner: Arc<dyn ProviderView>,
     /// Stack of meters captured at construction time. Outer-first;
@@ -744,7 +735,7 @@ mod tests {
         }
     }
 
-    /// The streaming path must call `try_charge_with_cost` with
+    /// The streaming path must call `charge_with_cost` with
     /// the cost computed from the inner provider's pricing. We
     /// can't easily mock the full ProviderView + stream, but we
     /// can verify `compute_cost_usd` is correct end-to-end via

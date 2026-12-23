@@ -18,8 +18,7 @@
     "messagePerson": "傳訊息給 {{name}}",
     "messageThem": "傳訊息給對方",
     "messageGroupNamed": "傳訊息到 {{name}}——輸入 @ 提及某人",
-    "messageGroup": "傳訊息到群組——輸入 @ 提及某人",
-    "send": "傳送訊息"
+    "messageGroup": "傳訊息到群組——輸入 @ 提及某人"
   },
   "event": {
     "groupCreated": "<creator/> 建立了群組 <name/>",
@@ -34,10 +33,7 @@
     "createdBy": "由 <creator/> 建立 · {{date}}",
     "share": "分享",
     "invite": "邀請",
-    "leave": "退出",
     "leaveTitle": "退出群組",
-    "leaveTitleCreator": "退出群組（你仍是建立者）",
-    "rename": "重新命名群組",
     "showMembers": "顯示成員列表",
     "hideMembers": "隱藏成員列表"
   },

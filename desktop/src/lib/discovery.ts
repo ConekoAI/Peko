@@ -3,14 +3,11 @@
  *
  * The hub lists no one: a person (`@alice`) or a public peko
  * (`@alice/ada`) is found only by its exact ID. Seeds, which you
- * download, are searched by text. One endpoint, `GET /v1/search`, reads
- * the query as an ID first and puts exact matches in `exact`. Read
- * through the backend (`hubGet`: the webview's content security policy
- * allows no outside hosts); it is anonymous-readable, so no token is sent.
+ * download, are searched by text. The search itself is in `hubSearch.ts`;
+ * this holds what an ID matches, the hub's address and its links.
  */
 
-import { hubApiBase, hubGet, hubJson, hubWebOrigin } from "./api";
-import { t } from "../i18n";
+import { hubApiBase, hubWebOrigin } from "./api";
 
 /** An exact match for an ID: a person, a public peko, or a seed. */
 export type ExactHit =
@@ -37,22 +34,6 @@ export type ExactHit =
       url: string;
     };
 
-/** A seed matching the text. */
-export interface SeedHit {
-  namespace: string;
-  name: string;
-  version: string;
-  description?: string;
-}
-
-export interface HubSearchResult {
-  /** How the hub read the query: an ID's kind, or free text. */
-  queryKind: "person" | "peko" | "seed" | "text";
-  exact: ExactHit[];
-  items: SeedHit[];
-  total: number;
-}
-
 /**
  * The PekoHub to search: the app's `pekohub.base_url` setting (the
  * same hub sign-in and the peko list use), else the default hub.
@@ -60,21 +41,6 @@ export interface HubSearchResult {
  */
 export function resolveHubUrl(configured?: string | null): string {
   return hubApiBase(configured);
-}
-
-export async function hubSearch(hubUrl: string, q: string): Promise<HubSearchResult> {
-  const res = await hubGet(hubUrl, "search", { query: { q, page: "1", perPage: "24" } });
-  if (!res.ok) {
-    throw new Error(t("errors.searchFailed", { status: res.status }));
-  }
-  const body = (await hubJson(res, hubUrl)) as Partial<HubSearchResult>;
-  // A hub from before ADR-009 sends seeds only.
-  return {
-    queryKind: body.queryKind ?? "text",
-    exact: body.exact ?? [],
-    items: body.items ?? [],
-    total: body.total ?? 0,
-  };
 }
 
 /**
@@ -98,6 +64,6 @@ export function deepLinkFor(hubUrl: string, peko: { owner: string; name: string 
 }
 
 /** A seed and a peko can have the same name on the same account. */
-export function seedUrlFor(hubUrl: string, seed: Pick<SeedHit, "namespace" | "name">): string {
+export function seedUrlFor(hubUrl: string, seed: { namespace: string; name: string }): string {
   return `${hubWebOrigin(hubUrl)}/${encodeURIComponent(seed.namespace)}/seeds/${encodeURIComponent(seed.name)}`;
 }

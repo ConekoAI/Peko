@@ -1,8 +1,8 @@
 //! Compaction driver for the agentic loop.
 //!
-//! Coordinates the background compactor, records session changes, and updates
-//! context caches. `SessionView` supplies persistence; `CompactorBackend`
-//! supplies the summarization worker. ADR-066 P4 removes the inert extension
+//! Coordinates the background compactor and records session changes.
+//! `SessionView` supplies persistence; `CompactorBackend` supplies the
+//! summarization worker. ADR-066 P4 removes the inert extension
 //! compaction hook path, so the driver always calls the built-in backend.
 //!
 //! The driver no longer owns a "model context registry". The
@@ -18,7 +18,7 @@ use anyhow::Result;
 use peko_message::LlmMessage;
 use peko_session::compaction::{
     CompactionConfig, CompactionPhase, CompactionRequest, CompactionResponse, CompactionResult,
-    CompactorBackend,
+    Compactor, CompactorBackend,
 };
 use tracing::{debug, info, warn};
 
@@ -120,7 +120,7 @@ impl CompactionDriver {
     /// 3. Pre-compaction hook invocation
     /// 4. Background compaction initiation
     /// 5. Polling for background compaction completion
-    /// 7. Session recording and cache updates
+    /// 6. Session recording
     ///
     /// Returns `Ok(true)` if messages were modified by compaction.
     pub async fn check_and_compact<S>(
@@ -138,7 +138,7 @@ impl CompactionDriver {
         // trailing slice since that anchor. Falls back to chars/4 across
         // the full conversation when no usage data is available (e.g.
         // pre-F21 JSONL reloads with `usage: None` everywhere).
-        let estimated = estimate_context_tokens(messages);
+        let estimated = Compactor::estimate_context_tokens(messages);
         let estimated_tokens = estimated.tokens;
 
         // WS1 (implicit session management): also read the persisted
@@ -214,7 +214,6 @@ impl CompactionDriver {
         // Post-compaction hook and cleanup
         let applied = self.compaction_performed;
         if applied {
-            self.update_context_cache(messages, session).await;
             self.compaction_performed = false;
             self.last_compaction_result = None;
             // `last_compaction_usage` is intentionally NOT cleared
@@ -360,7 +359,6 @@ impl CompactionDriver {
         }
 
         self.compaction_performed = false;
-        self.update_context_cache(messages, session).await;
 
         Ok(true)
     }
@@ -543,142 +541,6 @@ impl CompactionDriver {
             }
         }
     }
-
-    async fn update_context_cache<S>(&self, messages: &[LlmMessage], session: &S)
-    where
-        S: SessionView + ?Sized,
-    {
-        // Update context cache after compaction
-        if let Err(e) = session.update_context_cache(messages).await {
-            warn!("Failed to update context cache: {}", e);
-        }
-    }
-}
-
-// ----------------------------------------------------------------------
-// F21 hybrid token estimator — local copy from `src/session/compaction.rs`.
-// Phase 9b.N.4 keeps this in peko-engine because the driver's
-// compaction gates need it. The root-owned `Compactor` also
-// uses it (the `compact` call). Duplication is the lesser evil here
-// vs lifting the entire `Compactor` (which depends on `Provider`).
-// ----------------------------------------------------------------------
-//
-// Approximate characters per token for the fallback heuristic.
-const CHARS_PER_TOKEN: usize = 4;
-
-/// Walk backward to find the last assistant message with usage data.
-///
-/// `LlmMessage::usage` is populated by F21 — every assistant turn
-/// constructed in the current process carries the provider-reported
-/// `TokenUsage`. Pre-F21 JSONL files have `usage: None` everywhere
-/// and the heuristic falls back to chars/4 across the full
-/// conversation.
-fn find_last_assistant_usage(messages: &[LlmMessage]) -> Option<(peko_message::TokenUsage, usize)> {
-    messages
-        .iter()
-        .enumerate()
-        .rev()
-        .find(|(_, m)| m.role == peko_message::MessageRole::Assistant && m.usage.is_some())
-        .map(|(i, m)| (m.usage.unwrap(), i))
-}
-
-/// Detailed token usage estimate with breakdown (F21 hybrid estimator).
-///
-/// Mirrors `peko_session::compaction::ContextUsageEstimate` (lifted from
-/// root's `src/session/compaction.rs:207` in 9b.N.4). The local
-/// type here is `pub(crate)` so the agentic loop's mid-turn
-/// trigger can call [`estimate_context_tokens_for_agentic`] and
-/// read the same `tokens` field. Callers outside this crate should
-/// use the public `peko_session::compaction::ContextUsageEstimate`
-/// re-export.
-#[derive(Debug, Clone)]
-#[allow(dead_code)] // written for F17 inspection; readers added in F30+
-pub struct ContextUsageEstimate {
-    /// Total estimated tokens
-    pub tokens: usize,
-    /// Tokens from the last assistant usage record
-    pub usage_tokens: usize,
-    /// Tokens estimated for trailing messages after last usage
-    pub trailing_tokens: usize,
-    /// Index of the last assistant message with usage data
-    pub last_usage_index: Option<usize>,
-}
-
-/// Hybrid token estimation — anchors on the last assistant message
-/// with provider-reported usage, then char/4-estimates the trailing
-/// slice since that anchor. Falls back to chars/4 across the full
-/// conversation when no usage data is available.
-///
-/// Mirrors `crate::session::compaction::Compactor::estimate_context_tokens`
-/// (root) — duplicated here so the driver's compaction gates
-/// can run without a root dep. The two implementations are
-/// behaviour-equivalent; any future change must update both.
-/// Public re-export of the hybrid estimator for the agentic loop's
-/// mid-turn trigger. The loop calls this AFTER tool execution to
-/// decide whether a mid-turn compaction should fire (separate from
-/// the top-of-iteration `check_and_compact` path). The result type
-/// is the same `ContextUsageEstimate` returned internally; the loop
-/// only reads the `tokens` field.
-pub fn estimate_context_tokens_for_agentic(messages: &[LlmMessage]) -> ContextUsageEstimate {
-    estimate_context_tokens(messages)
-}
-
-fn estimate_context_tokens(messages: &[LlmMessage]) -> ContextUsageEstimate {
-    if let Some((usage, index)) = find_last_assistant_usage(messages) {
-        let usage_tokens = (usage.input + usage.output) as usize;
-        let trailing_tokens: usize = messages[index + 1..]
-            .iter()
-            .map(|m| content_block_token_estimate(&m.content))
-            .sum();
-        ContextUsageEstimate {
-            tokens: usage_tokens + trailing_tokens,
-            usage_tokens,
-            trailing_tokens,
-            last_usage_index: Some(index),
-        }
-    } else {
-        let estimated = estimate_tokens(messages);
-        ContextUsageEstimate {
-            tokens: estimated,
-            usage_tokens: 0,
-            trailing_tokens: estimated,
-            last_usage_index: None,
-        }
-    }
-}
-
-/// Heuristic token estimator — chars / 4 across the conversation.
-fn estimate_tokens(messages: &[LlmMessage]) -> usize {
-    messages
-        .iter()
-        .map(|m| content_block_token_estimate(&m.content))
-        .sum()
-}
-
-/// Sum the token estimate for a single message's content blocks.
-/// Text uses chars/4; images use the three-tier
-/// `estimate_image_tokens` so retention budgets reflect realistic
-/// image costs instead of the F21 placeholder of 50 chars/image.
-fn content_block_token_estimate(content: &[peko_message::ContentBlock]) -> usize {
-    use peko_message::ContentBlock;
-    content
-        .iter()
-        .map(|b| match b {
-            ContentBlock::Text { text } => text.len(),
-            ContentBlock::Image { source, mime_type } => {
-                // Image token cost is char-equivalent (chars / 4) at the
-                // CHARS_PER_TOKEN denominator used by text. Multiply by
-                // CHARS_PER_TOKEN to keep the downstream
-                // `+ 20) / CHARS_PER_TOKEN + 4` arithmetic unit-stable.
-                let image_tokens = peko_session::estimate_image_tokens(source, mime_type);
-                image_tokens.saturating_mul(CHARS_PER_TOKEN)
-            }
-            _ => 50,
-        })
-        .sum::<usize>()
-        .saturating_add(20)
-        / CHARS_PER_TOKEN
-        + 4
 }
 
 /// ADR-051 D4: append the archived-pages catalog footer to the
@@ -772,9 +634,6 @@ mod tests {
         async fn load_previous_compaction_summary(&self) -> Result<Option<String>> {
             Ok(None)
         }
-        async fn update_context_cache(&self, _messages: &[LlmMessage]) -> Result<()> {
-            Ok(())
-        }
         async fn id(&self) -> String {
             "stub-session".to_string()
         }
@@ -840,6 +699,8 @@ mod tests {
     /// the channel neither resolves nor closes during the driver's
     /// 100ms poll).
     struct StubBackend {
+        /// Token estimate handed to each `should_request` call.
+        estimates: Mutex<Vec<usize>>,
         gate: bool,
         request_calls: AtomicUsize,
         /// Phase of every `CompactionRequest` received, in order.
@@ -857,6 +718,7 @@ mod tests {
                 gate,
                 request_calls: AtomicUsize::new(0),
                 phases: Mutex::new(vec![]),
+                estimates: Mutex::new(vec![]),
                 senders: Mutex::new(vec![]),
                 hydrated: Mutex::new(vec![]),
                 worker_state: Mutex::new(peko_session::compaction::CompactionLimitsState::default()),
@@ -868,10 +730,14 @@ mod tests {
     impl CompactorBackend for StubBackend {
         async fn should_request(
             &self,
-            _estimated_tokens: usize,
+            estimated_tokens: usize,
             _context_window: usize,
             _config: &CompactionConfig,
         ) -> bool {
+            self.estimates
+                .lock()
+                .expect("estimates mutex poisoned")
+                .push(estimated_tokens);
             self.gate
         }
         async fn request(
@@ -1162,6 +1028,102 @@ mod tests {
             .unwrap();
 
         assert_eq!(f.backend.request_calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// The size the gate is given for each kind of content: text by
+    /// length, an image by its image cost, anything else at a flat cost,
+    /// and everything up to the last reply that reports usage by that
+    /// report.
+    #[tokio::test]
+    async fn gate_sees_the_same_size_for_every_kind_of_content() {
+        use peko_message::{ContentBlock, ImageSource};
+
+        fn message(role: peko_message::MessageRole, content: Vec<ContentBlock>) -> LlmMessage {
+            LlmMessage {
+                role,
+                content,
+                ..Default::default()
+            }
+        }
+        use peko_message::MessageRole::{Assistant, User};
+
+        let text = message(
+            User,
+            vec![ContentBlock::Text {
+                text: "x".repeat(4_000),
+            }],
+        );
+        let tool_call = message(
+            Assistant,
+            vec![ContentBlock::ToolCall {
+                id: "tc-1".to_string(),
+                name: "Write".to_string(),
+                arguments: serde_json::json!({ "content": "y".repeat(4_000) }),
+            }],
+        );
+        let thinking = message(
+            Assistant,
+            vec![ContentBlock::Thinking {
+                text: "z".repeat(4_000),
+                signature: None,
+            }],
+        );
+        // Without dimensions, base64 data costs length / 0.75.
+        let image = message(
+            User,
+            vec![ContentBlock::Image {
+                source: ImageSource::Base64 {
+                    data: "x".repeat(7_500),
+                    dimensions: None,
+                },
+                mime_type: "image/png".to_string(),
+            }],
+        );
+        let mut reported = LlmMessage::assistant("w".repeat(4_000));
+        reported.usage = Some(peko_message::TokenUsage {
+            input: 30_000,
+            output: 500,
+            total: 99_999,
+            ..Default::default()
+        });
+
+        let cases = [
+            (vec![text.clone()], 1_009),
+            (vec![tool_call.clone()], 21),
+            (vec![thinking.clone()], 21),
+            (vec![tool_result_message()], 21),
+            (vec![image.clone()], 10_009),
+            (
+                vec![
+                    text.clone(),
+                    thinking.clone(),
+                    tool_call.clone(),
+                    tool_result_message(),
+                    image.clone(),
+                ],
+                1_009 + 21 * 3 + 10_009,
+            ),
+            (
+                vec![text.clone(), reported, thinking, text],
+                30_500 + 21 + 1_009,
+            ),
+        ];
+        for (mut messages, expected) in cases {
+            let mut f = fixture(false, false);
+            let on_event = event_sink(&f.events);
+            f.driver
+                .check_and_compact(&mut messages, &f.session, &on_event, "run-1")
+                .await
+                .unwrap();
+            assert_eq!(
+                *f.backend
+                    .estimates
+                    .lock()
+                    .expect("estimates mutex poisoned"),
+                vec![expected],
+                "{messages:?}"
+            );
+        }
     }
 
     /// Build the `Completed` response the worker would send, with a

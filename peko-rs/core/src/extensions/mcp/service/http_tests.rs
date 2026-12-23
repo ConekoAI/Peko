@@ -228,6 +228,122 @@ async fn oauth_discovery_registration_pkce_callback_and_refresh_are_owner_scoped
     runtime.shutdown().await;
 }
 
+/// A legacy SSE server that starts a new session on every stream and, on
+/// the first one, ends the stream while a tool call waits: cleanly, or by
+/// dropping the connection (`broken`), or right after the answer went out
+/// (`answered`). Later sessions answer. Returns the stream's URL.
+async fn sse_server_that_hangs_up(how: &'static str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/sse", listener.local_addr().unwrap());
+    let stream = Arc::new(tokio::sync::Mutex::new(None::<tokio::net::TcpStream>));
+    let sessions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (stream, sessions) = (stream.clone(), sessions.clone());
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(socket.read_u8().await.unwrap());
+                }
+                let head = String::from_utf8(head).unwrap().to_lowercase();
+                let chunk = |text: String| format!("{:x}\r\n{text}\r\n", text.len());
+                if head.starts_with("get ") {
+                    sessions.fetch_add(1, Ordering::SeqCst);
+                    let start = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n".to_string()
+                        + &chunk("event: endpoint\ndata: /messages\n\n".into());
+                    socket.write_all(start.as_bytes()).await.unwrap();
+                    *stream.lock().await = Some(socket);
+                    return;
+                }
+                let length = head
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "))
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                let mut body = vec![0; length];
+                socket.read_exact(&mut body).await.unwrap();
+                socket
+                    .write_all(
+                        b"HTTP/1.1 202 Accepted\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                    )
+                    .await
+                    .unwrap();
+                let request: Value = serde_json::from_slice(&body).unwrap();
+                let result = match request["method"].as_str().unwrap() {
+                    "initialize" => {
+                        json!({"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"s","version":"1"}})
+                    }
+                    "tools/list" => json!({"tools":[{"name":"t","inputSchema":{"type":"object"}}]}),
+                    "tools/call" => json!({"content":[{"type":"text","text":"done"}]}),
+                    _ => return,
+                };
+                let hang_up =
+                    request["method"] == "tools/call" && sessions.load(Ordering::SeqCst) == 1;
+                let mut stream = stream.lock().await;
+                if !hang_up || how == "answered" {
+                    let answer = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
+                    let event = chunk(format!("event: message\ndata: {answer}\n\n"));
+                    let open = stream.as_mut().unwrap();
+                    open.write_all(event.as_bytes()).await.unwrap();
+                }
+                if hang_up {
+                    let mut open = stream.take().unwrap();
+                    if how != "broken" {
+                        open.write_all(b"0\r\n\r\n").await.unwrap();
+                    }
+                    open.shutdown().await.unwrap();
+                }
+            });
+        }
+    });
+    url
+}
+
+/// A legacy SSE server hangs up while a tool call waits: the call ends
+/// with an error instead of waiting for ever, and the next one gets a new
+/// connection. An answer that came just before is still delivered.
+#[tokio::test]
+async fn a_call_ends_when_a_legacy_sse_server_hangs_up() {
+    for how in ["clean", "broken", "answered"] {
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = directory.path().join("owner");
+        let server = workspace.join("mcp/shared");
+        std::fs::create_dir_all(&server).unwrap();
+        let url = sse_server_that_hangs_up(how).await;
+        std::fs::write(server.join("server.json"),json!({"schema_version":1,"transport":{"type":"sse","endpoint":url},"health_check_interval_secs":0}).to_string()).unwrap();
+        let runtime = PrincipalMcpRuntime::new(
+            PrincipalId("owner".into()),
+            workspace,
+            directory.path().join("cache"),
+            None,
+            None,
+            Arc::new(peko_quota::QuotaMeter::unlimited()),
+            None,
+        );
+        runtime.prepare_catalog().await.unwrap();
+        let tools = runtime.tools().await;
+        assert!(!tools.is_empty(), "{}", runtime.status().await);
+        let tool = tools.into_iter().next().unwrap().2;
+        let context = ToolContext::for_hook_run("run", "call", "t").with_principal_id("owner");
+        let call = || {
+            tokio::time::timeout(
+                Duration::from_secs(20),
+                tool.execute_with_context(json!({}), &context),
+            )
+        };
+        let first = call().await.expect("the call never ended");
+        assert_eq!(first.is_ok(), how == "answered", "{how}: {first:?}");
+        // The stream's end is seen a moment after its last answer.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let next = call().await.expect("the next call never ended");
+        assert!(next.is_ok(), "{how}: {next:?}");
+        runtime.shutdown().await;
+    }
+}
+
 #[tokio::test]
 async fn legacy_sse_uses_the_advertised_message_endpoint() {
     let http = HttpFixture::new().await;

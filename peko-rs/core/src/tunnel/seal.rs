@@ -20,7 +20,7 @@
 //! of a sealed type goes out or comes in unsealed (D5).
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -468,6 +468,22 @@ struct SealingFile {
     keys: BTreeMap<String, String>,
 }
 
+impl SealingFile {
+    /// Read `path`; an absent or unreadable file is empty, and the keys
+    /// are learned again.
+    fn load(path: &Path) -> Self {
+        let read = match std::fs::read(path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::from),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            Err(e) => Err(e),
+        };
+        read.unwrap_or_else(|e| {
+            warn!(path = %path.display(), "sealing keys cannot be read, learning them again: {e}");
+            Self::default()
+        })
+    }
+}
+
 /// What [`Sealer::inbound`] made of a frame.
 #[derive(Debug)]
 pub enum Inbound {
@@ -546,11 +562,7 @@ impl Sealer {
     ) -> Self {
         let key = AgreementKey::derive(&signing);
         let statement = sign_key_statement(&signing, &runtime_id, &key);
-        let mut file: SealingFile = path
-            .as_ref()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let mut file = path.as_deref().map(SealingFile::load).unwrap_or_default();
         file.keys
             .insert(runtime_id.clone(), key.public().to_string());
         Self {

@@ -25,9 +25,7 @@ pub struct AvatarGetRequest {
 /// draws initials).
 #[tauri::command]
 pub async fn avatar_get(req: AvatarGetRequest) -> Result<Option<String>, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .avatar_get(
             &req.hash,

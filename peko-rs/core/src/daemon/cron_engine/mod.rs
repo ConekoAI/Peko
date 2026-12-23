@@ -13,6 +13,7 @@ use crate::principal::router::{ChannelContext, ChannelKind};
 use crate::tools::runtime::ToolingRuntime;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
+use futures::FutureExt;
 use peko_auth::caller::CallerContext;
 use peko_cron::{
     CronJob, CronJobAction, CronRun, CronScheduler, IdleDetector, DEFAULT_MAX_RETRIES,
@@ -53,10 +54,9 @@ pub struct CronEngine {
     run_admission: Arc<Mutex<()>>,
     path_resolver: PathResolver,
     /// **Phase C.** Engine-internal `RuntimeAuthority` for the
-    /// `local_cron_schedule_runtime` accessor. The engine writes cron
-    /// files on behalf of the principal owner (not a peer session), so
-    /// the ownership gate is intentionally bypassed — the principal's
-    /// `[[permissions]]` ACL is the only gate at this layer. Built once
+    /// `local_cron_schedule_runtime_for_name` accessor. The engine writes
+    /// cron files on behalf of the principal owner (not a peer session), so
+    /// the ownership gate is intentionally bypassed. Built once
     /// at construction via `RuntimeAuthority::for_runtime(...)`.
     authority: Arc<RuntimeAuthority>,
     idle_detector: Arc<IdleDetector>,
@@ -867,6 +867,50 @@ impl CronEngine {
     }
 
     async fn execute_reserved_job(&self, job: CronJob, run: CronRun) -> Result<()> {
+        let ended = self.run_reserved_job(job.clone(), run.clone()).await;
+        if let Err(e) = &ended {
+            if let Err(e) = self.settle_after_error(&job, &run, &format!("{e:#}")).await {
+                error!(
+                    "Failed to close run {} of job '{}': {e:#}",
+                    run.id, job.name
+                );
+            }
+        }
+        ended
+    }
+
+    /// Settle a fire that ended in an error before it was recorded, as a
+    /// failure: a row left open blocks every later fire of the job, and a
+    /// schedule left where it is fires the job again on the next poll.
+    async fn settle_after_error(&self, job: &CronJob, run: &CronRun, error: &str) -> Result<()> {
+        let scheduler = self.scheduler_for(&job.principal_id).await?;
+        // A row with a task id belongs to `reconcile_running_runs`.
+        let open = scheduler
+            .list_running_runs()?
+            .iter()
+            .any(|r| r.id == run.id && r.output.is_none());
+        if open {
+            scheduler.finalize_run(&run.id, "failed", None, Some(error.to_string()))?;
+        }
+        let unrecorded = scheduler
+            .get_job(&job.id)?
+            .is_some_and(|now| now.run_count == job.run_count);
+        if unrecorded {
+            let now = Utc::now();
+            let next_run = match &job.schedule {
+                peko_cron::ScheduleKind::Every { every_ms } => {
+                    peko_cron::calculate_next_interval_anchored(job.next_run, *every_ms, now)
+                }
+                // A schedule that cannot be read has no next time.
+                _ => peko_cron::calculate_next_run(&job.schedule, now)
+                    .unwrap_or_else(|_| peko_cron::tools::never_after(now)),
+            };
+            scheduler.update_job_after_run(&job.id, "failed", next_run)?;
+        }
+        Ok(())
+    }
+
+    async fn run_reserved_job(&self, job: CronJob, run: CronRun) -> Result<()> {
         info!("🔄 Executing job '{}' ({})", job.name, job.id);
 
         let run_id = run.id.clone();
@@ -893,18 +937,39 @@ impl CronEngine {
         // Issue #818: the first stage of genesis is the seed's bootstrap
         // commands. A failure ends the run here, before any model call;
         // `then = "finish"` ends genesis here too, with none.
-        let bootstrap = self.run_bootstrap(&job).await;
-        let result = match (&bootstrap, &job.action) {
-            (BootstrapGate::Failed(why), _) => Ok(("failed".to_string(), None, Some(why.clone()))),
-            (BootstrapGate::Finished(report), _) => {
-                Ok(("success".to_string(), Some(report.clone()), None))
-            }
-            (_, CronJobAction::Send { .. }) => self
-                .run_send_job(&job)
-                .await
-                .map(|(status, output)| (status, output, None)),
-            (_, CronJobAction::SpawnTool { .. }) => self.run_spawn_tool_job(&job).await,
+        let work = async {
+            let bootstrap = self.run_bootstrap(&job).await;
+            let result = match (&bootstrap, &job.action) {
+                (BootstrapGate::Failed(why), _) => {
+                    Ok(("failed".to_string(), None, Some(why.clone())))
+                }
+                (BootstrapGate::Finished(report), _) => {
+                    Ok(("success".to_string(), Some(report.clone()), None))
+                }
+                (_, CronJobAction::Send { .. }) => self
+                    .run_send_job(&job)
+                    .await
+                    .map(|(status, output)| (status, output, None)),
+                (_, CronJobAction::SpawnTool { .. }) => self.run_spawn_tool_job(&job).await,
+            };
+            (bootstrap, result)
         };
+        // A crash is a failed run like any other: its row is closed and
+        // the job keeps its schedule.
+        let (bootstrap, result) = std::panic::AssertUnwindSafe(work)
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|panic| {
+                let why = panic
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| panic.downcast_ref::<&str>().copied())
+                    .unwrap_or("no message");
+                (
+                    BootstrapGate::None,
+                    Err(anyhow::anyhow!("the run crashed: {why}")),
+                )
+            });
         let bootstrap_failed = matches!(bootstrap, BootstrapGate::Failed(_));
         let bootstrap_finished = matches!(bootstrap, BootstrapGate::Finished(_));
 
@@ -3355,6 +3420,9 @@ pub(crate) mod tests {
         pub(crate) async fn with_inboxes(inboxes: Arc<peko_session::InboxRegistry>) -> Self {
             peko_identity::init_test_env();
             let tmp = TempDir::new().unwrap();
+            // A turn opens the identity folder of the platform default home, so
+            // every test that makes one of these runs serially.
+            std::env::set_var("PEKO_HOME", tmp.path());
             let paths = PathResolver::with_dirs(
                 tmp.path().join("config"),
                 tmp.path().join("data"),
@@ -3597,6 +3665,31 @@ pub(crate) mod tests {
         assert_eq!(runs[0].status, "success", "{runs:?}");
     }
 
+    /// A turn that crashes in a conversation is a failed run too: the row
+    /// is closed, and the conversation answers the next message.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_reminder_that_crashes_in_a_conversation_is_closed() {
+        let t = Talking::new().await;
+        let job = t.reminder().await;
+        t.adapter
+            .queue_stream_response(peko_providers::mock::MockResponse::Panic(
+                "a turn that crashes".into(),
+            ));
+        done(t.fire(job.clone())).await;
+
+        assert!(t.scheduler.list_running_runs().unwrap().is_empty());
+        let run = t.scheduler.get_run_history(&job.id, 1).unwrap().remove(0);
+        assert_eq!(run.status, "failed", "{run:?}");
+        assert!(
+            format!("{run:?}").contains("a turn that crashes"),
+            "{run:?}"
+        );
+
+        t.adapter.queue_text("Still here.");
+        assert_eq!(done(t.write("Hello?")).await.unwrap(), "Still here.");
+    }
+
     /// The other way round: a reminder that comes due while the peko is
     /// answering waits for that turn. It used to be refused the same way,
     /// and a one-shot was lost.
@@ -3778,6 +3871,140 @@ pub(crate) mod tests {
 
         // Avoid dropping the principal early; it is not needed after this.
         drop(principal);
+    }
+
+    /// A router whose first turn crashes.
+    #[derive(Default)]
+    struct CrashingOnceRouter(std::sync::atomic::AtomicBool);
+
+    struct CrashingOnceRouterFactory;
+
+    #[async_trait::async_trait]
+    impl crate::principal::router::PrincipalRouter for CrashingOnceRouter {
+        async fn route(
+            &self,
+            _ctx: crate::principal::router::RouterContext,
+        ) -> Result<crate::principal::router::RouteDecision, crate::principal::router::RouterError>
+        {
+            assert!(
+                self.0.swap(true, std::sync::atomic::Ordering::SeqCst),
+                "a turn that crashes"
+            );
+            Ok(crate::principal::router::RouteDecision::Respond {
+                response: "fine again".into(),
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl crate::principal::factory::PrincipalRouterFactory for CrashingOnceRouterFactory {
+        async fn create(
+            &self,
+            _config: &PrincipalConfig,
+            _memory: Arc<dyn crate::principal::memory::PrincipalMemory>,
+            _workspace_path: &std::path::Path,
+            _resolver: Option<Arc<LlmResolver>>,
+            _plan_port: Arc<dyn peko_plan::PlanPort>,
+        ) -> Arc<dyn crate::principal::router::PrincipalRouter> {
+            Arc::new(CrashingOnceRouter::default())
+        }
+    }
+
+    /// A turn that crashes is a failed run: its row is closed with the
+    /// reason, it counts toward the retry budget, and the job fires again.
+    #[tokio::test]
+    async fn a_crashed_run_is_closed_and_the_job_fires_again() {
+        peko_identity::init_test_env();
+        let tmp = TempDir::new().unwrap();
+        let paths = PathResolver::with_dirs(
+            tmp.path().join("config"),
+            tmp.path().join("data"),
+            tmp.path().join("cache"),
+        );
+        let manager = Arc::new(PrincipalManager::with_path_resolver(
+            paths.clone(),
+            Arc::new(DefaultPrincipalMemoryFactory),
+            Arc::new(CrashingOnceRouterFactory),
+            crate::async_exec::executor::standalone_inbox_registry(),
+        ));
+        let principal = manager.create(test_config("ada")).await.unwrap();
+        let engine = CronEngine::new(
+            paths.clone(),
+            Arc::new(IdleDetector::new()),
+            Arc::new(Observability::new("daemon")),
+            Some(manager),
+            Weak::new(),
+        );
+        let scheduler = CronScheduler::new(paths.cron_schedule("ada")).unwrap();
+        let job = recovery_job(PrincipalId::from_did(&principal.did().await));
+        scheduler.add_job(&job).unwrap();
+
+        engine.execute_job(job.clone()).await.unwrap();
+        assert!(scheduler.list_running_runs().unwrap().is_empty());
+        let run = scheduler.get_run_history(&job.id, 1).unwrap().remove(0);
+        assert_eq!(run.status, "failed");
+        let why = run.error.unwrap();
+        assert!(why.contains("a turn that crashes"), "{why}");
+        let after = scheduler.get_job(&job.id).unwrap().unwrap();
+        assert_eq!(after.consecutive_failures, 1);
+        assert!(after.next_run > Utc::now());
+
+        engine.execute_job(after).await.unwrap();
+        let run = scheduler.get_run_history(&job.id, 1).unwrap().remove(0);
+        assert_eq!(run.status, "success", "{run:?}");
+    }
+
+    /// A due message job on `expr`, which replaces a good expression in
+    /// the schedule file: creation refuses one that cannot fire.
+    async fn due_on(t: &Talking, expr: &str) -> CronJob {
+        let mut job = recovery_job(t.principal.id.clone());
+        job.schedule = peko_cron::ScheduleKind::Cron {
+            expr: "0 9 * * *".into(),
+            tz: None,
+        };
+        t.scheduler.add_job(&job).unwrap();
+        let path = PathResolver::with_dirs(
+            t._tmp.path().join("config"),
+            t._tmp.path().join("data"),
+            t._tmp.path().join("cache"),
+        )
+        .cron_schedule("ada");
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace("0 9 * * *", expr)).unwrap();
+        t.scheduler.get_job(&job.id).unwrap().unwrap()
+    }
+
+    /// The last occurrence of a dated cron expression runs once.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_cron_expression_with_no_time_left_runs_once() {
+        let t = Talking::new().await;
+        t.adapter.queue_text("done");
+        let job = due_on(&t, "0 0 9 1 1 * 2020").await;
+
+        t.engine.execute_job(job.clone()).await.unwrap();
+
+        let after = t.scheduler.get_job(&job.id).unwrap().unwrap();
+        assert_eq!(after.last_status.as_deref(), Some("success"));
+        assert!(after.next_run > Utc::now() + Duration::days(365 * 50));
+    }
+
+    /// A schedule that cannot be read ends the job's fires, as a failure,
+    /// rather than firing it on every poll.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn an_unreadable_schedule_does_not_fire_on_every_poll() {
+        let t = Talking::new().await;
+        t.adapter.queue_text("done");
+        let job = due_on(&t, "whenever").await;
+
+        t.engine.execute_job(job.clone()).await.unwrap_err();
+
+        assert!(t.scheduler.list_running_runs().unwrap().is_empty());
+        let after = t.scheduler.get_job(&job.id).unwrap().unwrap();
+        assert_eq!(after.last_status.as_deref(), Some("failed"));
+        assert_eq!((after.run_count, after.consecutive_failures), (1, 1));
+        assert!(after.next_run > Utc::now() + Duration::days(365 * 50));
     }
 
     /// ADR-089 D6: while the peko's model lane is down, a due model fire

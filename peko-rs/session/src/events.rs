@@ -424,17 +424,6 @@ impl SessionEvent {
         matches!(self, SessionEvent::MessageV2(_))
     }
 
-    /// Get content from assistant message (for title generation)
-    #[must_use]
-    pub fn assistant_content(&self) -> Option<String> {
-        match self {
-            SessionEvent::MessageV2(m) if m.role() == peko_message::MessageRole::Assistant => {
-                Some(m.text_content())
-            }
-            _ => None,
-        }
-    }
-
     /// Get the `SessionMessage` if this is a message event
     #[must_use]
     pub fn as_message(&self) -> Option<SessionMessage> {

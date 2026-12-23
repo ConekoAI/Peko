@@ -10,7 +10,7 @@
 //! pair (`remote_principal_add` / `remote_principal_list` / etc.) in
 //! `commands/remote_principal.rs` is the only consumer.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -74,17 +74,37 @@ fn file_path() -> Result<PathBuf, String> {
 /// Read the full file. Missing file returns an empty default rather
 /// than an error so first-run callers don't have to seed the file.
 pub fn read_all() -> Result<Vec<RemotePrincipalRecord>, String> {
-    let path = file_path()?;
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let content = std::fs::read_to_string(&path)
-        .map_err(|e| format!("failed to read remote-principals.json: {}", e))?;
-    let parsed: RemotePrincipalFile = serde_json::from_str(&content).unwrap_or_default();
-    Ok(parsed.principals)
+    let _one_at_a_time = WRITES.lock().unwrap_or_else(|e| e.into_inner());
+    read_from(&file_path()?)
 }
 
-/// Every read-modify-write of the file, one at a time. Without it, a
+/// Read the file at `path`; the caller holds [`WRITES`]. One that is not
+/// valid is set aside as `remote-principals.json.unreadable` and reads as
+/// empty. One that can't be read is an error: it may be intact, and must
+/// not be written over.
+fn read_from(path: &Path) -> Result<Vec<RemotePrincipalRecord>, String> {
+    let content = match std::fs::read(path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("failed to read remote-principals.json: {e}")),
+    };
+    match serde_json::from_slice::<RemotePrincipalFile>(&content) {
+        Ok(parsed) => Ok(parsed.principals),
+        Err(e) => {
+            let kept = super::set_aside(path)
+                .map_err(|e| format!("failed to set aside remote-principals.json: {e}"))?;
+            eprintln!(
+                "[peko-desktop] {} cannot be read ({e}); kept as {} and started empty",
+                path.display(),
+                kept.display()
+            );
+            Ok(Vec::new())
+        }
+    }
+}
+
+/// Every read-modify-write of the file, one at a time, and every read,
+/// which may set the file aside. Without it, a
 /// slow writer (the DM adoption, which waits on the hub between reading
 /// and writing) put back a stale list over one written meanwhile — the
 /// own-peko adoption's `from_account` was lost that way.
@@ -95,48 +115,63 @@ static WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// each other's work. `change` must not block.
 pub fn update<T>(change: impl FnOnce(&mut Vec<RemotePrincipalRecord>) -> T) -> Result<T, String> {
     let _one_at_a_time = WRITES.lock().unwrap_or_else(|e| e.into_inner());
-    let before = read_all()?;
+    let path = file_path()?;
+    let before = read_from(&path)?;
     let mut records = before.clone();
     let out = change(&mut records);
     if records != before {
-        write_all(&records)?;
+        write_to(&path, &records)?;
     }
     Ok(out)
 }
 
-/// Atomically replace the file with the supplied records. We write to
-/// a sibling tmp file then rename, so a crash mid-write can't leave
-/// a half-truncated JSON document on disk (mirrors the f30a
-/// session-atomic-append pattern).
-fn write_all(records: &[RemotePrincipalRecord]) -> Result<(), String> {
-    let path = file_path()?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create config directory: {}", e))?;
-    }
+/// Atomically replace the file with the supplied records, so a crash
+/// mid-write can't leave a half-truncated JSON document on disk.
+fn write_to(path: &Path, records: &[RemotePrincipalRecord]) -> Result<(), String> {
     let wrapper = RemotePrincipalFile {
         principals: records.to_vec(),
     };
     let content = serde_json::to_string_pretty(&wrapper)
         .map_err(|e| format!("failed to serialize remote-principals: {}", e))?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, content)
-        .map_err(|e| format!("failed to write remote-principals tmp: {}", e))?;
-    std::fs::rename(&tmp, &path)
-        .map_err(|e| format!("failed to rename remote-principals tmp: {}", e))?;
-    Ok(())
+    super::replace_file(path, content.as_bytes())
+        .map_err(|e| format!("failed to write remote-principals.json: {e}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The unique-key tuple is `(hub_url, owner, principal_name)` —
-    /// two rows with the same triple are the same remote principal.
-    /// Used by callers to dedupe before insert.
-    #[allow(dead_code)] // exposed for callers that want the dedupe key inline
-    pub fn key(r: &RemotePrincipalRecord) -> (String, String, String) {
-        (r.hub_url.clone(), r.owner.clone(), r.principal_name.clone())
+    /// A broken file is kept beside the new one, and so is the next.
+    #[test]
+    fn a_file_that_does_not_parse_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("remote-principals.json");
+        let kept = |n: &str| dir.path().join(format!("remote-principals.json.{n}"));
+
+        assert!(read_from(&path).unwrap().is_empty());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+
+        let ada = RemotePrincipalRecord {
+            principal_name: "ada".into(),
+            ..Default::default()
+        };
+        for (broken, name) in [
+            ("{\"principals\":[{\"hub", "unreadable"),
+            ("", "unreadable.2"),
+        ] {
+            std::fs::write(&path, broken).unwrap();
+            assert!(read_from(&path).unwrap().is_empty());
+            write_to(&path, std::slice::from_ref(&ada)).unwrap();
+            assert_eq!(std::fs::read_to_string(kept(name)).unwrap(), broken);
+        }
+        assert_eq!(read_from(&path).unwrap(), [ada]);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_opened_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(read_from(dir.path()).is_err());
+        assert!(dir.path().is_dir());
     }
 
     #[test]

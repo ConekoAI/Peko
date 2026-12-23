@@ -3,7 +3,6 @@ pub mod attachments;
 pub mod avatar;
 pub mod channel;
 pub mod community_live;
-pub mod daemon;
 pub mod device;
 pub mod engine;
 pub mod export;
@@ -27,14 +26,12 @@ pub mod update;
 pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static
 {
     tauri::generate_handler![
-        daemon::daemon_status,
         mods::mods_list,
         mods::mod_preview,
         mods::mod_install,
         mods::mod_select,
         mods::mod_remove,
         engine::engine_status,
-        engine::engine_diagnostics,
         engine::engine_restart,
         principal::principal_list,
         principal::principal_get,
@@ -57,7 +54,6 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         principal::principal_log,
         principal::principal_set_status,
         principal::principal_register,
-        principal::principal_permissions,
         principal::principal_mint_invite,
         principal::principal_usage,
         principal::usage_report,
@@ -93,13 +89,11 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         device::account_devices,
         network::network_status,
         network::network_settings_set,
-        network::network_link_retry,
         lending::lending_list,
         lending::lending_set,
         lending::lending_withdraw,
         lending::lending_decide,
         device::device_add,
-        device::device_join,
         device::device_remove,
         device::security_decide,
         device::identity_code,
@@ -146,23 +140,19 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         model_admin::model_discover,
         model_admin::provider_list,
         model_admin::model_balance,
-        model_admin::model_reload,
         crate::telemetry::privacy_get,
         crate::telemetry::privacy_set,
         crate::telemetry::report_ui_error,
         crate::usage::usage_event,
         crate::webview_language::webview_language_set,
-        settings::settings_get,
         settings::settings_set,
         settings::settings_list,
         settings::credential_get_raw,
-        settings::credential_set_raw,
         settings::credential_get_material,
         settings::credential_set_generic,
         settings::credential_delete_by_id,
         settings::credential_list_generic,
         settings::pekohub_logout,
-        system::system_status,
         update::update_check,
         update::update_install,
         system::peko_home_dir,
@@ -193,11 +183,6 @@ pub fn register_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + 
         scheduled::scheduled_update,
         scheduled::scheduled_cancel,
         scheduled::scheduled_send_now,
-        runtime::runtime_list,
-        runtime::runtime_add,
-        runtime::runtime_remove,
-        runtime::runtime_reconnect,
-        runtime::runtime_rename,
         remote_principal::remote_principal_list,
         remote_principal::remote_principal_resolve,
         remote_principal::remote_principal_add,

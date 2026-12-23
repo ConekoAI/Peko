@@ -560,9 +560,7 @@ pub async fn remote_principal_adopt_dms(
     if crate::clients::hub_auth::refused(&api).await {
         return Ok(0);
     }
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let answer = client
         .channel_peko_dms()
         .await

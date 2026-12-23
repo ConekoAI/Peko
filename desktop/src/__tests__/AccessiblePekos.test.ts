@@ -12,9 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 import {
   oauthTokenExchange,
   pekohubListAccessiblePekos,
-  pekohubListRuntimes,
 } from "../lib/api";
-import { hubSearch } from "../lib/discovery";
 
 const answer = (status: number, body: unknown) => ({
   status,
@@ -159,41 +157,5 @@ describe("the other hub calls go through the backend too", () => {
         code_verifier: "v3rifier",
       },
     });
-  });
-
-  it("lists the account's runtimes", async () => {
-    invokeMock.mockResolvedValue(answer(200, { runtimes: [{ id: "rt_1", name: "Laptop" }] }));
-    const runtimes = await pekohubListRuntimes("https://pekohub.ai", "tok_123");
-    expect(runtimes).toEqual([{ id: "rt_1", name: "Laptop", url: undefined }]);
-    expect(invokeMock.mock.calls[0][1]).toMatchObject({ resource: "runtimes", accessToken: "tok_123" });
-  });
-
-  it("looks an ID up in the hub's one search (pekohub ADR-009)", async () => {
-    invokeMock.mockResolvedValue(
-      answer(200, {
-        items: [],
-        total: 0,
-        queryKind: "peko",
-        exact: [{ kind: "peko", id: "@fox/ada", owner: "fox", name: "ada", displayName: "Ada", description: null, avatar: null, status: "online", url: "https://pekohub.ai/fox/ada" }],
-      }),
-    );
-    const result = await hubSearch("https://pekohub.ai", "@fox/ada");
-    expect(invokeMock).toHaveBeenCalledWith("hub_get", {
-      baseUrl: "https://pekohub.ai",
-      resource: "search",
-      accessToken: null,
-      query: [
-        ["q", "@fox/ada"],
-        ["page", "1"],
-        ["perPage", "24"],
-      ],
-    });
-    expect(result.queryKind).toBe("peko");
-    expect(result.exact.map((hit) => hit.id)).toEqual(["@fox/ada"]);
-  });
-
-  it("reads a hub from before ADR-009 as seeds only", async () => {
-    invokeMock.mockResolvedValue(answer(200, { items: [{ namespace: "a", name: "b", version: "1.0.0" }], total: 1 }));
-    expect(await hubSearch("https://pekohub.ai", "notes")).toMatchObject({ queryKind: "text", exact: [], total: 1 });
   });
 });

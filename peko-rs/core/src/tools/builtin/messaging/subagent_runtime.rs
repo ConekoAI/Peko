@@ -171,7 +171,7 @@ pub trait SubagentRuntime: Send + Sync {
     /// Required: no default body.
     fn principal_name(&self) -> Option<String>;
 
-    /// The spawning principal's workspace (the `<workspace>/agents/`
+    /// The spawning principal's workspace (the `<workspace>/roles/`
     /// resolution root). `None` means global agents only
     /// (standalone / test paths).
     ///

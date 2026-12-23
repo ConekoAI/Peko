@@ -16,9 +16,8 @@ pub use std::sync::Arc;
 pub use tokio::sync::RwLock;
 
 pub use message_conversion::{
-    compaction_summary_message, entries_to_context_text, event_to_llm_message,
-    is_compaction_boundary_message, latest_compaction_boundary, COMPACTION_BOUNDARY_METADATA_KEY,
-    COMPACTION_SUMMARY_PREFIX,
+    compaction_summary_message, event_to_llm_message, is_compaction_boundary_message,
+    latest_compaction_boundary, COMPACTION_BOUNDARY_METADATA_KEY, COMPACTION_SUMMARY_PREFIX,
 };
 
 pub mod compaction;
@@ -26,7 +25,7 @@ pub mod compaction;
 pub mod types;
 
 pub mod image_budget;
-pub use image_budget::{estimate_image_block_tokens, estimate_image_tokens, message_image_tokens};
+pub use image_budget::estimate_image_tokens;
 
 // PR 3: environment snapshot — injected alongside mid-turn
 // compaction summaries so the model can re-orient after a
@@ -51,10 +50,10 @@ pub use types::{ChannelType, OverlayType, SpawnCleanupPolicy};
 // Phase 7.4 lifted the rest of `src/session/` (events.rs, jsonl.rs,
 // message.rs, message_conversion.rs, metadata.rs,
 // metadata_controller.rs, key.rs, index.rs,
-// sync.rs, overlay.rs, spawn.rs,
+// overlay.rs, spawn.rs,
 // todos.rs, todo_runtime_impl.rs, session_runtime_impl.rs,
 // context.rs, test_config.rs, types.rs, unified.rs, manager.rs,
-// inbox_registry.rs, lock_utils.rs) into this crate. (`maintenance.rs`
+// inbox_registry.rs) into this crate. (`maintenance.rs`
 // was lifted here and then retired — the session GC is gone; sessions
 // persist until explicitly removed.)
 // Re-exports below preserve the historical `peko_session::X` paths.
@@ -69,7 +68,6 @@ pub mod inbox_registry;
 pub mod index;
 pub mod jsonl;
 pub mod key;
-pub mod lock_utils;
 pub mod manager;
 pub mod message;
 pub mod message_conversion;
@@ -81,7 +79,6 @@ pub mod path;
 pub mod session_core;
 pub mod session_core_impl;
 pub mod spawn;
-pub mod sync;
 pub mod test_config;
 pub mod title;
 pub mod todos;
@@ -104,22 +101,15 @@ pub use jsonl::{
 };
 pub use key::{
     base_key_from_overlay, derive_base_session_key, derive_overlay_key, parse_session_key,
-    parse_session_key_v2, safe_filename_component, sanitize_key_component, ParsedSessionKeyV2,
-    SessionKeyParts,
-};
-pub use lock_utils::into_anyhow;
-pub use lock_utils::{
-    try_read_lock, try_read_lock_default, try_write_lock, try_write_lock_default, LockError,
-    DEFAULT_READ_TIMEOUT, DEFAULT_WRITE_TIMEOUT,
+    safe_filename_component, sanitize_key_component, SessionKeyParts,
 };
 pub use manager::{OverlayRef, SessionCreateOptions, SessionHandle, SessionManager};
-pub use metadata::{ReconciliationResult, SessionMetadata};
+pub use metadata::SessionMetadata;
 pub use metadata_controller::MetadataController;
 pub use overlay::{ChannelContext, ChannelOverlay, ChannelOverlayData, SessionOverlay};
 pub use pages::{render_page_catalog, SearchHit, SessionPage};
 pub use session_core::{SessionCore, SessionView};
 pub use spawn::{SpawnOverlay, SpawnOverlayData, SpawnResult, SpawnStatus};
-pub use sync::SyncSessionStorage;
 pub use test_config::rotate_bytes;
 pub use todos::{Todo, TodoStatus, TodoStorage};
 pub use unified::Session;
@@ -165,7 +155,5 @@ pub struct ToolCall {
 
 pub mod async_inbox;
 pub mod completion_event;
-pub mod snapshot;
 pub use async_inbox::{AsyncInboxItem, AsyncInboxLike, CompletionEnvelope, SteeringEnvelope};
 pub use completion_event::{CompletionEvent, InboxItem, SteeringMessage};
-pub use snapshot::SessionSnapshot;

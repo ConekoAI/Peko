@@ -186,11 +186,7 @@ few seconds after the engine is up:
 ```
 Using model 'my-model', the only one set up.
 Created peko 'my-peko' at ~/.peko/pekos/my-peko (model: my-model)
-  kb scaffold: 8 files seeded
-  root role: roles/root.md seeded
-  kb journal: birth entry seeded
-Engine: peko 'my-peko' loaded
-Waiting for 'my-peko' to set itself up (its first turn)…
+Waiting for 'my-peko' to set itself up (its first turn). Ctrl-C stops the waiting, not the peko; to stop the peko: peko stop my-peko --main
 🎉 Peko 'my-peko' is ready. Talk to it: peko send my-peko "…" — read along: peko log my-peko
 ```
 
@@ -236,8 +232,9 @@ my-peko/
 ├── POLICY.md        # your rules for what it may do for other people
 ├── roles/
 │   ├── conversation.md  # how it talks with you and other people
+│   ├── group.md         # how it talks in groups
+│   ├── chair.md         # how it runs a group you make it the chair of
 │   ├── root.md          # how it looks after its ongoing work
-│   ├── primary.md       # a general-purpose assistant role
 │   └── worker.md        # how it carries out a task it hands to a helper
 ├── kb/              # its memory: MEMORY.md, index.md, CONVENTIONS.md,
 │                    #   journal/, people/, groups/, roles/, dreams/
@@ -265,11 +262,12 @@ Peko: my-peko
   Roles:
     - conversation (~/.peko/pekos/my-peko/roles/conversation.md): Default conversation role — talks with people and other pekos
     - root (~/.peko/pekos/my-peko/roles/root.md): Default root role — looks after the peko's ongoing work and schedule
-    - primary (~/.peko/pekos/my-peko/roles/primary.md): Default assistant for my-peko
+    - group (~/.peko/pekos/my-peko/roles/group.md): Default group role — talks in a group channel with people and other pekos, and keeps its board
+    - chair (~/.peko/pekos/my-peko/roles/chair.md): Chairs a group — takes posts addressed to no one, keeps the board, says who acts next
     - worker (~/.peko/pekos/my-peko/roles/worker.md): Default role for delegated work — does one task and reports back
   Catalog:
-    - role: 4/4 enabled
-    - builtin: 25/25 enabled
+    - role: 5/5 enabled
+    - builtin: 36/36 enabled
 ```
 
 ---
@@ -333,12 +331,12 @@ peko model add --id my-model --api-format <format> --base-url <url> \
 peko model test my-model
 ```
 
-### `create` times out
+### `create` does not finish
 
-`create` waits up to 300 seconds for the first turn (`--wait-timeout`
-changes that). The peko stays set up either way and finishes its first turn
-the next time the engine starts. A slow model or a failing endpoint is the
-usual cause, so run `peko model test` first.
+`create` waits for the first turn as long as it takes, or as long as
+`--wait-timeout <seconds>` says. Ctrl-C stops the waiting; the peko stays
+set up and its first turn goes on in the engine. A slow model or a failing
+endpoint is the usual cause, so run `peko model test` first.
 
 ---
 
@@ -349,4 +347,3 @@ usual cause, so run `peko model test` first.
 | [Tutorial: shaping your first peko](TUTORIAL_FIRST_PEKO.md) | Roles, memory, a reminder, a skill |
 | [User's Guide](../user-guide/USERS_GUIDE.md) | Concepts, configuration, tooling, limits, troubleshooting |
 | [CLI Reference](../user-guide/CLI_REFERENCE.md) | Every command |
-| Peko workspace | The workspace layout in detail |

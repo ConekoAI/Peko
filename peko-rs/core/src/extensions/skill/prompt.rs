@@ -3,8 +3,8 @@
 //! tail `<runtime-context>` message, not the frozen system prompt.
 //!
 //! Registered **once** per core (see `principal/context.rs`). At invoke
-//! time the handler resolves the workspace from the hook context's
-//! `ToolRuntimeContext`, scans `<workspace>/skills/<name>/SKILL.md`,
+//! time the handler reads the run's workspace from
+//! `PromptSectionInput`, scans `<workspace>/skills/<name>/SKILL.md`,
 //! parses each skill's frontmatter, and renders one catalog line per
 //! skill: `- {name}: {description} (skills/{name}/SKILL.md)`.
 //!
@@ -59,7 +59,7 @@ struct CatalogCacheKey {
 ///
 /// See the module doc for the scanning/caching contract. A missing
 /// workspace, missing `skills/` dir, or empty catalog yields
-/// [`HookResult::PassThrough`] so the section is stripped from the
+/// `None` so the section is stripped from the
 /// prompt.
 #[derive(Debug, Default)]
 pub struct WorkspaceSkillsPromptHandler {

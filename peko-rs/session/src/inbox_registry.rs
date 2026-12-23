@@ -227,9 +227,6 @@ mod tests {
     use crate::*;
     use crate::{AsyncInboxItem, AsyncInboxLike};
     use async_trait::async_trait;
-    use peko_tools_core::AsyncTaskStatus;
-    use peko_tools_core::ToolResult;
-    use serde_json::json;
     use tokio::sync::Mutex as AsyncMutex;
 
     #[test]
@@ -267,20 +264,6 @@ mod tests {
 
     fn test_factory() -> InboxFactory {
         Arc::new(|| Arc::new(TestInbox::default()) as Arc<dyn AsyncInboxLike>)
-    }
-
-    #[allow(dead_code)]
-    fn make_event(task_id: &str, session: &str) -> AsyncInboxItem {
-        AsyncInboxItem::Completion(crate::CompletionEnvelope {
-            task_id: task_id.to_string(),
-            tool_name: "shell".to_string(),
-            result: json!({"exit_code": 0}),
-            status: AsyncTaskStatus::Completed {
-                result: ToolResult::success(json!({"exit_code": 0})),
-            },
-            completed_at: chrono::Utc::now(),
-            parent_session_key: session.to_string(),
-        })
     }
 
     #[tokio::test]

@@ -28,8 +28,7 @@
     "blockTitle": "封鎖 {{name}}？",
     "blockBody": "{{name}} 將無法再傳訊息給你。你可以在設定中解除封鎖。",
     "invite": "邀請成員",
-    "groupProfile": "群組資料",
-    "copyGroupId": "複製群組 ID"
+    "groupProfile": "群組資料"
   },
   "menu": {
     "create": "建立 peko",

@@ -43,6 +43,10 @@
 //! `Vault` uses interior mutability (`std::sync::RwLock`) so it can be shared
 //! across async tasks and implements the `SecretStore` trait used by
 //! `LlmResolver`. Mutating methods automatically persist the vault.
+//!
+//! The engine and the CLI share the file. Every write holds an exclusive
+//! lock on `vault.lock` beside it while it reads what is on disk, changes
+//! that and replaces the file, so no writer works from an older copy.
 
 use aes_gcm::{
     aead::{Aead, KeyInit},
@@ -55,8 +59,6 @@ use rand::Rng;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 use tracing::info;
@@ -858,6 +860,12 @@ impl Vault {
             return Self::load_existing_with_override(path, method_override);
         }
 
+        // Of two processes that find no vault, one makes it and the other
+        // opens that one: a second new vault would have another key.
+        let _lock = Self::lock_file(&path)?;
+        if path.exists() {
+            return Self::load_existing_with_override(path, method_override);
+        }
         Self::create_new_with_override(path, method_override)
     }
 
@@ -905,6 +913,12 @@ impl Vault {
     /// not available. The passphrase is used directly to derive the DEK.
     pub fn with_passphrase(path: impl AsRef<Path>, passphrase: &SecretString) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
+        let _lock = Self::lock_file(&path)?;
+        Self::create_with_passphrase(path, passphrase)
+    }
+
+    /// Callers hold [`Self::lock_file`].
+    fn create_with_passphrase(path: PathBuf, passphrase: &SecretString) -> Result<Self> {
         let (file, dek, salt) = Self::new_file_with_passphrase(passphrase)?;
         let state = VaultState {
             file,
@@ -1011,65 +1025,95 @@ impl Vault {
         Ok(count)
     }
 
+    /// Take the vault's write lock: an exclusive lock on a `vault.lock`
+    /// beside the file, given up when the returned handle drops. The vault
+    /// itself is never locked: Windows would refuse to read or replace it.
+    ///
+    /// The lock belongs to the handle, so taking it twice in one call would
+    /// wait forever. Whoever also needs `inner` takes that first.
+    fn lock_file(vault: &Path) -> Result<std::fs::File> {
+        let path = vault.with_extension("lock");
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create vault directory: {parent:?}"))?;
+        }
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .with_context(|| format!("failed to open vault lock: {}", path.display()))?;
+        file.lock()
+            .with_context(|| format!("failed to lock the vault: {}", path.display()))?;
+        Ok(file)
+    }
+
     /// Take in what another process wrote since this vault was read, so a
     /// write here does not drop it: the CLI and the daemon share one file,
     /// and a write saves the whole of it. Keeps the in-memory state when
-    /// the file is missing or no longer opens with this key.
-    fn merge_disk_state(&self, state: &mut VaultState) {
-        let Ok(bytes) = std::fs::read(&self.path) else {
-            return;
+    /// there is no file.
+    ///
+    /// Fails when the file is there and does not open with this key (another
+    /// process re-encrypted it, or it is damaged). The caller must then
+    /// write nothing: it would put the old key back, or replace what might
+    /// still be repaired. Callers hold [`Self::lock_file`].
+    fn merge_disk_state(path: &Path, state: &mut VaultState) -> Result<()> {
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => {
+                return Err(e).with_context(|| {
+                    format!("nothing was saved: cannot read vault {}", path.display())
+                })
+            }
         };
-        let Ok(envelope) = serde_json::from_slice::<VaultEnvelope>(&bytes) else {
-            return;
+        let read = || -> Result<(VaultFile, Option<Vec<u8>>)> {
+            let envelope: VaultEnvelope =
+                serde_json::from_slice(&bytes).context("failed to parse vault envelope")?;
+            anyhow::ensure!(
+                envelope.version == VAULT_VERSION,
+                "unsupported vault version: {} (expected {VAULT_VERSION})",
+                envelope.version
+            );
+            let plaintext = Self::decrypt(&envelope, &state.dek)?;
+            Ok((Self::parse_vault_file(&plaintext)?, envelope.salt))
         };
-        if envelope.version != VAULT_VERSION {
-            return;
-        }
-        let Ok(plaintext) = Self::decrypt(&envelope, &state.dek) else {
-            return;
-        };
-        let Ok(file) = Self::parse_vault_file(&plaintext) else {
-            return;
-        };
+        let (file, salt) = read().with_context(|| {
+            format!(
+                "nothing was saved: the vault at {} no longer opens with the key it was \
+                 unlocked with; it must be unlocked again (restart the engine)",
+                path.display()
+            )
+        })?;
         state.file = file;
-        state.salt = envelope.salt;
+        state.salt = salt;
+        Ok(())
+    }
+
+    /// Change the vault as one step: read what is on disk, apply `change`,
+    /// replace the file. `change` returns its result and whether it changed
+    /// anything; the file is written only when it did. Memory takes the
+    /// change once the file has it.
+    fn mutate<T>(&self, change: impl FnOnce(&mut VaultFile) -> Result<(T, bool)>) -> Result<T> {
+        let mut state = self
+            .inner
+            .write()
+            .map_err(|e| VaultError::Backend(format!("vault lock poisoned: {e}")))?;
+        let _lock = Self::lock_file(&self.path)?;
+        Self::merge_disk_state(&self.path, &mut state)?;
+        let mut file = state.file.clone();
+        let (out, changed) = change(&mut file)?;
+        if changed {
+            Self::write_envelope(&self.path, &state.dek, state.salt.as_deref(), &file)?;
+            state.file = file;
+        }
+        Ok(out)
     }
 
     /// Return how the vault was unlocked.
     #[must_use]
     pub fn unlock_method(&self) -> UnlockMethod {
         self.unlock_method
-    }
-
-    // ------------------------------------------------------------------
-    // Entry key namespacing (legacy only — kept so callers that still
-    // poke at the legacy `entries` map can find entries by their old
-    // key. New code should use `get_material_for` / `set_credential`.)
-    // ------------------------------------------------------------------
-
-    #[allow(dead_code)]
-    fn provider_key(provider: &str) -> String {
-        format!("provider:{provider}")
-    }
-
-    #[allow(dead_code)]
-    fn registry_key(host: &str) -> String {
-        format!("registry:{host}")
-    }
-
-    #[allow(dead_code)]
-    fn identity_key(key_id: &str) -> String {
-        format!("identity:{key_id}")
-    }
-
-    #[allow(dead_code)]
-    fn tunnel_key(runtime_id: &str) -> String {
-        format!("tunnel:{runtime_id}")
-    }
-
-    #[allow(dead_code)]
-    fn oauth_token_key(server: &str) -> String {
-        format!("oauth:{server}")
     }
 
     /// Return the credential id for a `(namespace, name)` slot if one
@@ -1102,64 +1146,6 @@ impl Vault {
             .collect()
     }
 
-    // ------------------------------------------------------------------
-    // Provider API keys (typed adapters over the generic API)
-    // ------------------------------------------------------------------
-
-    /// Get a provider API key.
-    pub fn get_provider_key(&self, provider: &str) -> Option<SecretString> {
-        self.get_material_for(&format!("provider:{provider}"), "default")
-            .ok()
-            .flatten()
-    }
-
-    /// Store or overwrite a provider API key.
-    pub fn set_provider_key(&self, provider: &str, key: &SecretString) -> Result<()> {
-        let namespace = format!("provider:{provider}");
-        let mut c = Credential::now(
-            namespace.clone(),
-            "default",
-            CredentialKind::ApiKey,
-            key.clone(),
-        );
-        if let Some(id) = self.credential_id_for_slot(&namespace, "default") {
-            c.id = id;
-        }
-        self.set_credential(&c)
-    }
-
-    /// Remove a provider API key.
-    pub fn delete_provider_key(&self, provider: &str) -> Result<bool> {
-        let namespace = format!("provider:{provider}");
-        let ids = self.credential_ids_for_slot(&namespace, "default");
-        let mut any = false;
-        for id in ids {
-            if self.delete_credential(&id)? {
-                any = true;
-            }
-        }
-        Ok(any)
-    }
-
-    /// Return all provider ids that have a stored API key.
-    #[must_use]
-    pub fn list_providers(&self) -> Vec<String> {
-        let inner = match self.inner.read() {
-            Ok(g) => g,
-            Err(_) => return Vec::new(),
-        };
-        let mut providers: Vec<String> = inner
-            .file
-            .credentials
-            .values()
-            .filter(|c| c.namespace.starts_with("provider:") && c.name == "default")
-            .map(|c| c.namespace.trim_start_matches("provider:").to_string())
-            .collect();
-        providers.sort();
-        providers.dedup();
-        providers
-    }
-
     /// Every stored credential's material, labeled `vault:<namespace>/<name>`,
     /// so the tool ledger can redact it wherever it appears (ADR-079 D3).
     #[must_use]
@@ -1178,90 +1164,6 @@ impl Vault {
                 )
             })
             .collect()
-    }
-
-    // ------------------------------------------------------------------
-    // Registry token (typed adapters)
-    // ------------------------------------------------------------------
-
-    /// Get the stored registry token, if any.
-    ///
-    /// Returns the first registry token found. Callers that know the host can
-    /// use [`Self::get_registry_token_for_host`].
-    pub fn get_registry_token(&self) -> Option<RegistryToken> {
-        let inner = self.inner.read().ok()?;
-        let cred = inner
-            .file
-            .credentials
-            .values()
-            .find(|c| c.namespace.starts_with("registry:") && c.name == "default")?;
-        let host = cred.namespace.trim_start_matches("registry:").to_string();
-        let namespace = cred
-            .metadata
-            .get("namespace")
-            .and_then(|v| v.as_str())
-            .map(String::from);
-        Some(RegistryToken {
-            host,
-            token: cred.material.expose_secret().to_string(),
-            namespace,
-        })
-    }
-
-    /// Get the registry token for a specific host.
-    pub fn get_registry_token_for_host(&self, host: &str) -> Option<RegistryToken> {
-        let inner = self.inner.read().ok()?;
-        let cred = inner
-            .file
-            .credentials
-            .values()
-            .find(|c| c.namespace == format!("registry:{host}") && c.name == "default")?;
-        let namespace = cred
-            .metadata
-            .get("namespace")
-            .and_then(|v| v.as_str())
-            .map(String::from);
-        Some(RegistryToken {
-            host: host.to_string(),
-            token: cred.material.expose_secret().to_string(),
-            namespace,
-        })
-    }
-
-    /// Store or overwrite the registry token for a host.
-    pub fn set_registry_token(
-        &self,
-        host: &str,
-        token: &str,
-        namespace: Option<&str>,
-    ) -> Result<()> {
-        let ns = format!("registry:{host}");
-        let mut c = Credential::now(
-            ns.clone(),
-            "default",
-            CredentialKind::BearerToken,
-            SecretString::new(token.to_string().into()),
-        );
-        if let Some(id) = self.credential_id_for_slot(&ns, "default") {
-            c.id = id;
-        }
-        if let Some(n) = namespace {
-            c.metadata = serde_json::json!({ "namespace": n });
-        }
-        self.set_credential(&c)
-    }
-
-    /// Clear the registry token for a host.
-    pub fn clear_registry_token(&self, host: &str) -> Result<bool> {
-        let ns = format!("registry:{host}");
-        let ids = self.credential_ids_for_slot(&ns, "default");
-        let mut any = false;
-        for id in ids {
-            if self.delete_credential(&id)? {
-                any = true;
-            }
-        }
-        Ok(any)
     }
 
     // ------------------------------------------------------------------
@@ -1287,18 +1189,6 @@ impl Vault {
     /// Get a runtime identity private key by key id.
     pub fn get_identity_private_key(&self, key_id: &str) -> Option<SecretString> {
         self.get_material_for("identity", key_id).ok().flatten()
-    }
-
-    /// Remove a runtime identity private key.
-    pub fn delete_identity_private_key(&self, key_id: &str) -> Result<bool> {
-        let ids = self.credential_ids_for_slot("identity", key_id);
-        let mut any = false;
-        for id in ids {
-            if self.delete_credential_internal(&id)? {
-                any = true;
-            }
-        }
-        Ok(any)
     }
 
     // ------------------------------------------------------------------
@@ -1362,78 +1252,6 @@ impl Vault {
     }
 
     // ------------------------------------------------------------------
-    // OAuth tokens (typed adapters)
-    // ------------------------------------------------------------------
-
-    /// Get an OAuth token entry for a remote server.
-    #[must_use]
-    pub fn get_oauth_token(&self, server: &str) -> Option<OAuthTokenEntry> {
-        let inner = self.inner.read().ok()?;
-        let cred = inner
-            .file
-            .credentials
-            .values()
-            .find(|c| c.namespace == format!("oauth:{server}") && c.name == "default")?;
-        let refresh_token = cred
-            .metadata
-            .get("refresh_token")
-            .and_then(|v| v.as_str())
-            .map(String::from);
-        let expires_at = cred
-            .metadata
-            .get("expires_at")
-            .and_then(serde_json::Value::as_i64);
-        Some(OAuthTokenEntry {
-            server: server.to_string(),
-            access_token: cred.material.expose_secret().to_string(),
-            refresh_token,
-            expires_at,
-        })
-    }
-
-    /// Store or overwrite an OAuth token entry for a remote server.
-    pub fn set_oauth_token(&self, server: &str, entry: &OAuthTokenEntry) -> Result<()> {
-        let ns = format!("oauth:{server}");
-        let mut c = Credential::now(
-            ns.clone(),
-            "default",
-            CredentialKind::OAuthToken,
-            SecretString::new(entry.access_token.clone().into()),
-        );
-        if let Some(id) = self.credential_id_for_slot(&ns, "default") {
-            c.id = id;
-        }
-        let mut metadata = serde_json::Map::new();
-        if let Some(rt) = entry.refresh_token.as_ref() {
-            metadata.insert(
-                "refresh_token".to_string(),
-                serde_json::Value::String(rt.clone()),
-            );
-        }
-        if let Some(exp) = entry.expires_at {
-            metadata.insert(
-                "expires_at".to_string(),
-                serde_json::Value::Number(exp.into()),
-            );
-        }
-        c.metadata = serde_json::Value::Object(metadata);
-        self.set_credential(&c)
-    }
-
-    /// Remove an OAuth token entry for a remote server.
-    pub fn delete_oauth_token(&self, server: &str) -> Result<bool> {
-        let ns = format!("oauth:{server}");
-        let ids = self.credential_ids_for_slot(&ns, "default");
-        let mut any = false;
-        for id in ids {
-            if self.delete_credential(&id)? {
-                any = true;
-            }
-        }
-        Ok(any)
-    }
-
-    // ------------------------------------------------------------------
     // Generic credential API (RP3A)
     // ------------------------------------------------------------------
 
@@ -1479,20 +1297,15 @@ impl Vault {
     }
 
     fn set_credential_internal(&self, c: &Credential) -> Result<()> {
-        {
-            let mut inner = self
-                .inner
-                .write()
-                .map_err(|e| VaultError::Backend(format!("vault lock poisoned: {e}")))?;
-            self.merge_disk_state(&mut inner);
+        self.mutate(|file| {
             let mut to_store = c.clone();
-            if let Some(existing) = inner.file.credentials.get(&c.id) {
+            if let Some(existing) = file.credentials.get(&c.id) {
                 to_store.created_at = existing.created_at;
             }
             to_store.updated_at = Utc::now();
-            inner.file.credentials.insert(c.id.clone(), to_store);
-        }
-        self.save()
+            file.credentials.insert(c.id.clone(), to_store);
+            Ok(((), true))
+        })
     }
 
     /// Delete the credential with this `id`. Returns `true` if a
@@ -1513,18 +1326,10 @@ impl Vault {
     }
 
     fn delete_credential_internal(&self, id: &str) -> Result<bool> {
-        let removed = {
-            let mut inner = self
-                .inner
-                .write()
-                .map_err(|e| VaultError::Backend(format!("vault lock poisoned: {e}")))?;
-            self.merge_disk_state(&mut inner);
-            inner.file.credentials.remove(id).is_some()
-        };
-        if removed {
-            self.save()?;
-        }
-        Ok(removed)
+        self.mutate(|file| {
+            let removed = file.credentials.remove(id).is_some();
+            Ok((removed, removed))
+        })
     }
 
     /// Look up the material for a `(namespace, name)` slot. Used by
@@ -1552,48 +1357,6 @@ impl Vault {
             }
         }
         Ok(None)
-    }
-
-    /// Look up the ordered list of materials for a `(namespace, name)`
-    /// slot, walking the rotation binding if one exists. Returns the
-    /// primary material in position 0 when no binding is configured
-    /// (i.e. it falls back to [`Self::get_material_for`] and wraps
-    /// the result in a single-element vec).
-    ///
-    /// The resolver (RP3B) uses this to pick the next credential on
-    /// 401. Today (RP3A) only position 0 is consumed; positions 1..N
-    /// are silently preserved so RP3B can wire the swap without a
-    /// second data migration.
-    pub fn get_material_with_rotation(
-        &self,
-        namespace: &str,
-        name: &str,
-    ) -> Result<Vec<SecretString>> {
-        let slot_key = RotationBinding::slot_key(namespace, name);
-        let inner = self
-            .inner
-            .read()
-            .map_err(|e| VaultError::Backend(format!("vault lock poisoned: {e}")))?;
-
-        if let Some(binding) = inner.file.rotation_bindings.get(&slot_key) {
-            let mut materials = Vec::with_capacity(binding.ordered_credential_ids.len());
-            for id in &binding.ordered_credential_ids {
-                if let Some(c) = inner.file.credentials.get(id) {
-                    materials.push(c.material.clone());
-                }
-            }
-            if !materials.is_empty() {
-                return Ok(materials);
-            }
-        }
-
-        // No binding (or binding had missing ids). Fall through to
-        // the single-slot lookup.
-        drop(inner);
-        Ok(self
-            .get_material_for(namespace, name)?
-            .into_iter()
-            .collect())
     }
 
     /// Look up a single rotation binding by slot key.
@@ -1659,58 +1422,37 @@ impl Vault {
     /// Store (or overwrite) a rotation binding for the given
     /// `{namespace}:{name}` slot key.
     pub fn set_binding(&self, slot_key: &str, binding: &RotationBinding) -> Result<()> {
-        {
-            let mut inner = self
-                .inner
-                .write()
-                .map_err(|e| VaultError::Backend(format!("vault lock poisoned: {e}")))?;
-            self.merge_disk_state(&mut inner);
-            inner
-                .file
-                .rotation_bindings
+        self.mutate(|file| {
+            file.rotation_bindings
                 .insert(slot_key.to_string(), binding.clone());
-        }
-        self.save()
+            Ok(((), true))
+        })
     }
 
     /// Delete a rotation binding by slot key. Returns `true` if a
     /// binding was removed.
     pub fn delete_binding(&self, slot_key: &str) -> Result<bool> {
-        let removed = {
-            let mut inner = self
-                .inner
-                .write()
-                .map_err(|e| VaultError::Backend(format!("vault lock poisoned: {e}")))?;
-            self.merge_disk_state(&mut inner);
-            inner.file.rotation_bindings.remove(slot_key).is_some()
-        };
-        if removed {
-            self.save()?;
-        }
-        Ok(removed)
+        self.mutate(|file| {
+            let removed = file.rotation_bindings.remove(slot_key).is_some();
+            Ok((removed, removed))
+        })
     }
 
     /// Record the outcome of `peko credential test <id>` against this
     /// credential so subsequent listings can surface "last tested"
     /// metadata without re-running the network check.
     pub fn record_test(&self, id: &str, ok: bool) -> Result<()> {
-        {
-            let mut inner = self
-                .inner
-                .write()
-                .map_err(|e| VaultError::Backend(format!("vault lock poisoned: {e}")))?;
-            self.merge_disk_state(&mut inner);
-            if let Some(c) = inner.file.credentials.get_mut(id) {
-                c.last_tested_at = Some(Utc::now());
-                c.last_tested_ok = Some(ok);
-            } else {
+        self.mutate(|file| {
+            let Some(c) = file.credentials.get_mut(id) else {
                 return Err(VaultError::Backend(format!(
                     "record_test: no credential with id {id:?}"
                 ))
                 .into());
-            }
-        }
-        self.save()
+            };
+            c.last_tested_at = Some(Utc::now());
+            c.last_tested_ok = Some(ok);
+            Ok(((), true))
+        })
     }
 
     /// Derive the legacy `entries` map key for a `(namespace, name)`
@@ -1776,14 +1518,15 @@ impl Vault {
     // Persistence
     // ------------------------------------------------------------------
 
-    /// Persist the vault to disk.
+    /// Persist the vault to disk as it is in memory, whatever another
+    /// process wrote since. The mutating methods save by themselves.
     pub fn save(&self) -> Result<()> {
         let inner = self
             .inner
             .read()
             .map_err(|e| VaultError::Backend(format!("vault lock poisoned: {e}")))?;
-        let salt = inner.salt.clone();
-        Self::write_envelope(&self.path, &inner.dek, salt.as_deref(), &inner.file)
+        let _lock = Self::lock_file(&self.path)?;
+        Self::write_envelope(&self.path, &inner.dek, inner.salt.as_deref(), &inner.file)
     }
 
     /// Re-encrypt the vault under a different unlock mode.
@@ -1815,6 +1558,19 @@ impl Vault {
         target: UnlockMethod,
         passphrase: Option<&SecretString>,
     ) -> Result<UnlockMethod> {
+        // Held to the end: the keychain has one entry for the key, and it
+        // must be the one this envelope is written with. A vault another
+        // process re-encrypted meanwhile is refused before that entry is
+        // touched.
+        let _lock = Self::lock_file(&self.path)?;
+        {
+            let mut guard = self
+                .inner
+                .write()
+                .map_err(|e| VaultError::Backend(format!("vault lock poisoned: {e}")))?;
+            Self::merge_disk_state(&self.path, &mut guard)?;
+        }
+
         // Step 1: build the new DEK.
         let (new_dek, new_salt): (Vec<u8>, Option<Vec<u8>>) = match target {
             UnlockMethod::Keychain => {
@@ -1890,42 +1646,6 @@ impl Vault {
             target
         );
         Ok(target)
-    }
-
-    // ------------------------------------------------------------------
-    // SecretStore trait integration
-    // ------------------------------------------------------------------
-
-    #[allow(dead_code)]
-    fn validate_account(
-        account: &str,
-    ) -> Result<(), peko_providers::secret_store::SecretStoreError> {
-        if account.is_empty() {
-            return Err(
-                peko_providers::secret_store::SecretStoreError::InvalidAccount(
-                    "empty account name".to_string(),
-                ),
-            );
-        }
-        if account.len() > 128 {
-            return Err(
-                peko_providers::secret_store::SecretStoreError::InvalidAccount(format!(
-                    "account name too long ({} > 128 chars)",
-                    account.len()
-                )),
-            );
-        }
-        if !account
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
-        {
-            return Err(
-                peko_providers::secret_store::SecretStoreError::InvalidAccount(format!(
-                    "account name '{account}' contains disallowed characters"
-                )),
-            );
-        }
-        Ok(())
     }
 
     // ------------------------------------------------------------------
@@ -2020,6 +1740,7 @@ impl Vault {
         })
     }
 
+    /// Callers hold [`Self::lock_file`].
     fn create_new_with_override(
         path: PathBuf,
         method_override: UnlockMethodOverride,
@@ -2034,7 +1755,7 @@ impl Vault {
             let _ = method_override; // unused in test build
             let passphrase = Self::passphrase_from_env_or_test_fallback()
                 .expect("test passphrase fallback is always available");
-            Self::with_passphrase(&path, &passphrase)
+            Self::create_with_passphrase(path, &passphrase)
         }
 
         #[cfg(not(test))]
@@ -2128,6 +1849,7 @@ impl Vault {
         Ok((VaultFile::default(), dek, salt))
     }
 
+    /// Callers hold [`Self::lock_file`].
     fn save_envelope(&self, salt: Option<&[u8]>) -> Result<()> {
         let inner = self
             .inner
@@ -2136,6 +1858,7 @@ impl Vault {
         Self::write_envelope(&self.path, &inner.dek, salt, &inner.file)
     }
 
+    /// Callers hold [`Self::lock_file`].
     fn write_envelope(
         path: &Path,
         dek: &[u8],
@@ -2163,24 +1886,8 @@ impl Vault {
             ciphertext,
         };
 
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("failed to create vault directory: {parent:?}"))?;
-        }
-
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, serde_json::to_vec(&envelope)?)
-            .with_context(|| format!("failed to write vault temp file: {tmp:?}"))?;
-        std::fs::rename(&tmp, path)
-            .with_context(|| format!("failed to finalize vault file: {path:?}"))?;
-
-        #[cfg(unix)]
-        {
-            let permissions = std::fs::Permissions::from_mode(0o600);
-            std::fs::set_permissions(path, permissions)
-                .with_context(|| "failed to set vault file permissions")?;
-        }
-
+        peko_fs_persistence::atomic_write_private(path, &serde_json::to_vec(&envelope)?)
+            .with_context(|| format!("failed to write vault file: {}", path.display()))?;
         Ok(())
     }
 
@@ -2377,20 +2084,41 @@ impl Vault {
     }
 }
 
-/// Owned registry token entry.
-#[derive(Debug, Clone)]
-pub struct RegistryToken {
-    pub host: String,
-    pub token: String,
-    pub namespace: Option<String>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use base64::Engine;
     use secrecy::SecretString;
     use tempfile::TempDir;
+
+    /// Store `key` as the API key of `provider`.
+    fn set_key(vault: &Vault, provider: &str, key: &str) -> Result<()> {
+        vault.set_credential(&Credential::now(
+            format!("provider:{provider}"),
+            "default",
+            CredentialKind::ApiKey,
+            SecretString::new(key.into()),
+        ))
+    }
+
+    /// The API key of `provider`.
+    fn key_of(vault: &Vault, provider: &str) -> Option<SecretString> {
+        vault
+            .get_material_for(&format!("provider:{provider}"), "default")
+            .unwrap()
+    }
+
+    /// The providers with a stored API key, sorted.
+    fn providers(vault: &Vault) -> Vec<String> {
+        let mut out: Vec<String> = vault
+            .list_credentials(&CredentialFilter::default())
+            .iter()
+            .filter_map(|c| c.namespace.strip_prefix("provider:"))
+            .map(str::to_string)
+            .collect();
+        out.sort();
+        out
+    }
 
     /// A keychain that won't keep the vault key says why and what to do,
     /// not just "no master passphrase".
@@ -2414,17 +2142,15 @@ mod tests {
         let vault = Vault::for_test(dir.path(), "test-passphrase");
         assert_eq!(vault.unlock_method(), UnlockMethod::Passphrase);
 
-        vault
-            .set_provider_key("openai", &SecretString::new("sk-test".into()))
-            .unwrap();
-        let key = vault.get_provider_key("openai").unwrap();
+        set_key(&vault, "openai", "sk-test").unwrap();
+        let key = key_of(&vault, "openai").unwrap();
         assert_eq!(key.expose_secret(), "sk-test");
 
         // Reload from disk using the explicit passphrase.
         let reloaded =
             Vault::load_with_passphrase(vault.path(), &SecretString::new("test-passphrase".into()))
                 .unwrap();
-        let reloaded_key = reloaded.get_provider_key("openai").unwrap();
+        let reloaded_key = key_of(&reloaded, "openai").unwrap();
         assert_eq!(reloaded_key.expose_secret(), "sk-test");
     }
 
@@ -2433,20 +2159,20 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let vault = Vault::for_test(dir.path(), "test-passphrase");
 
-        vault
-            .set_provider_key("openai", &SecretString::new("sk-a".into()))
-            .unwrap();
-        vault
-            .set_provider_key("anthropic", &SecretString::new("sk-ant-b".into()))
-            .unwrap();
+        set_key(&vault, "openai", "sk-a").unwrap();
+        set_key(&vault, "anthropic", "sk-ant-b").unwrap();
+        assert_eq!(providers(&vault), ["anthropic", "openai"]);
 
-        let mut providers = vault.list_providers();
-        providers.sort();
-        assert_eq!(providers, vec!["anthropic", "openai"]);
-
-        assert!(vault.delete_provider_key("openai").unwrap());
-        assert!(vault.get_provider_key("openai").is_none());
-        assert!(!vault.delete_provider_key("openai").unwrap());
+        let openai = vault
+            .list_credentials(&CredentialFilter {
+                namespace: Some("provider:openai".to_string()),
+                ..Default::default()
+            })
+            .remove(0)
+            .id;
+        assert!(vault.delete_credential(&openai).unwrap());
+        assert!(key_of(&vault, "openai").is_none());
+        assert!(!vault.delete_credential(&openai).unwrap());
     }
 
     /// `reload()` re-reads the on-disk file so a separate process
@@ -2486,15 +2212,109 @@ mod tests {
         let stale = open();
         cli.set_principal_identity_private_key("did:key:zOther#keys-1", "Ed25519", "b3RoZXI=")
             .unwrap();
-        stale
-            .set_provider_key("anthropic", &SecretString::new("sk-ant".into()))
-            .unwrap();
+        set_key(&stale, "anthropic", "sk-ant").unwrap();
         let fresh = open();
         assert!(fresh
             .get_principal_identity_private_key("did:key:zOther#keys-1")
             .is_some());
-        assert!(fresh.get_provider_key("anthropic").is_some());
+        assert!(key_of(&fresh, "anthropic").is_some());
         std::env::remove_var(MASTER_PASSPHRASE_ENV);
+    }
+
+    /// Credentials stored at the same moment, through one holder and
+    /// through another, are all there afterwards.
+    #[test]
+    fn credentials_stored_at_the_same_time_all_survive() {
+        let dir = TempDir::new().unwrap();
+        let passphrase = SecretString::new("test-passphrase".into());
+        let engine = Vault::for_test(dir.path(), "test-passphrase");
+        let cli = Vault::load_with_passphrase(engine.path(), &passphrase).unwrap();
+        std::thread::scope(|s| {
+            for n in 0..12 {
+                let holder = if n % 3 == 0 { &cli } else { &engine };
+                s.spawn(move || {
+                    for m in 0..4 {
+                        set_key(holder, &format!("p{n}-{m}"), "sk").unwrap();
+                    }
+                });
+            }
+        });
+        let fresh = Vault::load_with_passphrase(engine.path(), &passphrase).unwrap();
+        assert_eq!(providers(&fresh).len(), 48);
+        let mut files: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        files.sort();
+        assert_eq!(files, [VAULT_FILE_NAME, "vault.lock"]);
+    }
+
+    /// Processes that start together on a computer with no vault end up
+    /// with one, not each with a key that the last one's file ignores.
+    #[test]
+    #[serial_test::serial]
+    fn a_vault_made_by_several_at_once_is_one_vault() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(VAULT_FILE_NAME);
+        std::thread::scope(|s| {
+            for n in 0..6 {
+                let path = &path;
+                s.spawn(move || {
+                    let vault =
+                        Vault::load_with_override(path, UnlockMethodOverride::Auto).unwrap();
+                    set_key(&vault, &format!("p{n}"), "sk").unwrap();
+                });
+            }
+        });
+        let fresh = Vault::load_with_override(&path, UnlockMethodOverride::Auto).unwrap();
+        assert_eq!(providers(&fresh).len(), 6);
+    }
+
+    /// A holder unlocked before another process changed the passphrase
+    /// must not write the vault back under the old one.
+    #[test]
+    fn a_holder_with_an_old_key_writes_nothing() {
+        let dir = TempDir::new().unwrap();
+        let engine = Vault::for_test(dir.path(), "old");
+        set_key(&engine, "openai", "sk-keep").unwrap();
+        let mut cli =
+            Vault::load_with_passphrase(engine.path(), &SecretString::new("old".into())).unwrap();
+        // Stored after the CLI opened the vault: the migration keeps it.
+        set_key(&engine, "gemini", "sk-late").unwrap();
+        cli.migrate(
+            UnlockMethod::Passphrase,
+            Some(&SecretString::new("new".into())),
+        )
+        .unwrap();
+        let written = std::fs::read(engine.path()).unwrap();
+
+        let refused = set_key(&engine, "anthropic", "sk-ant").unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("unlocked again"),
+            "{refused:#}"
+        );
+        assert!(key_of(&engine, "anthropic").is_none());
+        assert_eq!(std::fs::read(engine.path()).unwrap(), written);
+        let mut other = engine;
+        assert!(other
+            .migrate(
+                UnlockMethod::Passphrase,
+                Some(&SecretString::new("third".into()))
+            )
+            .is_err());
+
+        let fresh =
+            Vault::load_with_passphrase(other.path(), &SecretString::new("new".into())).unwrap();
+        assert_eq!(providers(&fresh), ["gemini", "openai"]);
+    }
+
+    #[test]
+    fn a_damaged_vault_is_not_written_over() {
+        let dir = TempDir::new().unwrap();
+        let vault = Vault::for_test(dir.path(), "test-passphrase");
+        std::fs::write(vault.path(), b"{damaged").unwrap();
+        assert!(set_key(&vault, "openai", "sk").is_err());
+        assert_eq!(std::fs::read(vault.path()).unwrap(), b"{damaged");
     }
 
     #[test]
@@ -2508,83 +2328,28 @@ mod tests {
         // open. It does not see the keys we'll add below.
         std::env::set_var(MASTER_PASSPHRASE_ENV, "test-reload");
         let holder1 = Arc::new(Vault::for_test(dir.path(), "test-reload"));
-        assert_eq!(holder1.list_providers().len(), 0);
+        assert_eq!(providers(&holder1).len(), 0);
 
         // Holder 2: simulates `peko credential set`. Writes keys via
         // its own Vault instance, then closes.
         let holder2 = Vault::for_test(dir.path(), "test-reload");
-        holder2
-            .set_provider_key("anthropic", &SecretString::new("sk-ant-reload".into()))
-            .unwrap();
-        holder2
-            .set_provider_key("openai", &SecretString::new("sk-openai-reload".into()))
-            .unwrap();
+        set_key(&holder2, "anthropic", "sk-ant-reload").unwrap();
+        set_key(&holder2, "openai", "sk-openai-reload").unwrap();
         assert!(path.exists(), "vault file should be persisted");
 
         // Holder 1 still has zero keys (no reload yet).
-        assert_eq!(holder1.list_providers().len(), 0);
+        assert_eq!(providers(&holder1).len(), 0);
 
         // Reload → holder1 sees both keys, decrypted correctly.
         let count = holder1.reload().unwrap();
         assert_eq!(count, 2);
-        let mut keys: Vec<String> = holder1.list_providers();
-        keys.sort();
-        assert_eq!(keys, vec!["anthropic", "openai"]);
+        assert_eq!(providers(&holder1), ["anthropic", "openai"]);
 
-        let stored = holder1
-            .get_provider_key("anthropic")
-            .expect("anthropic key should be readable after reload");
+        let stored =
+            key_of(&holder1, "anthropic").expect("anthropic key should be readable after reload");
         assert_eq!(stored.expose_secret(), "sk-ant-reload");
 
         std::env::remove_var(MASTER_PASSPHRASE_ENV);
-    }
-
-    #[test]
-    fn test_registry_token() {
-        let dir = TempDir::new().unwrap();
-        let vault = Vault::for_test(dir.path(), "test-passphrase");
-
-        vault
-            .set_registry_token("pekohub.ai", "ph_abc", Some("acme"))
-            .unwrap();
-        let token = vault.get_registry_token().unwrap();
-        assert_eq!(token.host, "pekohub.ai");
-        assert_eq!(token.token, "ph_abc");
-        assert_eq!(token.namespace, Some("acme".to_string()));
-
-        assert!(vault.clear_registry_token("pekohub.ai").unwrap());
-        assert!(vault.get_registry_token().is_none());
-    }
-
-    #[test]
-    fn test_oauth_token_roundtrip() {
-        let dir = TempDir::new().unwrap();
-        let vault = Vault::for_test(dir.path(), "test-passphrase");
-
-        let entry = OAuthTokenEntry {
-            server: "myremote".to_string(),
-            access_token: "access-123".to_string(),
-            refresh_token: Some("refresh-456".to_string()),
-            expires_at: Some(1_700_000_000),
-        };
-
-        vault.set_oauth_token("myremote", &entry).unwrap();
-        let stored = vault.get_oauth_token("myremote").unwrap();
-        assert_eq!(stored.server, "myremote");
-        assert_eq!(stored.access_token, "access-123");
-        assert_eq!(stored.refresh_token, Some("refresh-456".to_string()));
-        assert_eq!(stored.expires_at, Some(1_700_000_000));
-
-        // Reload from disk and confirm persistence.
-        let reloaded =
-            Vault::load_with_passphrase(vault.path(), &SecretString::new("test-passphrase".into()))
-                .unwrap();
-        let reloaded_token = reloaded.get_oauth_token("myremote").unwrap();
-        assert_eq!(reloaded_token.access_token, "access-123");
-
-        assert!(vault.delete_oauth_token("myremote").unwrap());
-        assert!(vault.get_oauth_token("myremote").is_none());
-        assert!(!vault.delete_oauth_token("myremote").unwrap());
     }
 
     #[test]
@@ -2683,10 +2448,6 @@ mod tests {
         let got = store.get(&cred_id).unwrap().unwrap();
         assert_eq!(got.expose_secret(), "sk-trait");
 
-        // The SecretStore trait adapter doesn't enumerate accounts.
-        let accounts = store.list_accounts().unwrap();
-        assert!(accounts.is_empty());
-
         // Trait write paths are deliberately rejected.
         assert!(store.delete(&cred_id).is_err());
     }
@@ -2715,9 +2476,7 @@ mod tests {
         let old_pw = SecretString::new("old-passphrase".into());
         std::env::set_var(MASTER_PASSPHRASE_ENV, "old-passphrase");
         let mut vault = Vault::with_passphrase(&path, &old_pw).unwrap();
-        vault
-            .set_provider_key("openai", &SecretString::new("sk-keep".into()))
-            .unwrap();
+        set_key(&vault, "openai", "sk-keep").unwrap();
         let path_buf = path.clone();
 
         // Migrate to a new passphrase.
@@ -2740,9 +2499,7 @@ mod tests {
         // New passphrase unlocks and the entry survives.
         std::env::set_var(MASTER_PASSPHRASE_ENV, "new-passphrase");
         let reloaded = Vault::load(&path_buf).expect("new passphrase should unlock");
-        let key = reloaded
-            .get_provider_key("openai")
-            .expect("entry should survive the migration");
+        let key = key_of(&reloaded, "openai").expect("entry should survive the migration");
         assert_eq!(key.expose_secret(), "sk-keep");
 
         std::env::remove_var(MASTER_PASSPHRASE_ENV);
@@ -2759,14 +2516,11 @@ mod tests {
         let pw = SecretString::new("test-passphrase".into());
         std::env::set_var(MASTER_PASSPHRASE_ENV, "test-passphrase");
         let seed = Vault::with_passphrase(&path, &pw).unwrap();
-        seed.set_provider_key("anthropic", &SecretString::new("sk-ant".into()))
-            .unwrap();
+        set_key(&seed, "anthropic", "sk-ant").unwrap();
 
         std::env::set_var(UNLOCK_METHOD_ENV, "passphrase");
         let loaded = Vault::load(&path).expect("matching override should load cleanly");
-        let key = loaded
-            .get_provider_key("anthropic")
-            .expect("entry should be readable");
+        let key = key_of(&loaded, "anthropic").expect("entry should be readable");
         assert_eq!(key.expose_secret(), "sk-ant");
 
         std::env::remove_var(MASTER_PASSPHRASE_ENV);
@@ -2784,8 +2538,7 @@ mod tests {
         let pw = SecretString::new("test-passphrase".into());
         std::env::set_var(MASTER_PASSPHRASE_ENV, "test-passphrase");
         let seed = Vault::with_passphrase(&path, &pw).unwrap();
-        seed.set_provider_key("openai", &SecretString::new("sk-1".into()))
-            .unwrap();
+        set_key(&seed, "openai", "sk-1").unwrap();
 
         std::env::set_var(UNLOCK_METHOD_ENV, "keychain");
         let err = Vault::load(&path).expect_err("mismatched override should error");
@@ -2818,15 +2571,12 @@ mod tests {
         let pw = SecretString::new("test-passphrase".into());
         std::env::set_var(MASTER_PASSPHRASE_ENV, "test-passphrase");
         let seed = Vault::with_passphrase(&path, &pw).unwrap();
-        seed.set_provider_key("openai", &SecretString::new("sk-x".into()))
-            .unwrap();
+        set_key(&seed, "openai", "sk-x").unwrap();
 
         std::env::set_var(UNLOCK_METHOD_ENV, "biometric-or-whatever");
         let loaded = Vault::load(&path).expect("invalid override should fall back to Auto");
         assert_eq!(loaded.unlock_method(), UnlockMethod::Passphrase);
-        let _ = loaded
-            .get_provider_key("openai")
-            .expect("entry should be readable");
+        let _ = key_of(&loaded, "openai").expect("entry should be readable");
 
         std::env::remove_var(MASTER_PASSPHRASE_ENV);
         std::env::remove_var(UNLOCK_METHOD_ENV);
@@ -2845,8 +2595,7 @@ mod tests {
         let pw = SecretString::new("test-passphrase".into());
         std::env::set_var(MASTER_PASSPHRASE_ENV, "test-passphrase");
         let seed = Vault::with_passphrase(&path, &pw).unwrap();
-        seed.set_provider_key("openai", &SecretString::new("sk-y".into()))
-            .unwrap();
+        set_key(&seed, "openai", "sk-y").unwrap();
 
         // Set the override to the *wrong* mode. `load_with_override(Auto)`
         // must still succeed — it observes the on-disk envelope.
@@ -2854,9 +2603,7 @@ mod tests {
         let loaded = Vault::load_with_override(&path, UnlockMethodOverride::Auto)
             .expect("explicit Auto should bypass the env var");
         assert_eq!(loaded.unlock_method(), UnlockMethod::Passphrase);
-        let _ = loaded
-            .get_provider_key("openai")
-            .expect("entry should be readable");
+        let _ = key_of(&loaded, "openai").expect("entry should be readable");
 
         std::env::remove_var(MASTER_PASSPHRASE_ENV);
         std::env::remove_var(UNLOCK_METHOD_ENV);
@@ -3048,10 +2795,10 @@ mod tests {
             .is_none());
     }
 
-    /// `set_binding` + `get_material_with_rotation` returns the
+    /// `set_binding` + `get_rotation_credentials` returns the
     /// credential materials in the order specified by the binding.
     #[test]
-    fn set_binding_then_get_material_with_rotation_orders_credentials() {
+    fn set_binding_then_get_rotation_credentials_orders_credentials() {
         let dir = TempDir::new().unwrap();
         let vault = Vault::for_test(dir.path(), "test-passphrase");
         let c1 = Credential::now(
@@ -3088,13 +2835,20 @@ mod tests {
             )
             .unwrap();
 
-        let materials = vault
-            .get_material_with_rotation("provider:anthropic", "default")
+        let bound = vault
+            .get_rotation_credentials("provider:anthropic", "default")
             .unwrap();
-        let strs: Vec<&str> = materials.iter().map(|s| s.expose_secret()).collect();
+        let got: Vec<(&str, &str)> = bound
+            .iter()
+            .map(|(id, s)| (id.as_str(), s.expose_secret()))
+            .collect();
         assert_eq!(
-            strs,
-            vec!["sk-ant-CCC", "sk-ant-AAA", "sk-ant-BBB"],
+            got,
+            vec![
+                (c3.id.as_str(), "sk-ant-CCC"),
+                (c1.id.as_str(), "sk-ant-AAA"),
+                (c2.id.as_str(), "sk-ant-BBB"),
+            ],
             "rotation binding order should be honored"
         );
 
@@ -3111,10 +2865,10 @@ mod tests {
 
         // After deleting the binding, the resolver falls back to
         // a single material (the first matching credential).
-        let materials = vault
-            .get_material_with_rotation("provider:anthropic", "default")
+        let unbound = vault
+            .get_rotation_credentials("provider:anthropic", "default")
             .unwrap();
-        assert_eq!(materials.len(), 1);
+        assert_eq!(unbound.len(), 1);
     }
 
     /// `record_test` populates `last_tested_at` and `last_tested_ok`
@@ -3294,10 +3048,18 @@ mod tests {
         // The legacy OAuthToken has been migrated into the new
         // Credential shape with metadata holding refresh_token +
         // expires_at.
-        let token = vault.get_oauth_token("myremote").expect("oauth token");
-        assert_eq!(token.access_token, "access-123");
-        assert_eq!(token.refresh_token.as_deref(), Some("refresh-456"));
-        assert_eq!(token.expires_at, Some(1_700_000_000));
+        let token = vault
+            .get_material_for("oauth:myremote", "default")
+            .unwrap()
+            .expect("oauth token");
+        assert_eq!(token.expose_secret(), "access-123");
+        let listed = vault.list_credentials(&CredentialFilter::default());
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].namespace, "oauth:myremote");
+        assert_eq!(listed[0].kind, CredentialKind::OAuthToken);
+        let metadata = vault.get_credential(&listed[0].id).unwrap().metadata;
+        assert_eq!(metadata["refresh_token"], "refresh-456");
+        assert_eq!(metadata["expires_at"], 1_700_000_000_i64);
     }
 
     /// System-owned credentials are hidden from default listings and can
@@ -3306,9 +3068,7 @@ mod tests {
     fn system_credentials_excluded_by_default_and_included_when_requested() {
         let dir = TempDir::new().unwrap();
         let vault = Vault::for_test(dir.path(), "test-passphrase");
-        vault
-            .set_provider_key("openai", &SecretString::new("sk-1".into()))
-            .unwrap();
+        set_key(&vault, "openai", "sk-1").unwrap();
         vault
             .set_identity_private_key(
                 "did:key:z6MkTest#keys-1",
@@ -3396,9 +3156,9 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let vault = Vault::for_test(dir.path(), "test-passphrase");
         vault
-            .set_identity_private_key("kid", "ed25519-raw-base64", "abc")
+            .set_principal_identity_private_key("kid", "ed25519-raw-base64", "abc")
             .unwrap();
-        assert!(vault.delete_identity_private_key("kid").unwrap());
+        assert!(vault.delete_principal_identity_private_key("kid").unwrap());
         assert!(vault
             .list_credentials(&CredentialFilter {
                 include_system: true,

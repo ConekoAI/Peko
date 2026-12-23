@@ -18,7 +18,7 @@
 //! `clamp_openai_prompt_cache_key`) and `prompt_cache_retention`
 //! (`"24h"` when `CacheRetention::Long`).
 
-use super::{extract_text_content, ToolCallAccumulator};
+use super::{extract_text_content, HeldFinish, PendingEvents, ToolCallAccumulator};
 use crate::transport::AuthConfig;
 use anyhow::{Context, Result};
 use base64::Engine;
@@ -45,6 +45,11 @@ pub struct OpenAiResponsesAdapter {
     is_azure: bool,
     /// Accumulates tool-call arguments across streaming deltas.
     tool_call_accumulator: ToolCallAccumulator,
+    /// Events a frame produced beyond the first, for `take_pending_events`.
+    pending: PendingEvents,
+    /// `ToolUse` once a call was dropped for unreadable arguments, so the
+    /// reply does not pass for a finished answer.
+    held_finish: HeldFinish,
 }
 
 impl OpenAiResponsesAdapter {
@@ -56,6 +61,8 @@ impl OpenAiResponsesAdapter {
             base_url: "https://api.openai.com/v1".to_string(),
             is_azure: false,
             tool_call_accumulator: ToolCallAccumulator::new(),
+            pending: PendingEvents::default(),
+            held_finish: HeldFinish::default(),
         }
     }
 
@@ -476,7 +483,7 @@ impl super::ApiAdapter for OpenAiResponsesAdapter {
 
         for item in parsed.output {
             match item {
-                ResponsesOutputItem::Message { content: parts, .. } => {
+                ResponsesOutputItem::Message { content: parts } => {
                     for part in parts {
                         match part {
                             ResponsesContentPart::OutputText { text } => {
@@ -524,14 +531,8 @@ impl super::ApiAdapter for OpenAiResponsesAdapter {
                     call_id,
                     name,
                     arguments,
-                    ..
                 } => {
-                    let arguments = serde_json::from_str(&arguments).unwrap_or_else(|_| json!({}));
-                    tool_calls.push(ContentBlock::ToolCall {
-                        id: call_id,
-                        name,
-                        arguments,
-                    });
+                    tool_calls.extend(super::tool_call(call_id, name, &arguments));
                     stop_reason = StopReason::ToolUse;
                 }
                 ResponsesOutputItem::Reasoning { summary } => {
@@ -562,14 +563,7 @@ impl super::ApiAdapter for OpenAiResponsesAdapter {
         // `end_turn` → Stop; `max_output_tokens` / `length` → Length;
         // explicit tool_calls above already set ToolUse.
         if stop_reason != StopReason::ToolUse {
-            stop_reason = match parsed
-                .incomplete_details
-                .as_ref()
-                .and_then(|d| d.reason.as_deref())
-            {
-                Some("max_output_tokens") => StopReason::Length,
-                _ => StopReason::Stop,
-            };
+            stop_reason = incomplete_stop_reason(parsed.incomplete_details.as_ref());
         }
 
         let usage = parsed.usage.unwrap_or_default();
@@ -748,6 +742,7 @@ impl super::ApiAdapter for OpenAiResponsesAdapter {
                                 tool_call: call,
                             }));
                         }
+                        self.held_finish.hold(StopReason::ToolUse);
                     }
                 }
                 Ok(None)
@@ -757,43 +752,44 @@ impl super::ApiAdapter for OpenAiResponsesAdapter {
                 // arrives on the same adapter instance.
                 self.tool_call_accumulator.reset();
 
-                if let Some(resp) = chunk.response {
-                    let usage = resp.usage.unwrap_or_default();
-                    return Ok(Some(StreamEvent::Usage {
-                        input: i64_to_u64(usage.input_tokens),
-                        output: i64_to_u64(usage.output_tokens),
-                        total: i64_to_u64(usage.total_tokens),
-                        cache_creation_input_tokens: usage
-                            .input_tokens_details
-                            .as_ref()
-                            .map_or(0, |d| i64_to_u64(d.cache_write_tokens)),
-                        cache_read_input_tokens: usage
-                            .input_tokens_details
-                            .as_ref()
-                            .map_or(0, |d| i64_to_u64(d.cached_tokens)),
-                        reasoning_output_tokens: usage
-                            .output_tokens_details
-                            .as_ref()
-                            .map_or(0, |d| i64_to_u64(d.reasoning_tokens)),
-                    }));
+                let mut events: Vec<StreamEvent> =
+                    chunk.response.map(usage_event).into_iter().collect();
+                if let Some(stop_reason) = self.held_finish.take() {
+                    events.push(StreamEvent::Done { stop_reason });
                 }
-                Ok(None)
+                Ok(self.pending.first_and_queue(events))
+            }
+            "response.incomplete" => {
+                self.tool_call_accumulator.reset();
+                self.held_finish.take();
+                let response = chunk.response.unwrap_or_default();
+                let stop_reason = incomplete_stop_reason(response.incomplete_details.as_ref());
+                Ok(self.pending.first_and_queue(vec![
+                    usage_event(response),
+                    StreamEvent::Done { stop_reason },
+                ]))
             }
             "response.failed" => {
                 self.tool_call_accumulator.reset();
-                // Surface as Done with Error reason — there's no
-                // fatal-error variant in StreamEvent today, and the
-                // engine loop's error path handles this gracefully.
-                Ok(Some(StreamEvent::Done {
-                    stop_reason: StopReason::Error,
-                }))
+                let error = chunk.response.and_then(|r| r.error);
+                Err(super::stream_error(
+                    &error.unwrap_or_else(|| json!("the response failed")),
+                ))
             }
+            // The fields come flat, or nested under `error`.
+            "error" => Err(super::stream_error(&chunk.error.unwrap_or_else(
+                || json!({"code": chunk.code, "message": chunk.message}),
+            ))),
             _ => {
-                // Skip unknown event types (response.incomplete,
-                // response.reasoning_*, response.refusal.delta, …).
+                // Skip unknown event types (response.in_progress,
+                // response.refusal.delta, …).
                 Ok(None)
             }
         }
+    }
+
+    fn take_pending_events(&self) -> Vec<StreamEvent> {
+        self.pending.take()
     }
 
     fn auth_config(&self, api_key: &str) -> AuthConfig {
@@ -891,36 +887,51 @@ enum ResponsesOutputItem {
     Message {
         #[serde(default)]
         content: Vec<ResponsesContentPart>,
-        // `role` is part of the wire shape but peko's projection
-        // doesn't need it (we synthesize output text); deserialize
-        // for forward compatibility with future variants that might
-        // surface it.
-        #[serde(default)]
-        #[allow(dead_code)]
-        role: Option<String>,
     },
     FunctionCall {
-        // `id` mirrors `call_id` on the wire; we key everything off
-        // `call_id` so this stays deserialized-only for forward
-        // compatibility.
-        #[serde(default)]
-        #[allow(dead_code)]
-        id: Option<String>,
         call_id: String,
         name: String,
         arguments: String,
     },
     Reasoning {
-        // Reasoning items are skipped (their text surfaces through
-        // the streaming SSE delta path); the field stays here so a
-        // future extension can reach it.
+        // Becomes Thinking blocks (see `parse_response`).
         #[serde(default)]
-        #[allow(dead_code)]
         summary: Vec<Value>,
     },
     #[serde(other)]
     #[default]
     Unknown,
+}
+
+/// Why a response ended, from its `incomplete_details`: the output limit,
+/// or anything else (`content_filter`, or nothing at all).
+fn incomplete_stop_reason(details: Option<&ResponsesIncompleteDetails>) -> StopReason {
+    match details.and_then(|d| d.reason.as_deref()) {
+        Some("max_output_tokens") => StopReason::Length,
+        _ => StopReason::Stop,
+    }
+}
+
+/// The usage a finished response reports.
+fn usage_event(response: ResponsesStreamResponse) -> StreamEvent {
+    let usage = response.usage.unwrap_or_default();
+    StreamEvent::Usage {
+        input: i64_to_u64(usage.input_tokens),
+        output: i64_to_u64(usage.output_tokens),
+        total: i64_to_u64(usage.total_tokens),
+        cache_creation_input_tokens: usage
+            .input_tokens_details
+            .as_ref()
+            .map_or(0, |d| i64_to_u64(d.cache_write_tokens)),
+        cache_read_input_tokens: usage
+            .input_tokens_details
+            .as_ref()
+            .map_or(0, |d| i64_to_u64(d.cached_tokens)),
+        reasoning_output_tokens: usage
+            .output_tokens_details
+            .as_ref()
+            .map_or(0, |d| i64_to_u64(d.reasoning_tokens)),
+    }
 }
 
 /// Convert a possibly-negative i64 token count into a u64. OpenAI
@@ -1002,7 +1013,8 @@ struct ResponsesOutputTokensDetails {
 /// `event: response.<thing>.<verb>` with JSON `data:` payloads; we
 /// only need to discriminate on the `type` discriminator on each
 /// payload. Optional `item`, `delta`, `output_index`, `item_id`,
-/// and `response` fields are populated by specific event variants.
+/// and `response` fields are populated by specific event variants;
+/// `error`, `code` and `message` by an `error` event.
 #[derive(Debug, Default, Deserialize)]
 struct ResponsesStreamEvent {
     #[serde(rename = "type", default)]
@@ -1017,6 +1029,12 @@ struct ResponsesStreamEvent {
     item: Option<ResponsesStreamItem>,
     #[serde(default)]
     response: Option<ResponsesStreamResponse>,
+    #[serde(default)]
+    error: Option<Value>,
+    #[serde(default)]
+    code: Option<Value>,
+    #[serde(default)]
+    message: Option<Value>,
 }
 
 /// Subset of `ResponseItem` shape that shows up in
@@ -1043,6 +1061,12 @@ struct ResponsesStreamItem {
 struct ResponsesStreamResponse {
     #[serde(default)]
     usage: Option<ResponsesUsage>,
+    /// What a `response.failed` reports.
+    #[serde(default)]
+    error: Option<Value>,
+    /// Why a `response.incomplete` stopped.
+    #[serde(default)]
+    incomplete_details: Option<ResponsesIncompleteDetails>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1735,23 +1759,128 @@ mod tests {
         }
     }
 
+    /// A failed response, and an `error` event in either of its shapes,
+    /// fail the stream with the provider's own words.
     #[test]
-    fn parse_sse_event_failed_emits_done_with_error() {
+    fn parse_sse_event_failure_fails_the_stream() {
+        use peko_provider_api::{BodyStringClassifier, RetryClassifier};
+        for (data, text, retryable) in [
+            (
+                r#"{"type":"response.failed","response":{"error":{"code":"server_error","message":"oops"}}}"#,
+                "HTTP error 500: server_error: oops",
+                true,
+            ),
+            (
+                r#"{"type":"response.failed","response":{"error":{"code":"usage_limit_reached","message":"done"}}}"#,
+                "Provider error: usage_limit_reached: done",
+                false,
+            ),
+            (
+                r#"{"type":"error","code":"rate_limit_exceeded","message":"slower","param":null}"#,
+                "HTTP error 429: rate_limit_exceeded: slower",
+                true,
+            ),
+            (
+                r#"{"type":"error","error":{"type":"server_error","code":null,"message":"oops"}}"#,
+                "HTTP error 500: server_error: oops",
+                true,
+            ),
+        ] {
+            let error = make_adapter().parse_sse_event("m", data).unwrap_err();
+            assert_eq!(error.to_string(), text);
+            assert_eq!(
+                BodyStringClassifier.classify(&error).is_retryable(),
+                retryable,
+                "{text}"
+            );
+        }
+    }
+
+    /// Every event one response yields, as the stream loop drains them.
+    fn drain(events: &[&str]) -> Vec<StreamEvent> {
         let adapter = make_adapter();
-        let data = r#"{"type":"response.failed","response":{"error":{"code":"server_error","message":"oops"}}}"#;
-        let ev = adapter.parse_sse_event("gpt-test", data).unwrap().unwrap();
-        assert!(matches!(
-            ev,
-            StreamEvent::Done {
-                stop_reason: StopReason::Error
-            }
-        ));
+        let mut out = Vec::new();
+        for event in events {
+            out.extend(adapter.parse_sse_event("m", event).unwrap());
+            out.extend(adapter.take_pending_events());
+        }
+        out
+    }
+
+    #[test]
+    fn an_incomplete_response_reports_its_usage_and_why_it_ended() {
+        for (reason, expected) in [
+            ("max_output_tokens", StopReason::Length),
+            ("content_filter", StopReason::Stop),
+        ] {
+            let event = format!(
+                r#"{{"type":"response.incomplete","response":{{"incomplete_details":{{"reason":"{reason}"}},"usage":{{"input_tokens":10,"output_tokens":64,"total_tokens":74}}}}}}"#
+            );
+            let events = drain(&[&event]);
+            assert!(
+                matches!(
+                    events[..],
+                    [
+                        StreamEvent::Usage {
+                            input: 10,
+                            output: 64,
+                            total: 74,
+                            ..
+                        },
+                        StreamEvent::Done { stop_reason }
+                    ] if stop_reason == expected
+                ),
+                "{events:?}"
+            );
+        }
+    }
+
+    /// A call whose arguments cannot be read is dropped, and the reply
+    /// still says it ended in a call.
+    #[test]
+    fn a_call_with_broken_arguments_is_dropped_and_the_reply_says_so() {
+        let item = |arguments: &str| {
+            json!({"type":"response.output_item.done","output_index":0,"item":{
+                "type":"function_call","call_id":"c1","name":"Write","arguments":arguments}})
+            .to_string()
+        };
+        let completed = r#"{"type":"response.completed","response":{"usage":{"total_tokens":3}}}"#;
+        let events = drain(&[&item("{\"file_path\":\"a"), completed]);
+        assert!(
+            matches!(
+                events[..],
+                [
+                    StreamEvent::Usage { total: 3, .. },
+                    StreamEvent::Done {
+                        stop_reason: StopReason::ToolUse
+                    }
+                ]
+            ),
+            "{events:?}"
+        );
+        let events = drain(&[&item(""), completed]);
+        assert!(
+            matches!(&events[..], [StreamEvent::ToolCallEnd {
+                tool_call: ContentBlock::ToolCall { arguments, .. }, .. }, StreamEvent::Usage { .. }]
+                if *arguments == json!({})),
+            "{events:?}"
+        );
+
+        let response = make_adapter()
+            .parse_response(
+                "m",
+                json!({"output":[{"type":"function_call","call_id":"c1","name":"Write",
+                    "arguments":"{\"file_path\":\"a"}]}),
+            )
+            .unwrap();
+        assert!(response.tool_calls.is_empty());
+        assert_eq!(response.stop_reason, StopReason::ToolUse);
     }
 
     #[test]
     fn parse_sse_event_unknown_kind_returns_none() {
         let adapter = make_adapter();
-        let data = r#"{"type":"response.incomplete","response":{}}"#;
+        let data = r#"{"type":"response.in_progress","response":{}}"#;
         let ev = adapter.parse_sse_event("gpt-test", data).unwrap();
         assert!(ev.is_none());
     }

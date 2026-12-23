@@ -47,9 +47,6 @@ impl AsyncTaskStatus {
     }
 }
 
-/// Opaque async result — tool-specific structure lives inside the Value.
-pub type AsyncTaskResult = serde_json::Value;
-
 #[cfg(test)]
 mod tests {
     use super::*;

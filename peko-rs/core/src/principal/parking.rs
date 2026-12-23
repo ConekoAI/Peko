@@ -86,18 +86,16 @@ pub struct Parking {
 }
 
 impl Parking {
-    /// Load `path` (absent or unreadable: nothing parked).
+    /// Load `path` (absent: nothing parked).
     #[must_use]
     pub fn load(path: PathBuf) -> Self {
-        let runs = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Vec<ParkedRun>>(&bytes).ok())
-            .unwrap_or_default()
+        let (path, runs) = crate::security::open_state::<Vec<ParkedRun>>(Some(path));
+        let runs = runs
             .into_iter()
             .map(|run| (run.session_id.clone(), run))
             .collect();
         Self {
-            path: Some(path),
+            path,
             runs: Mutex::new(runs),
         }
     }
@@ -623,5 +621,14 @@ mod tests {
         assert_eq!(run.kind, PROVIDER_UNREACHABLE);
         reloaded.unpark("a");
         assert!(reloaded.all().is_empty());
+    }
+
+    #[test]
+    fn a_broken_file_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("parked.json");
+        crate::security::assert_a_broken_file_is_kept(&path, || {
+            Parking::load(path.clone()).park("a", None, "mimo", unreachable(), Utc::now());
+        });
     }
 }

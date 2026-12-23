@@ -711,13 +711,13 @@ impl ChannelHandler {
             let key = stops::key_of(keys.as_ref(), &subject);
             match change {
                 BlockChange::Lift => {
-                    if stops::lift(&path, &key, now).is_none() {
-                        return error_reply(
-                            sink,
-                            request_id,
-                            format!("[not_found] {actor} is not stopped"),
-                        )
-                        .await;
+                    let refused = match stops::lift(&path, &key, now) {
+                        Ok(Some(_)) => None,
+                        Ok(None) => Some(format!("[not_found] {actor} is not stopped")),
+                        Err(e) => Some(format!("[internal] the stops cannot be saved: {e}")),
+                    };
+                    if let Some(error) = refused {
+                        return error_reply(sink, request_id, error).await;
                     }
                 }
                 BlockChange::Stop { for_, reason } => {
@@ -731,7 +731,7 @@ impl ChannelHandler {
                         },
                         None => None,
                     };
-                    stops::stop(
+                    let stopped = stops::stop(
                         &path,
                         &key,
                         NewStop {
@@ -744,6 +744,16 @@ impl ChannelHandler {
                         },
                         now,
                     );
+                    if let Err(e) = stopped {
+                        return error_reply(
+                            sink,
+                            request_id,
+                            format!(
+                                "[internal] {actor} is not stopped: it could not be saved: {e}"
+                            ),
+                        )
+                        .await;
+                    }
                 }
             }
         }
@@ -6450,7 +6460,8 @@ mod wake_tests {
                 until: Some(chrono::Utc::now() + chrono::Duration::hours(1)),
             },
             chrono::Utc::now(),
-        );
+        )
+        .unwrap();
         let pending = policy_gate::pending_requests_for_owner(&fx.manager, &fx.alice, None).await;
         assert_eq!(pending.len(), 1, "{pending:?}");
         assert_eq!(
@@ -6497,7 +6508,8 @@ mod wake_tests {
                     until: None,
                 },
                 chrono::Utc::now(),
-            );
+            )
+            .unwrap();
         }
         let pending = policy_gate::pending_requests_for_owner(&fx.manager, &fx.alice, None).await;
         let group_of = |actor: &str| {

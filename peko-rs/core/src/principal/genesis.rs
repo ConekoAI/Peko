@@ -696,10 +696,9 @@ heard it will see it. A conversation's folder (`ACCESS.toml` `own`, \
 `contacts/<channel id>/` by default) is shown only in that conversation: its \
 `NOTES.md` takes what to remember for the next turn there, such as a customer's \
 account or order. `kb/people/` holds notes about one person that only you look up; \
-visitors are not shown it unless your owner's `ACCESS.toml` lists it. A group's \
-note in `kb/groups/` is shown to everyone in that group, so it takes only what was \
-said there. Do not write `kb/roles/`: a role's note is shown to everyone the role \
-talks to, and the runtime refuses this run's writes there; file a change to how a \
+visitors are not shown it unless your owner's `ACCESS.toml` lists it. A group \
+has such a folder too; no prompt shows `kb/groups/`. Do not write `kb/roles/`: a \
+role's note is shown to everyone the role talks to, and the runtime refuses this run's writes there; file a change to how a \
 role works in `kb/inbox/` for your owner. Keep `kb/index.md` pointing at everything \
 you keep outside `kb/memory/`, `kb/dreams/` included.
 5. Reflect: {reflect_step} Whatever it asks, these hold: no prompt carries \

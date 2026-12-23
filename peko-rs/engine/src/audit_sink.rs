@@ -1,8 +1,6 @@
 //! `AuditSink` — engine-facing port for emitting audit events.
 //!
-//! Phase 4 of `feature/multi-model-subagents` (plan:
-//! `/Users/rlsn/.claude/plans/goofy-humming-wall.md`). `peko-engine`
-//! does **not** depend on `peko-observability` (confirmed in
+//! `peko-engine` does **not** depend on `peko-observability` (confirmed in
 //! `peko-rs/engine/Cargo.toml`), so this module carries a typed
 //! `AuditEventView` struct + a local `AuditSeverity` mirror
 //! instead of importing `peko_observability::AuditEvent`. The

@@ -359,12 +359,8 @@ pub enum Commands {
     Version(version::VersionArgs),
 }
 
-// `GlobalPaths` lives in `peko_core::common::paths` (Phase 0.Z-B pre-flight)
-// so the core lib (specifically `credentials_service`) and the CLI satellite
-// can both reference it without a circular dep — `commands/` moves to the
-// `peko-cli` crate in Phase 0.Z-B but core can't depend on it. Re-export here
-// so the 21 command files that say `use crate::commands::GlobalPaths` keep
-// compiling unchanged.
+// `GlobalPaths` lives in `peko_core::common::paths`. Re-exported here for the
+// command files that say `use crate::commands::GlobalPaths`.
 pub use peko_core::common::GlobalPaths;
 
 /// Recipient of `peko send` / `peko log` / `peko stop`: a principal
@@ -372,16 +368,12 @@ pub use peko_core::common::GlobalPaths;
 /// `chan_<id>` channels are not recipient sugar — they stay on the
 /// `peko channel` surface.
 pub(crate) enum Recipient {
-    // The payload is only read by the unit tests below; production
-    // callers match on the `Group` arm and use the original arg
-    // string for the principal path.
-    #[allow(dead_code)]
-    Principal(String),
+    /// A principal, named by the argument itself.
+    Principal,
     /// Group slug (the part after `group:`).
     Group(String),
 }
 
-/// Split a recipient positional into principal vs group channel.
 /// An actor address as people read it: a peko's `principal:local:<id>` /
 /// `principal:hub:<id>` (the wire and storage form) shows as `peko:…`.
 /// Every other text passes through unchanged; `--json` output keeps the
@@ -423,10 +415,11 @@ pub(crate) fn shown_channel_event(event: &peko_protocol::channel::ChannelEvent) 
     }
 }
 
+/// Split a recipient positional into principal vs group channel.
 pub(crate) fn parse_recipient(s: &str) -> Recipient {
     match s.strip_prefix("group:") {
         Some(slug) if !slug.is_empty() => Recipient::Group(slug.to_string()),
-        _ => Recipient::Principal(s.to_string()),
+        _ => Recipient::Principal,
     }
 }
 
@@ -586,19 +579,13 @@ mod tests {
             parse_recipient("group:eng-standup"),
             Recipient::Group(slug) if slug == "eng-standup"
         ));
-        assert!(matches!(
-            parse_recipient("scout"),
-            Recipient::Principal(name) if name == "scout"
-        ));
+        assert!(matches!(parse_recipient("scout"), Recipient::Principal));
         // Bare `group:` with an empty slug is not a group recipient.
-        assert!(matches!(
-            parse_recipient("group:"),
-            Recipient::Principal(name) if name == "group:"
-        ));
+        assert!(matches!(parse_recipient("group:"), Recipient::Principal));
         // Bare `chan_<id>` forms stay principal-positioned (no sugar).
         assert!(matches!(
             parse_recipient("chan_abcdefgh"),
-            Recipient::Principal(name) if name == "chan_abcdefgh"
+            Recipient::Principal
         ));
     }
 }

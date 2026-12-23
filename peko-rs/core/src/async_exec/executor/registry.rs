@@ -388,6 +388,7 @@ impl AsyncTaskRegistry {
     // ================================================================================
 
     /// Get all tasks with `TaskMetadata::Subagent` for a parent session.
+    #[cfg(test)]
     #[must_use]
     pub fn list_subagents_for_parent(&self, parent_session_key: &str) -> Vec<&AsyncTaskEntry> {
         self.tasks

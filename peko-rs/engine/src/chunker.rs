@@ -210,86 +210,6 @@ impl Default for BlockChunker {
     }
 }
 
-/// Coalescing chunker that merges small blocks
-///
-/// Waits for idle periods or size thresholds before emitting.
-pub struct CoalescingChunker {
-    inner: BlockChunker,
-    coalesce_buffer: String,
-    min_coalesce_chars: usize,
-}
-
-impl CoalescingChunker {
-    /// Create a new coalescing chunker
-    #[must_use]
-    pub fn new() -> Self {
-        Self::with_config(ChunkerConfig::default(), 1500)
-    }
-
-    /// Create with custom config
-    #[must_use]
-    pub fn with_config(chunker_config: ChunkerConfig, min_coalesce: usize) -> Self {
-        Self {
-            inner: BlockChunker::with_config(chunker_config),
-            coalesce_buffer: String::new(),
-            min_coalesce_chars: min_coalesce,
-        }
-    }
-
-    /// Feed text and get any ready blocks
-    pub fn feed(&mut self, text: &str) -> Vec<String> {
-        let blocks = self.inner.feed(text);
-
-        let mut ready_blocks = Vec::new();
-
-        for block in blocks {
-            self.coalesce_buffer.push_str(&block);
-
-            // Check if we should emit
-            if self.coalesce_buffer.len() >= self.min_coalesce_chars {
-                ready_blocks.push(self.coalesce_buffer.clone());
-                self.coalesce_buffer.clear();
-            }
-        }
-
-        ready_blocks
-    }
-
-    /// Flush remaining content
-    pub fn flush(&mut self) -> Vec<String> {
-        let blocks = self.inner.flush();
-
-        for block in blocks {
-            self.coalesce_buffer.push_str(&block);
-        }
-
-        let mut result = Vec::new();
-        if !self.coalesce_buffer.is_empty() {
-            result.push(self.coalesce_buffer.clone());
-            self.coalesce_buffer.clear();
-        }
-
-        result
-    }
-
-    /// Check if there's pending content to flush after idle
-    pub fn check_idle_flush(&mut self) -> Option<String> {
-        if self.coalesce_buffer.is_empty() {
-            None
-        } else {
-            let result = self.coalesce_buffer.clone();
-            self.coalesce_buffer.clear();
-            Some(result)
-        }
-    }
-}
-
-impl Default for CoalescingChunker {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,33 +281,5 @@ mod tests {
         // Should force break at max_chars
         assert!(!blocks.is_empty());
         assert!(blocks[0].len() <= 20);
-    }
-
-    #[test]
-    fn test_coalescing() {
-        let mut chunker = CoalescingChunker::with_config(
-            ChunkerConfig {
-                min_chars: 10,
-                max_chars: 50,
-                break_preference: BreakPreference::Whitespace,
-                emit_partial: true,
-            },
-            50, // min_coalesce - higher than test text
-        );
-
-        // Feed small chunks (total ~31 chars, below 50 threshold)
-        let _ = chunker.feed("Hello world ");
-        let blocks = chunker.feed("this is more text. ");
-
-        // Should not emit until coalesce threshold (50)
-        assert!(
-            blocks.is_empty(),
-            "Should not emit before coalesce threshold"
-        );
-
-        // Flush should emit accumulated text
-        let final_blocks = chunker.flush();
-        assert!(!final_blocks.is_empty());
-        assert!(final_blocks[0].len() >= 31);
     }
 }

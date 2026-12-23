@@ -9,7 +9,7 @@
 //!
 //! Tool semantics are tested in-process: per-tool unit tests next to each
 //! implementation, and dispatcher-level tests on
-//! `tools::builtin::test_harness::ToolHarness`, which covers all 19 tools
+//! `tools::builtin::test_harness::ToolHarness`, which covers every built-in
 //! under `cargo test --lib`. This file only pins the daemon wiring those
 //! cannot reach: workspace resolution (F42), process spawning, and result
 //! persistence.

@@ -13,9 +13,7 @@ pub mod audit_sink;
 pub mod chunker;
 pub mod compaction_driver;
 pub mod error;
-pub mod event_processor;
 pub mod events;
-pub mod execution;
 pub mod funnel;
 pub mod media;
 pub mod parallel_gate;
@@ -25,10 +23,8 @@ pub mod stacked_metered_provider;
 pub mod state;
 pub mod stream_buffer;
 pub mod stream_orchestrator;
-pub mod stream_types;
 pub mod synthetic_stream;
 pub mod tool_executor;
-pub mod tool_stream;
 
 // Convenience re-exports at the crate root. Mirrors the surface that
 // `src/engine/mod.rs` exposed pre-Phase 9, so the root shim's
@@ -37,21 +33,17 @@ pub use agent_view::AgentView;
 pub use agentic_loop::{AgenticLoop, AgenticResult};
 pub use async_completion::build_async_completion_message;
 pub use async_inbox::{AsyncInboxItem, AsyncInboxLike};
-pub use chunker::{BlockChunker, BreakPreference, ChunkerConfig, CoalescingChunker};
+pub use chunker::{BlockChunker, BreakPreference, ChunkerConfig};
 pub use compaction_driver::CompactionDriver;
 // Phase 7 — the compaction data types + trait ports + eviction
 // helper live in `peko-session` (the persistence-side owner) and
 // are re-exported at this crate's root below.
 pub use error::AgenticError;
-pub use event_processor::{ChannelAction, EventProcessor, ProcessorConfig};
 pub use events::{AgenticEvent, LifecyclePhase};
-pub use execution::{ExecutionMode, TaskId, TaskStatus, TaskSummary};
-pub use funnel::{execute_tool_via_core, execute_tool_via_core_with_context};
 pub use peko_session::compaction::{
     drop_oldest_respecting_pairs, BackgroundCompactorFactory, CompactionConfig, CompactionEntry,
-    CompactionLimitsState, CompactionQuota, CompactionRequest, CompactionResponse,
-    CompactionResponseResult, CompactionResult, CompactionState, CompactorBackend,
-    ContextUsageEstimate,
+    CompactionLimitsState, CompactionRequest, CompactionResponse, CompactionResult,
+    CompactionState, CompactorBackend, ContextUsageEstimate,
 };
 pub use prompt::renderer::{
     PromptRenderer, RuntimeContextState, BUILTIN_PROMPT_SECTIONS, CONVERSATION_FILES_SECTION,
@@ -79,12 +71,8 @@ pub use stacked_metered_provider::{
 pub use state::{AgentState, StateMachine};
 pub use stream_buffer::{CoalesceConfig, StreamBuffer};
 pub use stream_orchestrator::{DeliveryMode, OrchestratorConfig, StreamOrchestrator};
-pub use stream_types::{default_process_stream, ChannelOutput, EventStream, StreamingConfig};
 pub use synthetic_stream::synthesize_stream_from_blocking;
 pub use tool_executor::{ToolExecutionResult, ToolExecutor};
-pub use tool_stream::{
-    parse_tool_calls_from_text, StreamingToolCall, ToolCallParseError, ToolCallStreamParser,
-};
 
 pub mod tooling;
 pub use tooling::{

@@ -2,22 +2,24 @@ name: Integration Tests
 
 # Tiered CI per docs/development/CI.md:
 #
-# Tier        Trigger                               Wall-clock (warm)  Notes
-# ──────────── ──────────────────────────────────── ─────────────────── ─────────────────────
-# lint         every PR that touches peko-rs/core/src/  < 1 min       scripts/check_*.sh
-# unit-linux   source/tests/build changes           lib tests           cargo test --lib
-# native-linux source/tests/build changes           native tests        shutdown + test-native (parallel with unit-linux)
-# unit-windows same trigger as unit-linux           lib tests           blocking (Windows in MVP)
-# native-windows same trigger as native-linux       native tests        test-native suites (parallel with unit-windows); blocking
-# integration  PR that touches integration paths    mock/Hub tests      docker compose + PekoHub (parallel with unit tiers)
-# tunnel-contract  PR that changes tunnel_messages.json  < 2 min        PekoHub master's contract script (Hub ships first)
+# Tier             Trigger                        What it runs
+# ──────────────── ────────────────────────────── ──────────────────────────────────────────
+# lint             source or check scripts        scripts/check_module_boundaries.sh
+# lint-workspace   any crate or manifest          scripts/check_workspace_deps.py, one version
+# lint-rust        source/tests/build changes     cargo fmt --check, cargo clippy -D warnings
+# audit            Cargo.lock, nightly            cargo audit
+# unit-linux       source/tests/build changes     library, CLI and channel tests, IPC schema
+# native-linux     same as unit-linux             engine process tests, make test-native
+# unit-windows     same as unit-linux             the same tests on Windows; blocking
+# native-windows   same as unit-linux             the native suites over the named pipe; blocking
+# integration      integration paths              docker compose + PekoHub + mock LLM
+# tunnel-contract  tunnel_messages.json           PekoHub master's contract script (Hub ships first)
 #
-# Doc-only PRs (only *.md, PLAN.md, CHANGES.md, docs/**) DO NOT trigger
-# this workflow at all — see the workflow-level `paths` filter below.
+# The jobs run in parallel. A change to docs alone does not start this
+# workflow, except the files under docs/ that tests read (see `paths`).
 #
 # The `changes` job uses dorny/paths-filter to decide per-job whether
-# Docker-backed integration is actually needed for the PR's diff. Pure
-# refactors (peko-rs/core/src/** only) skip the integration tier.
+# Docker-backed integration is needed for the PR's diff.
 #
 # No job reads an LLM API key: CI runs the mock-LLM tier only, and its
 # Make recipe unsets LLM_API_KEY so tests stay mock-only. The real-LLM
@@ -27,27 +29,9 @@ on:
   push:
     branches: [main, master]
     paths:
-      # Phase 0.Z-D: `src/**` is a stale no-op after the src/ → peko-rs/core/src/
-      # move. Kept alongside the new path for safety during partial reverts;
-      # removed in the cleanup PR once master confirms src/-free.
-      # 2026-07-25: `peko-rs/*/Cargo.toml` added so feature/feature-flag
-      # changes (e.g. the Win32_Storage_FileSystem surface bug fix in
-      # PR #304) don't silently skip CI the same way the original
-      # windows-sys dep declaration did.
-      # 2026-09-02: `peko-rs/*/src/**` + `peko-rs/*/tests/**` added so any
-      # satellite crate (engine, message, session, cron, events,
-      # extension-api, fs-persistence, observability, plan, principal,
-      # protocol, provider-api, providers, quota, tools-core, channel,
-      # peko-daemon, etc.) source-only change triggers CI. PRs #374 and
-      # #375 in the immutable-cooking-tower compaction series both tripped
-      # this: their diffs only touched peko-rs/{engine,session}/src/**
-      # and never auto-triggered CI, forcing manual `gh workflow run`
-      # dispatches. The previous per-crate list (cli/auth/identity/subject)
-      # caught the same bug one crate at a time; the wildcard closes it
-      # for every current + future satellite.
-      - 'src/**'
       - 'peko-rs/*/src/**'
       - 'peko-rs/*/tests/**'
+      - 'peko-rs/*/resources/**'
       - 'peko-rs/*/Cargo.toml'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -55,16 +39,22 @@ on:
       - 'clippy.toml'
       - '.github/docker/**'
       - 'scripts/check_*.sh'
-      - 'scripts/check_*.ps1'
-      # ADR-121 D6: a hand edit of the generated schema must still be checked.
+      - 'scripts/check_workspace_deps.py'
+      - 'scripts/bump_version.py'
+      # Files outside the crates that tests or builds read.
       - 'docs/reference/ipc-schema.json'
+      - 'docs/reference/BUILTIN_TOOLS.md'
+      - 'docs/user-guide/CLI_REFERENCE.md'
+      - 'examples/seeds/**'
+      - 'sdks/python/**'
+      - 'desktop/public/avatars/garden/index.json'
       - '.github/workflows/integration.yml'
   pull_request:
     branches: [main, master]
     paths:
-      - 'src/**'
       - 'peko-rs/*/src/**'
       - 'peko-rs/*/tests/**'
+      - 'peko-rs/*/resources/**'
       - 'peko-rs/*/Cargo.toml'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -72,13 +62,25 @@ on:
       - 'clippy.toml'
       - '.github/docker/**'
       - 'scripts/check_*.sh'
-      - 'scripts/check_*.ps1'
-      # ADR-121 D6: a hand edit of the generated schema must still be checked.
+      - 'scripts/check_workspace_deps.py'
+      - 'scripts/bump_version.py'
+      # Files outside the crates that tests or builds read.
       - 'docs/reference/ipc-schema.json'
+      - 'docs/reference/BUILTIN_TOOLS.md'
+      - 'docs/user-guide/CLI_REFERENCE.md'
+      - 'examples/seeds/**'
+      - 'sdks/python/**'
+      - 'desktop/public/avatars/garden/index.json'
       - '.github/workflows/integration.yml'
   schedule:
     - cron: '0 2 * * *'       # nightly full run (every tier)
   workflow_dispatch:          # manual force-trigger
+
+# A new push to a pull request replaces its run; master, nightly and manual
+# runs each finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -91,13 +93,6 @@ env:
 
 jobs:
   # ── Path-aware change detector ────────────────────────────────────────
-  # Output keys:
-  #   src            — src/** or peko-rs/core/src/** changed
-  #   crates         — peko-rs/** or root Cargo.toml changed
-  #   tests          — peko-rs/core/tests/** changed
-  #   docker         — .github/docker/** changed
-  #   dockerfile     — Dockerfile* / docker-compose*.yml changed
-  #   workflow       — this file changed
   # Always runs on any trigger so downstream jobs can branch on its outputs.
   changes:
     name: Detect changed paths
@@ -112,6 +107,7 @@ jobs:
       dockerfile: ${{ steps.filter.outputs.dockerfile }}
       workflow: ${{ steps.filter.outputs.workflow }}
       tunnel: ${{ steps.filter.outputs.tunnel }}
+      lockfile: ${{ steps.filter.outputs.lockfile }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v4
@@ -119,35 +115,27 @@ jobs:
         with:
           filters: |
             src:
-              # Phase 0.Z-D: src/ moved to peko-rs/core/src/. The legacy
-              # `src/**` entry is kept as a no-op safety net; removed in
-              # the cleanup PR once master confirms src/-free.
-              # 2026-09-02: `peko-rs/*/src/**` added so any
-              # satellite-crate source-only change reaches the
-              # unit-test tier. PRs #374 and #375 in the
-              # immutable-cooking-tower compaction series both tripped
-              # this and needed manual `gh workflow run` dispatches. The
-              # previous per-crate list (cli/auth/identity/subject)
-              # caught the same bug one crate at a time; the wildcard
-              # closes it for every current + future satellite.
-              - 'src/**'
               - 'peko-rs/*/src/**'
+              - 'peko-rs/*/resources/**'
               # Native daemon lifecycle tests run without the Docker tier.
               - 'peko-rs/peko-daemon/tests/**'
-              # ADR-121 D6: the unit tier checks the generated schema.
+              # Files outside the crates that tests or builds read.
               - 'docs/reference/ipc-schema.json'
+              - 'docs/reference/BUILTIN_TOOLS.md'
+              - 'docs/user-guide/CLI_REFERENCE.md'
+              - 'examples/seeds/**'
+              - 'sdks/python/**'
+              - 'desktop/public/avatars/garden/index.json'
+              - 'scripts/check_*.sh'
             crates:
-              # Phase 12b: any workspace-member Cargo.toml change can
-              # introduce a new forbidden crate-to-crate edge; the
-              # dep-graph check needs to run whenever the workspace
-              # graph itself changes (or the script that enforces it).
               - 'peko-rs/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'scripts/check_workspace_deps.py'
               - 'scripts/bump_version.py'
+            lockfile:
+              - 'Cargo.lock'
             tests:
-              # Phase 0.Z-D: tests/ moved to peko-rs/core/tests/.
               - 'peko-rs/core/tests/**'
             mock_tests:
               - 'peko-rs/core/tests/common/**'
@@ -181,13 +169,8 @@ jobs:
               # keep the file current when a message changes.
               - 'peko-rs/core/src/tunnel/fixtures/tunnel_messages.json'
 
-  # ── Tier 0b: Lint — Issue-015 boundary rules, every PR ───────────────
-  # HARD GATE. `scripts/check_module_boundaries.sh` enforces the three
-  # rules from Issue 015: framework code (`peko-rs/core/src/extension/`)
-  # must not depend on extension type implementations
-  # (`peko-rs/core/src/extensions/`), extension types must not depend on
-  # each other, and `peko-rs/core/src/extension/core/` must not depend
-  # on `daemon/` or `tools/`. Regressions trip this job and block the PR.
+  # ── Lint: module boundaries inside the core and CLI crates ───────────
+  # The rules are listed at the top of the script.
   lint:
     name: Lint (module boundaries)
     runs-on: ubuntu-latest
@@ -198,15 +181,8 @@ jobs:
       - name: Run boundary check
         run: bash scripts/check_module_boundaries.sh
 
-  # ── Tier 0b.1: Workspace dep-graph check, every PR that touches a Cargo.toml ─
-  # HARD GATE. `scripts/check_workspace_deps.py` reads every
-  # workspace member's `Cargo.toml` and asserts the forbidden-edge
-  # table from the workspace-migration plan (Rule 11 providers→engine
-  # ban, peko-protocol wire-only contract, leaf-crate purity rules,
-  # peko-tools-builtin must not import the engine). Replaces the
-  # path-grep approach for crate-level edges with a deterministic
-  # Cargo.toml parser; new forbidden edges surface here before a PR
-  # can land. Phase 12b of the workspace migration.
+  # ── Lint: which crate may depend on which ────────────────────────────
+  # The forbidden edges are the table in the script.
   lint-workspace:
     name: Lint (workspace deps)
     runs-on: ubuntu-latest
@@ -224,6 +200,54 @@ jobs:
       # manifest has to say the same one.
       - name: Check every manifest has the same version
         run: python3 scripts/bump_version.py --check
+
+  # ── Lint: formatting and clippy ──────────────────────────────────────
+  lint-rust:
+    name: Lint (fmt, clippy)
+    runs-on: ubuntu-latest
+    needs: changes
+    if: >-
+      needs.changes.outputs.src == 'true'
+      || needs.changes.outputs.tests == 'true'
+      || needs.changes.outputs.crates == 'true'
+      || needs.changes.outputs.workflow == 'true'
+      || github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+          shared-key: peko-runtime-clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets -- -D warnings
+
+  # ── Known vulnerabilities in the dependencies ────────────────────────
+  # Nightly too, since an advisory can appear without a change here. The
+  # desktop's pull requests are audited by desktop.yml, which has no nightly
+  # run, so its lockfile is checked here on the schedule.
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    needs: changes
+    if: >-
+      needs.changes.outputs.lockfile == 'true'
+      || github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Audit the engine and the CLI
+        run: cargo audit
+      - name: Audit the desktop app
+        if: github.event_name != 'pull_request' && github.event_name != 'push'
+        working-directory: desktop/src-tauri
+        run: cargo audit
 
   # ── Tier 0b.2: Tunnel contract against PekoHub master ───────────────
   # HARD GATE. PekoHub ships first: a runtime may speak only tunnel messages
@@ -302,6 +326,10 @@ jobs:
           shared-key: peko-runtime-rust
       - name: Run unit tests
         run: cargo test --lib
+      - name: Run the CLI's unit tests
+        run: cargo test -p peko-cli --bins
+      - name: Run the channel tests
+        run: cargo test -p peko-channel --test integration --test addressing
       # ADR-121 D6: docs/reference/ipc-schema.json is generated from the wire
       # types behind the `schema` feature; this fails when it is stale and
       # validates real packets against it.
@@ -334,9 +362,6 @@ jobs:
   # ── Tier 0d: Windows tests, every PR ─────────────────────────────────
   # Windows is in MVP scope, so the Windows
   # tiers run whenever the Linux ones do and a failure fails the workflow.
-  # They used to be gated on a list of Windows-specific paths (or a
-  # `[windows]` tag the gate could not see on a PR), so a change to shared
-  # code that behaves differently on Windows could skip them.
   unit-windows:
     name: Unit Tests (windows-latest)
     runs-on: windows-latest
@@ -367,8 +392,13 @@ jobs:
           }
       - name: Run unit tests
         # Windows runner images don't ship GNU make, so call cargo
-        # directly instead of `make test`.
+        # directly instead of `make test`. One step each: PowerShell
+        # reports only a step's last exit code.
         run: cargo test --lib
+      - name: Run the CLI's unit tests
+        run: cargo test -p peko-cli --bins
+      - name: Run the channel tests
+        run: cargo test -p peko-channel --test integration --test addressing
 
   # The native suites, in parallel with `unit-windows` (as `native-linux`
   # runs beside `unit-linux`): one job ran both back to back.

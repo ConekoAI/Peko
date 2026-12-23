@@ -9,33 +9,33 @@ This MCP server provides simple key-value memory storage that is automatically i
 ## How It Works
 
 1. **Tool Definition**: The `memory_store` tool declares optional `agent_id` and `session_id` parameters
-2. **Manifest Configuration**: The extension manifest declares `extension_type: "mcp"` and embeds the server's startup command
+2. **Server definition**: `server.json` says how to start the server and which parameters Peko fills in
 3. **Auto-Isolation**: Keys are automatically prefixed with the agent ID, ensuring isolation
 
 ## Files
 
 - `server.js` - MCP server implementation (the @modelcontextprotocol/sdk server with `memory_store`, `memory_retrieve`, `memory_list`, `memory_delete` tools)
-- `manifest.yaml` - Peko extension manifest (ADR-024 unified format) that wires the server into the extension framework
+- `server.json` - how Peko starts the server, and its reserved parameters
 
 ## Configuration
 
-The extension is configured via `manifest.yaml`:
+`server.json` sits beside the server:
 
-```yaml
-id: "mcp-memory-server"
-name: "MCP Memory Server"
-version: "1.0.0"
-description: "Agent-isolated key-value memory storage"
-extension_type: "mcp"
-
-mcp_servers:
-  mcp-memory-server:
-    command: "node"
-    args: ["examples/mcp-memory-server/server.js"]
-    auto_start: true
+```json
+{
+  "schema_version": 1,
+  "transport": { "type": "stdio", "command": "node", "args": ["server.js"] },
+  "startup": "auto",
+  "reserved_parameters": {
+    "agent_id": { "source": "runtime", "field": "agent_id" },
+    "session_id": { "source": "runtime", "field": "session_id" }
+  }
+}
 ```
 
-The `auto_start: true` flag tells Peko to start the server process automatically when the extension is enabled. Reserved parameter injection (`agent_id`, `session_id`) is a Peko runtime feature — see `docs/mcp/RESERVED_PARAMETERS.md` for the full mechanism.
+`"startup": "auto"` starts the server when the peko first needs its tools.
+[Reserved parameters](../../docs/mcp/RESERVED_PARAMETERS.md) are filled in by
+Peko on every call and hidden from the model.
 
 ## What the LLM Sees
 
@@ -72,22 +72,22 @@ the server receives:
 
 ## Running
 
+Copy this folder into the peko's own folder (`peko show <name>` prints it) and
+install its dependency:
+
 ```bash
-# 1. Install the extension (one-time, per host)
-peko ext install examples/mcp-memory-server
-
-# 2. Start the MCP server runtime
-peko ext start mcp-memory-server
-
-# 3. Verify it's running
-peko ext list
-# Expected output includes:
-#   mcp-memory-server   mcp   enabled   ...
+cp -R examples/mcp-memory-server <peko folder>/mcp/mcp-memory-server
+cd <peko folder>/mcp/mcp-memory-server && npm install
 ```
 
-Once the server is running, any agent that has the `mcp-memory-server` extension enabled can call `memory_store`, `memory_retrieve`, `memory_list`, and `memory_delete` — the LLM sees only the user-facing parameters, and `agent_id` / `session_id` are injected automatically by the Peko runtime.
+The peko's next message picks the server up. To check, ask the peko to run
+`MCP {"action":"status"}`. The tools are named
+`mcp__mcp-memory-server__memory_store` and so on; the model sees only `key` and
+`value`.
 
-To test the server in isolation (outside Peko), you can run it directly with any MCP client:
+What is stored lives in the server's memory and is gone when it stops.
+
+To try the server without Peko, run it with any MCP client:
 
 ```bash
 node examples/mcp-memory-server/server.js
@@ -95,6 +95,5 @@ node examples/mcp-memory-server/server.js
 
 ## See also
 
-- `docs/mcp/MCP.md` — full MCP integration guide
-- `docs/mcp/RESERVED_PARAMETERS.md` — how reserved parameter injection works
-- `src/extensions/framework/scaffold/templates/mcp/manifest.yaml` — canonical MCP manifest template
+- [MCP in Peko](../../docs/mcp/MCP.md) and its [quick start](../../docs/mcp/QUICK_START.md)
+- [Reserved parameters](../../docs/mcp/RESERVED_PARAMETERS.md)

@@ -139,7 +139,8 @@ impl SessionMessage {
         }
     }
 
-    /// Create an assistant message with simple text content (convenience method)
+    /// Create an assistant message with simple text content
+    #[cfg(test)]
     pub fn assistant_text(
         content: impl Into<String>,
         provider: impl Into<String>,

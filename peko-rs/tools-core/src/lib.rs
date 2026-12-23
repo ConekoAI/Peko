@@ -13,7 +13,6 @@
 //!   [`exec::ToolProgressEvent`] — execution context, abort mechanism,
 //!   and progress reporting.
 //! - [`exec::ToolResult`], [`exec::ToolError`] — typed result / error.
-//! - [`exec::ToolWithContext`] — marker trait for context-aware tools.
 //! - [`interrupt::ToolInterruptNotice`] — structured cancel notice.
 //! - [`acting_for::ActingFor`] — the runtime stamp of whom a run acts for.
 
@@ -32,7 +31,7 @@ pub use constants::HOOK_TIMEOUT;
 pub use exec::{
     bridge_from_cancellation_token, bridge_to_cancellation_token, AbortSignal,
     AbortSignalBridgeGuard, CancellationTokenBridgeGuard, ToolContext, ToolError,
-    ToolProgressEvent, ToolResult, ToolWithContext,
+    ToolProgressEvent, ToolResult,
 };
 pub use file_changes::FileChangeSink;
 pub use interrupt::ToolInterruptNotice;
@@ -42,5 +41,5 @@ pub mod async_status;
 pub mod background;
 pub use background::{BackgroundContext, BackgroundSpawn, BackgroundSpawner};
 pub mod paths;
-pub use async_status::{AsyncTaskId, AsyncTaskResult, AsyncTaskStatus};
+pub use async_status::{AsyncTaskId, AsyncTaskStatus};
 pub use paths::{default_agent_workspace, default_data_dir};

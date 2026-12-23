@@ -6,11 +6,5 @@
   "inUnderMinute": "1 分以内",
   "inMinutes_other": "{{count}} 分後",
   "inHours_other": "{{count}} 時間後",
-  "inDays_other": "{{count}} 日後",
-  "duration": {
-    "seconds": "{{s}} 秒",
-    "minutes": "{{m}} 分 {{s}} 秒",
-    "hours": "{{h}} 時間 {{m}} 分",
-    "days": "{{d}} 日 {{h}} 時間"
-  }
+  "inDays_other": "{{count}} 日後"
 }

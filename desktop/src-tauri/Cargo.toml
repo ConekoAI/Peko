@@ -37,7 +37,6 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 toml = "1.1"
 urlencoding = "2"
 tauri-plugin-window-state = "2.5"
-tauri-plugin-os = "2.4"
 tauri-plugin-shell = "2"
 # PR #6: deep-link handler. Lets the OS route `peko://add-principal?url=…`
 # and `https://pekohub.org/p/{owner}/{name}` share links into the

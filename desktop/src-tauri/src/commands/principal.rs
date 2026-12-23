@@ -59,9 +59,7 @@ pub async fn principal_list(
     let runtime_id = runtime_id.unwrap_or_else(|| "local".to_string());
     let _ = resolved; // PR #5 will branch on `resolved`.
 
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .principal_list()
         .await
@@ -148,9 +146,7 @@ pub async fn principal_get(
     let _ = resolved; // PR #5 will branch on `resolved`.
     let runtime_id = runtime_id.unwrap_or_else(|| "local".to_string());
 
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .principal_get(&name)
         .await
@@ -210,9 +206,7 @@ pub async fn principal_create(
             "principal_create is only available on the local runtime (got runtime_id={runtime_id:?})"
         ));
     }
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .principal_create(
             &name,
@@ -530,9 +524,7 @@ pub async fn principal_setup_status(
     if matches!(resolved, crate::state::ResolvedRuntime::HubRemote(_)) {
         return Ok(None);
     }
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .principal_setup_status(&name)
         .await
@@ -554,9 +546,7 @@ pub async fn principal_setup_run(
     if matches!(resolved, crate::state::ResolvedRuntime::HubRemote(_)) {
         return Err("Setup is not supported for remote pekos yet".to_string());
     }
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .principal_setup_run(&name)
         .await
@@ -592,9 +582,7 @@ pub async fn principal_stop_setup(
     if matches!(resolved, crate::state::ResolvedRuntime::HubRemote(_)) {
         return Err("Stopping is not supported for remote pekos yet".to_string());
     }
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .principal_stop_main(&name)
         .await
@@ -693,9 +681,7 @@ pub struct PrincipalUpdateRequest {
     pub avatar: Option<String>,
     /// The name people see; `""` goes back to the handle (runtime ADR-142 D7).
     pub display_name: Option<String>,
-    /// PR #3: defaults to `"local"`. Forwarded through the
-    /// `RuntimeConnection` registry; only "local" is accepted in
-    /// PR #3, PR #5 will add remote support.
+    /// Defaults to `"local"`, the only one accepted.
     pub runtime_id: Option<String>,
 }
 
@@ -713,9 +699,7 @@ pub async fn principal_update(req: PrincipalUpdateRequest) -> Result<PrincipalSu
             "principal_update is only available on the local runtime (got runtime_id={runtime_id:?})"
         ));
     }
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .principal_update(&req)
         .await
@@ -727,9 +711,7 @@ pub async fn principal_update(req: PrincipalUpdateRequest) -> Result<PrincipalSu
 /// the peko's own picture. Local runtime only, like `principal_update`.
 #[tauri::command]
 pub async fn principal_avatar_set(name: String, image: String) -> Result<PrincipalSummary, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .principal_avatar_set(&name, &image)
         .await
@@ -749,9 +731,7 @@ pub async fn principal_remove(name: String, runtime_id: Option<String>) -> Resul
             "principal_remove is only available on the local runtime (got runtime_id={runtime_id:?})"
         ));
     }
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .principal_remove(&name)
         .await
@@ -820,9 +800,7 @@ pub async fn principal_send(
         .await;
     match resolved {
         crate::state::ResolvedRuntime::Local => {
-            let client = crate::ipc::IpcClient::new()
-                .await
-                .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+            let client = crate::ipc::engine().await?;
             client
                 .principal_send(name, message)
                 .await
@@ -851,10 +829,7 @@ pub struct PrincipalSendStreamResult {
 /// boundary marker is pushed to the supplied Tauri
 /// `Channel<ChatStreamMsg>`; the resolved `Promise<PrincipalSendStreamResult>`
 /// on the JS side returns the final full content plus the runtime
-/// correlation id once the run settles. The desktop's `useIpcStream`
-/// hook also listens on the `peko-stream` Tauri event channel for
-/// chunks so legacy listeners see the live tokens during the
-/// migration window.
+/// correlation id once the run settles.
 ///
 /// The `request_id` is supplied by the JS caller (see
 /// `nextRequestId` in `src/hooks/usePrincipals.ts`) so concurrent
@@ -888,9 +863,7 @@ pub async fn principal_send_stream(
 
     let content = match resolved {
         crate::state::ResolvedRuntime::Local => {
-            let client = crate::ipc::IpcClient::new()
-                .await
-                .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+            let client = crate::ipc::engine().await?;
             let (tx, rx) = tokio::sync::oneshot::channel::<String>();
             client
                 .principal_send_stream(
@@ -968,9 +941,7 @@ pub async fn principal_react(
             channel.ok_or("This conversation can't take reactions yet: reload it.")?
         }
     };
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let answer = client
         .channel_react(&channel, &to, &emoji, remove)
         .await
@@ -1127,9 +1098,7 @@ pub async fn principal_log(
         .await;
     match resolved {
         crate::state::ResolvedRuntime::Local => {
-            let client = crate::ipc::IpcClient::new()
-                .await
-                .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+            let client = crate::ipc::engine().await?;
             client
                 .principal_log(&name, peer.as_deref(), limit, since_secs, cursor.as_deref())
                 .await
@@ -1177,9 +1146,7 @@ pub async fn principal_set_status(
     runtime_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
     reject_if_remote(runtime_id)?;
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     client
         .principal_set_status(&name, &status)
         .await
@@ -1225,9 +1192,7 @@ pub async fn principal_register(
             REGISTRATION_MODES.join(", ")
         ));
     }
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .principal_register(&name, &exposure)
         .await
@@ -1243,25 +1208,6 @@ pub async fn principal_register(
         return Err(message.to_string());
     }
     Ok(value)
-}
-
-/// List the permissions currently granted on a local principal.
-/// Mirror of `RequestPacket::PrincipalPermissions`. Returns the
-/// `permissions: Vec<PermissionGrant>` envelope verbatim so the
-/// `PrincipalProfileModal` can render the access list inline.
-#[tauri::command]
-pub async fn principal_permissions(
-    name: String,
-    runtime_id: Option<String>,
-) -> Result<serde_json::Value, String> {
-    reject_if_remote(runtime_id)?;
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
-    client
-        .principal_permissions(&name)
-        .await
-        .map_err(|e| format!("Couldn't load the permissions: {e}"))
 }
 
 /// PR #11: mint a signed invite token for a local principal.
@@ -1292,9 +1238,7 @@ pub async fn principal_mint_invite(
         }
     }
 
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     client
         .principal_mint_invite(&name, scope, ttl_secs)
         .await
@@ -1302,9 +1246,10 @@ pub async fn principal_mint_invite(
 }
 
 /// PR #11: revoke a previously-minted invite token. Adds the `jti`
-/// to the runtime's in-memory `InviteRevocationSet`. The next
-/// inbound request presenting that token is rejected by the
-/// runtime's `TunnelDispatcher::check_request_allowed`.
+/// to the runtime's `InviteRevocationSet`, kept in
+/// `runtime/invite_revocations.json`. The next inbound request
+/// presenting that token is rejected by the runtime's
+/// `TunnelDispatcher::check_request_allowed`.
 #[tauri::command]
 pub async fn principal_revoke_invite(
     name: String,
@@ -1312,9 +1257,7 @@ pub async fn principal_revoke_invite(
     runtime_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
     reject_if_remote(runtime_id)?;
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     client
         .principal_revoke_invite(&name, &jti)
         .await
@@ -1337,9 +1280,7 @@ pub async fn principal_export(
     runtime_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
     reject_if_remote(runtime_id)?;
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .principal_export(&name, output.as_deref())
         .await
@@ -1368,9 +1309,7 @@ pub async fn principal_import(
     runtime_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
     reject_if_remote(runtime_id)?;
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .principal_import(
             &file_path,
@@ -1414,9 +1353,7 @@ pub async fn principal_import_preview(
     runtime_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
     reject_if_remote(runtime_id)?;
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .principal_import_preview(&file_path, name.as_deref(), rotate_keys.unwrap_or(false))
         .await
@@ -2007,9 +1944,7 @@ pub async fn principal_approvals(
     {
         return client.approvals().await;
     }
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .approval_list(&name)
         .await
@@ -2042,9 +1977,7 @@ pub async fn principal_decide_approval(
     {
         return client.decide_approval(&id, approve, always).await;
     }
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .approval_decide(&name, &id, approve, always)
         .await
@@ -2075,9 +2008,7 @@ pub async fn principal_turn_changes(
     {
         return Ok(serde_json::json!([]));
     }
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .turn_changes(&name, 5)
         .await
@@ -2095,9 +2026,7 @@ pub async fn principal_turn_changes(
 /// why }] }`.
 #[tauri::command]
 pub async fn principal_undo_turn(name: String, turn: String) -> Result<serde_json::Value, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .turn_undo(&name, &turn)
         .await
@@ -2183,9 +2112,7 @@ pub async fn principal_browser(
         }
         return browser_body(client.browser(&verb, &args).await?);
     }
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     browser_body(
         client
             .browser(&name, &verb, &args)
@@ -2209,9 +2136,7 @@ pub async fn shared_browser(
     ) {
         return Err(format!("unknown browser request: {verb}"));
     }
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let args = args.unwrap_or_else(|| serde_json::json!({}));
     let answer = client
         .browser("", &verb, &args)
@@ -2249,9 +2174,7 @@ pub async fn principal_secret_requests(
     {
         return Ok(serde_json::json!([]));
     }
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .secret_list(&name)
         .await
@@ -2274,9 +2197,7 @@ pub async fn principal_answer_secret(
     value: Option<String>,
     decline: bool,
 ) -> Result<String, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = match (decline, value) {
         (true, _) => client.secret_decline(&name, &id).await,
         (false, Some(value)) if !value.trim().is_empty() => {
@@ -2327,9 +2248,7 @@ pub async fn principal_usage(
     {
         return quota_envelope(client.usage().await?);
     }
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .quota_get(&name)
         .await
@@ -2348,9 +2267,7 @@ pub async fn usage_report(
     peko: Option<String>,
     model: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .usage_report(
             &from,
@@ -2370,9 +2287,7 @@ pub async fn usage_report(
 /// name is taken).
 #[tauri::command]
 pub async fn principal_rename(name: String, new_name: String) -> Result<serde_json::Value, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .principal_rename(&name, &new_name)
         .await
@@ -2397,9 +2312,7 @@ pub async fn peko_access_set(
     changes: serde_json::Value,
     confirm: bool,
 ) -> Result<serde_json::Value, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .access_set(&name, changes, confirm)
         .await
@@ -2452,9 +2365,7 @@ pub async fn principal_set_limits(
     name: String,
     config: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .quota_set(&name, config)
         .await
@@ -2490,9 +2401,7 @@ fn access_envelope(value: serde_json::Value) -> Result<serde_json::Value, String
 /// and for each person, its services, and the people it has talked with.
 #[tauri::command]
 pub async fn principal_access(name: String) -> Result<serde_json::Value, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .principal_access_get(&name)
         .await
@@ -2508,9 +2417,7 @@ pub async fn principal_set_access(
     visitors: serde_json::Value,
     people: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .principal_access_set(&name, visitors, people)
         .await

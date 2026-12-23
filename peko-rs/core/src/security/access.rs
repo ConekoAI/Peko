@@ -995,9 +995,7 @@ pub fn grant_always(
     if parsed.matrix.version >= 2 || matches!(grant, Grant::Part(_)) {
         let updated = set_cell_in(&mut doc, actor, same_actor, &grant.resource(), "allow")?;
         Access::parse(&updated).map_err(|e| format!("the change would not be valid ({e})"))?;
-        std::fs::write(&path, &updated).map_err(|e| e.to_string())?;
-        super::access_edit::accepted(workspace, &updated);
-        return Ok(());
+        return super::access_edit::write_accepted(workspace, &updated);
     }
 
     let existing = doc
@@ -1051,9 +1049,7 @@ pub fn grant_always(
 
     let updated = doc.to_string();
     Access::parse(&updated).map_err(|e| format!("the change would not be valid ({e})"))?;
-    std::fs::write(&path, &updated).map_err(|e| e.to_string())?;
-    super::access_edit::accepted(workspace, &updated);
-    Ok(())
+    super::access_edit::write_accepted(workspace, &updated)
 }
 
 /// Write `resource = cell` in `actor`'s column of `doc` (ADR-134),
@@ -1332,10 +1328,7 @@ pub fn set_shared(
     let updated = doc.to_string();
     let access =
         Access::parse(&updated).map_err(|e| format!("the change would not be valid: {e}"))?;
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, &updated).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
-    super::access_edit::accepted(workspace, &updated);
+    super::access_edit::write_accepted(workspace, &updated)?;
     Ok(access)
 }
 
@@ -1623,10 +1616,8 @@ pub fn seed(workspace: &Path) -> std::io::Result<bool> {
     if path.exists() {
         return Ok(false);
     }
-    std::fs::create_dir_all(workspace)?;
     let text = seed_text(&legacy_visitor_servers(workspace));
-    std::fs::write(path, &text)?;
-    super::access_edit::accepted(workspace, &text);
+    super::access_edit::write_accepted(workspace, &text).map_err(std::io::Error::other)?;
     Ok(true)
 }
 

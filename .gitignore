@@ -10,7 +10,7 @@ __pycache__/
 /runtime.toml
 config.toml
 .superpowers/
-AGENTS.md
+/AGENTS.md
 /.workbuddy-ai
 .workbuddy/
 .claude/

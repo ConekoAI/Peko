@@ -112,7 +112,8 @@ impl KeychainStorage {
     }
 
     /// Check if the OS keychain is available. See [`Self::probe`].
-    pub fn is_available(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_available(&self) -> bool {
         match self.probe() {
             Ok(()) => true,
             Err(reason) => {

@@ -765,8 +765,8 @@ type DirFingerprint = Vec<(String, SystemTime, u64)>;
 /// Workspace-scanning handler for the `workflows` prompt section.
 ///
 /// Registered once per core (see `principal/context.rs`). At invoke
-/// time it resolves the workspace from the hook context's
-/// `ToolRuntimeContext`, scans `<workspace>/workflows/*.py`, and
+/// time it reads the run's workspace from `PromptSectionInput`,
+/// scans `<workspace>/workflows/*.py`, and
 /// renders one line per workflow: `- {name}: {first docstring line}
 /// (workflows/{name}.py)`. Presence = visibility (ADR-050); no
 /// capability filter. A missing dir / no workspace yields
@@ -1867,6 +1867,175 @@ print("argv:" + ",".join(sys.argv[1:]))
                 "peko-rs/core/src/resources/python/peko_workflow/{name} differs from sdks/python; copy it over"
             );
         }
+    }
+
+    /// Run Python `body` against the bundled SDK and a stand-in engine:
+    /// `Engine(path, tool, pong=True)` answers pings, and `execute_tool`
+    /// with what `tool(params)` returns (`None`: never).
+    #[cfg(unix)]
+    async fn run_sdk_script(body: &str) {
+        let (python, args) = match find_python().await {
+            Ok(python) => python,
+            Err(_) => {
+                eprintln!("skipping: python3 not on PATH");
+                return;
+            }
+        };
+        let dir = tempfile::Builder::new()
+            .prefix("peko")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let engine = r#"
+import json, os, socket, sys, threading, time
+from peko_workflow import client as sdk, tools
+from peko_workflow import Client, DaemonError
+sdk._QUIET_SECS = 0.2
+PATH = os.path.join(sys.argv[1], "engine.sock")
+
+class Engine:
+    def __init__(self, tool, pong=True):
+        if os.path.exists(PATH): os.unlink(PATH)
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        sock.bind(PATH)
+        sock.settimeout(0.05)
+        self.tool, self.pong, self.running = tool, pong, True
+        self.thread = threading.Thread(target=self.serve, args=(sock,), daemon=True)
+        self.thread.start()
+    def serve(self, sock):
+        while self.running:
+            try: data, peer = sock.recvfrom(65536)
+            except socket.timeout: continue
+            request = json.loads(data)
+            if request["type"] == "ping":
+                if self.pong: self.answer(sock, peer, {"type": "pong", "request_id": request["request_id"]})
+            else:
+                threading.Thread(target=self.run, args=(sock, peer, request), daemon=True).start()
+        sock.close()
+    def run(self, sock, peer, request):
+        result = self.tool(request["params"])
+        if result is not None:
+            self.answer(sock, peer, {"type": "tool_executed", "request_id": request["request_id"],
+                "content": "", "result": result, "success": True, "truncated": False})
+    def answer(self, sock, peer, packet):
+        try: sock.sendto(json.dumps(packet).encode(), peer)
+        except OSError: pass
+    def stop(self):
+        self.running = False
+        self.thread.join()
+
+def connect(**kw):
+    return Client(socket_path=PATH, session_key="s", workspace="", **kw).connect()
+
+def refused(client, **kw):
+    started = time.monotonic()
+    try: tools.call("Agent", _client=client, **kw)
+    except DaemonError as e:
+        assert time.monotonic() - started < 10, "noticed too late"
+        return str(e)
+    raise AssertionError("the call returned")
+"#;
+        let script = dir.path().join("check.py");
+        std::fs::write(&script, format!("{engine}\n{body}")).unwrap();
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(50),
+            tokio::process::Command::new(python)
+                .args(args)
+                .arg(&script)
+                .arg(dir.path())
+                .env(
+                    "PYTHONPATH",
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/src/resources/python"),
+                )
+                .env("PYTHONDONTWRITEBYTECODE", "1")
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .expect("the script did not end")
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// A workflow's tool call has no time limit of its own; `_timeout`
+    /// sets one. Calls from several threads each get their own answer.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_workflow_waits_as_long_as_its_tool_takes() {
+        run_sdk_script(
+            r#"
+def slow(params):
+    time.sleep(params["secs"])
+    return params["secs"]
+engine = Engine(slow)
+client = connect()
+assert client.timeout is None, client.timeout
+assert tools.call("Agent", _client=client, secs=2) == 2
+assert "0.5s" in refused(client, _timeout=0.5, secs=1)
+# The late answer is not taken for the next call's.
+assert tools.call("Agent", _client=client, secs=0.6) == 0.6
+
+got = {}
+def one(secs): got[secs] = tools.call("Agent", _client=client, secs=secs)
+threads = [threading.Thread(target=one, args=(s,), daemon=True) for s in (0.5, 0.3, 0.1)]
+for t in threads: t.start()
+for t in threads: t.join(10)
+assert got == {0.5: 0.5, 0.3: 0.3, 0.1: 0.1}, got
+"#,
+        )
+        .await;
+    }
+
+    /// An engine that is gone, came back as a new run, or no longer
+    /// answers ends the call with an error.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_workflow_notices_an_engine_that_stopped_during_a_call() {
+        run_sdk_script(
+            r#"
+def after(secs, what):
+    threading.Timer(secs, what).start()
+
+engine = Engine(lambda params: None)
+client = connect()
+after(0.5, engine.stop)
+assert "engine stopped" in refused(client), "stopped"
+
+engine = Engine(lambda params: None)
+client = connect()
+def restart():
+    engine.stop()
+    Engine(lambda params: "ok")
+after(0.5, restart)
+assert "engine stopped" in refused(client), "restarted"
+# The new run takes the next call.
+assert tools.call("Agent", _client=client) == "ok"
+
+engine = Engine(lambda params: None)
+client = connect()
+engine.pong = False
+assert "engine stopped" in refused(client), "silent"
+"#,
+        )
+        .await;
+    }
+
+    /// The SDK does not speak the Windows engine's named pipe; it says so.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_workflow_on_windows_is_told_it_cannot_call_tools() {
+        run_sdk_script(
+            r#"
+os.name = "nt"
+try: Client(session_key="s", workspace="").connect()
+except DaemonError as e: assert "not supported on Windows" in str(e), e
+else: raise AssertionError("connected")
+"#,
+        )
+        .await;
     }
 
     #[test]

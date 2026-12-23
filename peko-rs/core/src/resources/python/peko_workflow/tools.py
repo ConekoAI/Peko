@@ -20,15 +20,19 @@ def default_client() -> Client:
     return _default_client
 
 
-def call(name: str, _client: Client | None = None, **params):
-    """Execute tool `name` with the calling principal's capabilities.
+def call(name: str, _client: Client | None = None, _timeout: float | None = None, **params):
+    """Execute tool `name` as the calling principal.
 
     Returns the tool's structured result (`tool_executed.result`). Raises
     `ToolError` when the daemon reports `success: false` (tool error or
-    capability-gate denial) and `DaemonError` on transport failure.
+    refused call) and `DaemonError` on transport failure.
+
+    Waits as long as the tool takes. `_timeout` limits that, in seconds;
+    past it the call raises `DaemonError`, and the tool may still finish.
+    A plain `timeout` is a parameter of the tool.
     """
     client = _client or default_client()
-    response = client.execute_tool(name, params)
+    response = client.execute_tool(name, params, timeout=_timeout)
     if not response.get("success", False):
         raise ToolError(
             name,

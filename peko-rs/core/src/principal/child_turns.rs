@@ -1723,7 +1723,8 @@ impl TurnPhases {
         use peko_channel::AnsweringPhase;
         use peko_engine::AgenticEvent;
         match event {
-            AgenticEvent::IterationBoundary { .. } => {
+            // A retried reply starts over, as a new step does.
+            AgenticEvent::IterationBoundary { .. } | AgenticEvent::Retry { .. } => {
                 self.called = false;
                 self.text.clear();
             }
@@ -3391,6 +3392,23 @@ mod tests {
         assert_eq!(posted.see(&delta("later", true)), Some(Thinking));
         assert_eq!(posted.see(&step), Some(Thinking));
         assert_eq!(posted.see(&delta("Done.", false)), Some(Writing));
+
+        // A reply retried after its connection broke starts over: what it
+        // had written, or called, says nothing about the new one.
+        let retry = AgenticEvent::Retry {
+            run_id: "r".into(),
+            iteration: 2,
+            attempt: 0,
+            max_attempts: 3,
+            retry_after: None,
+            delay: std::time::Duration::ZERO,
+            reason: "connection reset".into(),
+        };
+        assert_eq!(posted.see(&retry), None);
+        assert_eq!(posted.see(&delta("NO_REPLY", false)), Some(Thinking));
+        assert_eq!(posted.see(&call), Some(Thinking));
+        assert_eq!(posted.see(&retry), None);
+        assert_eq!(posted.see(&delta("Sure", false)), Some(Writing));
 
         // A turn whose final text is not posted never writes.
         let mut private = TurnPhases::new(false);

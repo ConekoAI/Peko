@@ -27,8 +27,11 @@ const API_KEY_PREFIX: &str = "pkr_";
 pub struct ApiKeyStore {
     inner: Arc<RwLock<ApiKeysFile>>,
     path: PathBuf,
-    /// Modification time of the file as last read or written.
+    /// Modification time of the file as last read or written. `None` while
+    /// what is loaded is not what the file says.
     loaded_mtime: Arc<std::sync::Mutex<Option<std::time::SystemTime>>>,
+    /// Modification time of the unusable file last warned about.
+    warned_mtime: Arc<std::sync::Mutex<Option<std::time::SystemTime>>>,
     /// SHA-256 of keys that verified, to their key id. Argon2 runs once
     /// per key, not once per request; cleared whenever the keys change.
     verified: Arc<std::sync::Mutex<std::collections::HashMap<[u8; 32], String>>>,
@@ -38,33 +41,54 @@ fn file_mtime(path: &std::path::Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
+fn parse(path: &std::path::Path, content: &str) -> anyhow::Result<ApiKeysFile> {
+    toml::from_str(content).map_err(|e| {
+        anyhow::anyhow!(
+            "{} does not parse and must be repaired first: {e}",
+            path.display()
+        )
+    })
+}
+
 impl ApiKeyStore {
-    /// Load the API key store from disk, or create an empty one.
+    /// Load the API key store from disk, or create an empty one. A file
+    /// that does not parse also starts empty: it is left as it is, taken up
+    /// once repaired, and refuses changes until then.
     ///
     /// Phase 4 migration: takes `&dyn RuntimePaths` instead of
     /// `&PathResolver` so `peko-auth` doesn't depend on
     /// `crate::common::paths`.
     pub fn load(paths: &dyn RuntimePaths) -> anyhow::Result<Self> {
         let path = paths.runtime_dir().join("api_keys.toml");
-        let file = if path.exists() {
+        let mtime = file_mtime(&path);
+        let (file, loaded, warned) = if path.exists() {
             let content = std::fs::read_to_string(&path)
                 .with_context(|| format!("Failed to read API keys file: {path:?}"))?;
-            toml::from_str(&content).unwrap_or_default()
+            match parse(&path, &content) {
+                Ok(file) => (file, mtime, None),
+                Err(e) => {
+                    tracing::warn!("no API key works: {e}");
+                    (ApiKeysFile::default(), None, mtime)
+                }
+            }
         } else {
-            ApiKeysFile::default()
+            (ApiKeysFile::default(), mtime, None)
         };
 
         Ok(Self {
             inner: Arc::new(RwLock::new(file)),
-            loaded_mtime: Arc::new(std::sync::Mutex::new(file_mtime(&path))),
+            loaded_mtime: Arc::new(std::sync::Mutex::new(loaded)),
+            warned_mtime: Arc::new(std::sync::Mutex::new(warned)),
             verified: Arc::default(),
             path,
         })
     }
 
     /// Re-read the file if something else changed it since we last
-    /// read or wrote it.
-    async fn refresh(&self) {
+    /// read or wrote it. An error means the file is there and cannot be
+    /// used: the keys already loaded stay, and nothing may be written over
+    /// it until it is repaired.
+    pub async fn refresh(&self) -> anyhow::Result<()> {
         let now = file_mtime(&self.path);
         {
             let loaded = self
@@ -72,22 +96,13 @@ impl ApiKeyStore {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if *loaded == now {
-                return;
+                return Ok(());
             }
         }
         let file = match tokio::fs::read_to_string(&self.path).await {
-            Ok(content) => match toml::from_str::<ApiKeysFile>(&content) {
-                Ok(file) => file,
-                Err(e) => {
-                    tracing::warn!("api_keys.toml did not parse ({e}); keeping the keys loaded");
-                    return;
-                }
-            },
+            Ok(content) => parse(&self.path, &content)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => ApiKeysFile::default(),
-            Err(e) => {
-                tracing::warn!("api_keys.toml could not be read ({e}); keeping the keys loaded");
-                return;
-            }
+            Err(e) => anyhow::bail!("{} could not be read: {e}", self.path.display()),
         };
         *self.inner.write().await = file;
         self.forget_verified();
@@ -95,6 +110,24 @@ impl ApiKeyStore {
             .loaded_mtime
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = now;
+        Ok(())
+    }
+
+    /// [`Self::refresh`], for a reader that goes on with the keys loaded.
+    /// Says why once for each version of the file.
+    async fn refresh_or_keep(&self) {
+        let Err(e) = self.refresh().await else {
+            return;
+        };
+        let now = file_mtime(&self.path);
+        let mut warned = self
+            .warned_mtime
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *warned != now {
+            *warned = now;
+            tracing::warn!("keeping the API keys already loaded: {e}");
+        }
     }
 
     fn forget_verified(&self) {
@@ -109,7 +142,8 @@ impl ApiKeyStore {
     pub fn with_path(path: PathBuf) -> Self {
         Self {
             inner: Arc::new(RwLock::new(ApiKeysFile::default())),
-            loaded_mtime: Arc::new(std::sync::Mutex::new(None)),
+            loaded_mtime: Arc::default(),
+            warned_mtime: Arc::default(),
             verified: Arc::default(),
             path,
         }
@@ -156,7 +190,7 @@ impl ApiKeyStore {
             enabled: true,
         };
 
-        self.refresh().await;
+        self.refresh().await?;
         {
             let mut file = self.inner.write().await;
             file.keys.push(entry);
@@ -168,14 +202,14 @@ impl ApiKeyStore {
 
     /// List all API keys (without hashes)
     pub async fn list_keys(&self) -> Vec<ApiKeyEntry> {
-        self.refresh().await;
+        self.refresh_or_keep().await;
         let file = self.inner.read().await;
         file.keys.clone()
     }
 
     /// Revoke (disable) an API key by ID
     pub async fn revoke_key(&self, key_id: &str) -> anyhow::Result<bool> {
-        self.refresh().await;
+        self.refresh().await?;
         self.forget_verified();
         let mut file = self.inner.write().await;
         if let Some(entry) = file.keys.iter_mut().find(|k| k.id == key_id) {
@@ -190,7 +224,7 @@ impl ApiKeyStore {
 
     /// Delete an API key by ID
     pub async fn delete_key(&self, key_id: &str) -> anyhow::Result<bool> {
-        self.refresh().await;
+        self.refresh().await?;
         self.forget_verified();
         let mut file = self.inner.write().await;
         let before = file.keys.len();
@@ -210,7 +244,7 @@ impl ApiKeyStore {
         if !key.starts_with(API_KEY_PREFIX) {
             return None;
         }
-        self.refresh().await;
+        self.refresh_or_keep().await;
         let digest: [u8; 32] = {
             use sha2::Digest;
             sha2::Sha256::digest(key.as_bytes()).into()
@@ -271,10 +305,11 @@ impl ApiKeyStore {
         let toml = toml::to_string_pretty(&*file)?;
         drop(file);
 
-        if let Some(parent) = self.path.parent() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
-        tokio::fs::write(&self.path, toml).await?;
+        let path = self.path.clone();
+        tokio::task::spawn_blocking(move || {
+            peko_fs_persistence::atomic_write_private(&path, toml.as_bytes())
+        })
+        .await??;
         *self
             .loaded_mtime
             .lock()
@@ -424,6 +459,66 @@ mod tests {
             engine.verify_key(&key).await.is_none(),
             "revoked in the file"
         );
+    }
+
+    /// A file a hand edit broke is neither read as empty and written over,
+    /// nor does it stop the engine: it works again once repaired.
+    #[tokio::test]
+    async fn a_file_that_does_not_parse_is_kept_until_it_is_repaired() {
+        struct Paths(PathBuf);
+        impl RuntimePaths for Paths {
+            fn runtime_dir(&self) -> PathBuf {
+                self.0.clone()
+            }
+        }
+        let tmp = tempfile::TempDir::new().unwrap();
+        let path = tmp.path().join("api_keys.toml");
+        let (key, id) = ApiKeyStore::with_path(path.clone())
+            .create_key("svc".into(), vec![ApiKeyScope::Read])
+            .await
+            .unwrap();
+        let good = std::fs::read_to_string(&path).unwrap();
+        let broken = format!("x{good}\n]");
+        std::fs::write(&path, &broken).unwrap();
+
+        let store = ApiKeyStore::load(&Paths(tmp.path().to_path_buf())).unwrap();
+        assert!(store.verify_key(&key).await.is_none());
+        let refused = store.create_key("new".into(), vec![]).await.unwrap_err();
+        assert!(refused.to_string().contains("api_keys.toml"), "{refused}");
+        assert!(store.revoke_key(&id).await.is_err());
+        assert!(store.delete_key(&id).await.is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+
+        std::fs::write(&path, &good).unwrap();
+        assert!(store.verify_key(&key).await.is_some());
+        store.create_key("new".into(), vec![]).await.unwrap();
+        assert_eq!(store.list_keys().await.len(), 2);
+
+        // Broken while loaded: the loaded keys go on, changes are refused.
+        std::fs::write(&path, &broken).unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(2);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(store.verify_key(&key).await.is_some());
+        assert!(store.create_key("another".into(), vec![]).await.is_err());
+        assert_eq!(store.list_keys().await.len(), 2);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_keys_file_is_the_owners_alone() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let path = tmp.path().join("api_keys.toml");
+        let store = ApiKeyStore::with_path(path.clone());
+        store.create_key("svc".into(), vec![]).await.unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]

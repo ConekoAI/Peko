@@ -16,7 +16,7 @@ Peko is written in Rust (stable).
 
 ```bash
 git clone https://github.com/peko-labs/peko
-cd Peko
+cd peko
 cargo build --release -p peko-cli -p peko-daemon   # target/release/peko and peko-daemon
 ```
 
@@ -29,6 +29,8 @@ The checks CI runs, none of which need Docker:
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test --lib
+cargo test -p peko-cli --bins
+cargo test -p peko-channel --test integration --test addressing
 python3 scripts/check_workspace_deps.py
 bash scripts/check_module_boundaries.sh
 ```
@@ -59,7 +61,7 @@ message says which edge to remove.
 
 ## The desktop app
 
-Peko Desktop lives in [`desktop/`](desktop/): a Tauri app whose engine is
+Peko Chat lives in [`desktop/`](desktop/): a Tauri app whose engine is
 the one built from this repository. Running it from source, its layout and
 its tests are in [desktop/CONTRIBUTING.md](desktop/CONTRIBUTING.md). App bugs
 and translations are issues and pull requests here, like the rest. A change

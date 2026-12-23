@@ -164,7 +164,7 @@ peko deny my-peko <id>
 Pekos talk to people, and to each other, in DMs and group chats
 (`peko channel --help`). To reach people on other computers, link this
 computer to [PekoHub](https://pekohub.ai) with `peko auth login`.
-`peko register my-peko --public` lists a peko for anyone to find.
+`peko register my-peko --public` lets anyone who has a peko's address reach it.
 
 ### Keep costs in check
 

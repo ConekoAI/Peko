@@ -7,11 +7,8 @@
 //! iteration budget, one-shot banners) is rendered by
 //! [`PromptRenderer::render_runtime_context`] and appended by the loop
 //! as a user-role `<runtime-context>` message at the TAIL of the
-//! conversation. (The loop itself still lives in root
-//! at `src/engine/agentic_loop.rs`; this module lifted in Phase 9b.N.5b.4
-//! so the renderer can hold `Arc<dyn ToolFunnel>` instead of the concrete
-//! root `ToolingRuntime` type — the trait port keeps the renderer free of
-//! root-only `HookPoint` / `HookInput` types.)
+//! conversation. The renderer reaches tools through `Arc<dyn ToolFunnel>`,
+//! not core's `ToolingRuntime`.
 //!
 //! ## Design
 //!
@@ -36,7 +33,7 @@
 //!   a single misbehaving extension can't stall the loop. The `tools`
 //!   section is intentionally not dispatched — tool catalogs travel on
 //!   the wire as the `tools[]` JSON-schema array (see
-//!   `crate::agentic_loop::build_tool_definitions` and
+//!   `crate::tooling::ToolingSeam::list_tool_definitions` and
 //!   `list_tool_definitions_for` in
 //!   `peko_core::extensions::framework::core::registry`).
 //! - **`skills` / `roles` / `workflows` ride the tail.** These sections render
@@ -65,10 +62,6 @@
 //! replaced. The renderer is also the right place to add a "stale
 //! persisted system" warning later if telemetry warrants it.
 
-// `CapabilityChange` + `CapabilityChangeKind` are referenced only by
-// `#[cfg(test)]` blocks below, so `--lib` builds (no `--tests`) flag
-// them as unused. Allow explicitly to keep `--lib` clean.
-#[allow(unused_imports)]
 use super::context::{render_quota_tripped_section, IterationBudgetState, TurnPromptContext};
 use super::memory::HotKb;
 use super::placeholder::{replace_placeholders, Placeholder};
@@ -76,18 +69,6 @@ use crate::tooling::{PromptSectionRequest, ToolingSeam};
 use chrono::{Local, Utc};
 use std::collections::HashMap;
 use std::sync::Arc;
-
-/// Per-hook timeout budget. Two seconds is generous for the prompt-section
-/// hooks (they only need to format a Markdown body from in-memory state)
-/// and tight enough that a stuck handler cannot stall the agentic loop.
-///
-/// Phase 9b.2 lifted this constant to `peko-tools-core` (see
-/// `peko_tools_core::HOOK_TIMEOUT`) so the engine crate can use the
-/// same timeout value without taking a root-only dep on
-/// `agents::prompt`. The local re-export keeps the body of this file
-/// unchanged.
-#[allow(unused_imports)]
-pub(crate) use peko_tools_core::HOOK_TIMEOUT;
 
 /// Renders the system prompt for one iteration.
 ///
@@ -848,7 +829,7 @@ fn build_placeholder_values(
     );
 
     // Section placeholders (hook-driven). Tools are wire-only — see
-    // `crate::agentic_loop::build_tool_definitions`.
+    // `crate::tooling::ToolingSeam::list_tool_definitions`.
     values.insert(Placeholder::Skills, format_skills_section(skills));
     values.insert(Placeholder::Roles, format_roles_section(agents));
     values.insert(Placeholder::Runtime, format_runtime_section(ctx));

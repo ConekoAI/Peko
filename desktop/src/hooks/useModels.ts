@@ -6,7 +6,6 @@ import {
   modelUpdate,
   modelRemove,
   modelTest,
-  modelReload,
 } from "../lib/api";
 import type { ModelAddArgs, ModelUpdateArgs } from "../types";
 
@@ -71,22 +70,5 @@ export function useRemoveModel() {
 export function useTestModel() {
   return useMutation({
     mutationFn: (id: string) => modelTest(id),
-  });
-}
-
-/**
- * Reload the runtime's model catalog and vault from disk. On success
- * we refetch the model and credential lists.
- */
-export function useReloadModels() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => modelReload(),
-    onSuccess: async () => {
-      await Promise.all([
-        qc.refetchQueries({ queryKey: ["models"] }),
-        qc.refetchQueries({ queryKey: ["credentials"] }),
-      ]);
-    },
   });
 }

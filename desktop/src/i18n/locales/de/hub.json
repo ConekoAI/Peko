@@ -9,11 +9,8 @@
     "notSignedIn": "PekoHub · nicht angemeldet",
     "signInAgain": "Anmeldung neu starten",
     "signInWith": "Mit PekoHub anmelden",
-    "signOut": "Abmelden",
     "logOut": "Abmelden",
     "waiting": "Warten auf die Rückleitung von PekoHub… schließe die Anmeldung im Browser ab, um fortzufahren. Falls sich die Seite nicht geöffnet hat, starte neu.",
-    "connectFailed": "Angemeldet, aber dieser Computer konnte sich nicht mit PekoHub verbinden: {{error}}",
-    "unknownError": "unbekannter Fehler",
     "signInFailed": "Anmeldung fehlgeschlagen. Prüfe deinen Browser und versuch es erneut.",
     "useSignInPicture": "Mein Anmeldebild verwenden",
     "editProfile": "Profil bearbeiten"

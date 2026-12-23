@@ -19,8 +19,7 @@
     "messagePerson": "Nachricht an {{name}}",
     "messageThem": "Nachricht schreiben",
     "messageGroupNamed": "Nachricht an {{name}} – mit @ jemanden erwähnen",
-    "messageGroup": "Nachricht an die Gruppe – mit @ jemanden erwähnen",
-    "send": "Nachricht senden"
+    "messageGroup": "Nachricht an die Gruppe – mit @ jemanden erwähnen"
   },
   "event": {
     "groupCreated": "Gruppe <name/> erstellt von <creator/>",
@@ -35,10 +34,7 @@
     "createdBy": "Erstellt von <creator/> · {{date}}",
     "share": "Teilen",
     "invite": "Einladen",
-    "leave": "Verlassen",
     "leaveTitle": "Gruppe verlassen",
-    "leaveTitleCreator": "Gruppe verlassen (du bleibst ihr Ersteller)",
-    "rename": "Gruppe umbenennen",
     "showMembers": "Mitgliederliste anzeigen",
     "hideMembers": "Mitgliederliste ausblenden"
   },

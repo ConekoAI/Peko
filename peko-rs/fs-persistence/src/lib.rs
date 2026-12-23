@@ -1,25 +1,27 @@
-//! Append-only file persistence utilities used by `peko-session`,
-//! `peko-channel`, and `peko-plan`. Hosts `FileLock` /
-//! `append_bytes_durable` + the default timeout constants, and — since
-//! ADR-065 — `WorkspaceFileLock` for cross-agent same-file write
-//! serialization in agent workspaces.
+//! File persistence shared by the crates that keep state on disk.
 //!
-//! This crate replaces `src/common/persistence/` and
-//! `src/session/lock.rs` (the latter was a `pub use` shim). Nothing
-//! else in the workspace depends on it. Keeping it leaf-sized avoids
-//! pulling tool contracts in just for their path helpers —
-//! `default_workspace_lock_dir` mirrors
-//! `peko_tools_core::paths::default_data_dir` locally.
+//! - `append_bytes_durable`: append to a JSONL log and flush it.
+//! - `atomic_write` and its variants: replace a whole file.
+//! - `read_json_or_set_aside`: read a JSON state file without letting the
+//!   next write erase one that cannot be read.
+//! - `FileLock`: one writer at a time for an append-only store.
+//! - `WorkspaceFileLock` (ADR-065): one writer at a time for a file in an
+//!   agent's workspace.
 //!
-//! Phase 5 of the post-migration cleanup; ADR-065 added the workspace
-//! lock and removed the (dead + broken) `LockManager`.
+//! Leaf-sized on purpose: `default_workspace_lock_dir` mirrors
+//! `peko_tools_core::paths::default_data_dir` rather than pull tool
+//! contracts in.
 
+mod atomic;
 mod durable;
 mod file_lock;
 mod workspace_lock;
 
+pub use atomic::{
+    atomic_write, atomic_write_private, atomic_write_unsynced, read_json_or_set_aside,
+};
 pub use durable::append_bytes_durable;
-pub use file_lock::{FileLock, DEFAULT_LOCK_TIMEOUT_MS, DEFAULT_STALE_LOCK_MS};
+pub use file_lock::{FileLock, DEFAULT_STALE_LOCK_MS};
 pub use workspace_lock::{
     default_workspace_lock_dir, lock_file_path, WorkspaceFileLock,
     DEFAULT_WORKSPACE_LOCK_TIMEOUT_MS,

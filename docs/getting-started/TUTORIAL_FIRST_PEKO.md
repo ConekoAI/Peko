@@ -191,8 +191,11 @@ Snapshot inventory: DID did:key:z6MkpQGGPZVcjpB5jwRLC3YeLor2YDV2pVwtT1bKi4DBhjhT
   Executable files: 
 
   Roles:
-    - primary
+    - chair
+    - conversation
+    - group
     - root
+    - worker
 Imported peko 'my-peko' at ~/.peko/pekos/my-peko/peko.toml
 ```
 

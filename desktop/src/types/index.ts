@@ -1,19 +1,4 @@
 import type { ReactOp, Reaction } from "../lib/reactions";
-export interface RuntimeConnection {
-  id: string;
-  name: string;
-  connectionType: "local" | "remote";
-  status: "connected" | "disconnected" | "connecting" | "error";
-  ipcPath?: string;
-  pekohubUrl?: string;
-}
-
-export interface DaemonStatus {
-  running: boolean;
-  pid?: number;
-  uptime?: number;
-  version: string;
-}
 
 // ─── Engine (ADR-043) ─────────────────────────────────────────────
 //
@@ -21,16 +6,7 @@ export interface DaemonStatus {
 // `SidecarSupervisor`. EngineState is the canonical source of truth
 // for the engine lifecycle: Stopped / Starting / Running / Restarting
 // / Failed. Anything that needs to know if the engine is up should
-// poll this, not the legacy DaemonStatus shape (which is now a
-// projection from EngineState kept only for backwards compatibility).
-//
-// Diagnostics is the power-user bundle surfaced from Settings →
-// Daemon. It is intentionally verbose (PID, version parity, log
-// ring, restart count, ownership mode, etc.) and only renders when
-// the user has explicitly navigated to the diagnostics surface
-// (ADR-043 §adoption — engine status is invisible on the happy
-// path, so the diagnostics panel is opt-in by route, not by an
-// arm-and-reveal toggle).
+// poll this.
 
 export type EngineState =
   | { kind: "stopped" }
@@ -38,34 +14,6 @@ export type EngineState =
   | { kind: "running"; pid: number; version: string; uptime_secs: number }
   | { kind: "restarting"; attempt: number }
   | { kind: "failed"; message: string };
-
-export interface EngineDiagnostics {
-  state: EngineState;
-  pid: number | null;
-  version: string | null;
-  expected_version: string | null;
-  /** `true` when actual == expected, `false` when both present and
-   *  different, `null` when one side is unknown (engine still
-   *  starting). */
-  version_matches: boolean | null;
-  uptime_secs: number;
-  lockfile_path: string;
-  socket_path: string;
-  log_ring: string[];
-  restart_count: number;
-  last_error: string | null;
-  /** ADR-043 §adoption: `true` when the supervisor owns the engine
-   *  process (spawned a child sidecar), `false` when it adopted a
-   *  foreign daemon already on the IPC socket. The diagnostics
-   *  panel disables the Restart button on borrowed engines — they
-   *  are not the desktop's to restart. */
-  owns_process: boolean;
-  /** Launch mode of the running engine (`"sidecar"` or `"headless"`).
-   *  `null` when the supervisor owns the engine and hasn't learned
-   *  the mode yet, or when the foreign daemon is from a build that
-   *  doesn't report it. */
-  mode: string | null;
-}
 
 /** Which side has to move when the running runtime doesn't fit this app. */
 export type RuntimeFitReason = "older" | "newer" | "unknown";

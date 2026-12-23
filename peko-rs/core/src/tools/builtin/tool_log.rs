@@ -301,17 +301,18 @@ fn parse_time(text: &str, now: DateTime<Utc>) -> Result<DateTime<Utc>> {
     if let Ok(at) = DateTime::parse_from_rfc3339(text) {
         return Ok(at.with_timezone(&Utc));
     }
-    let (number, unit) = text.split_at(text.len().saturating_sub(1));
-    let amount: i64 = number
-        .parse()
-        .with_context(|| format!("'{text}' is neither RFC 3339 nor an age like 30m, 6h, 2d"))?;
+    let neither = || format!("'{text}' is neither RFC 3339 nor an age like 30m, 6h, 2d");
+    let mut number = text.chars();
+    let unit = number.next_back();
+    let amount: i64 = number.as_str().parse().with_context(neither)?;
     let age = match unit {
-        "m" => Duration::minutes(amount),
-        "h" => Duration::hours(amount),
-        "d" => Duration::days(amount),
-        _ => bail!("'{text}' is neither RFC 3339 nor an age like 30m, 6h, 2d"),
+        Some('m') => Duration::try_minutes(amount),
+        Some('h') => Duration::try_hours(amount),
+        Some('d') => Duration::try_days(amount),
+        _ => None,
     };
-    Ok(now - age)
+    age.and_then(|age| now.checked_sub_signed(age))
+        .with_context(neither)
 }
 
 /// The UTC day a `call_<uuidv7>` id was minted on.
@@ -576,7 +577,10 @@ mod tests {
             parse_time("1d", now).unwrap().date_naive().to_string(),
             "2026-10-13"
         );
-        assert!(parse_time("soon", now).is_err());
+        for bad in ["soon", "", "5", "5天", "99999999999999d", "999999999999d"] {
+            let error = parse_time(bad, now).unwrap_err().to_string();
+            assert!(error.contains("neither RFC 3339 nor an age"), "{error}");
+        }
         let id = call_id();
         assert_eq!(call_date(&id), Some(Utc::now().date_naive()));
         assert_eq!(call_date("call_nope"), None);

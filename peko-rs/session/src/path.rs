@@ -330,36 +330,6 @@ pub fn compute_path(metas: &[SessionMetadata], session_id: SessionId) -> String 
     format!("{SCHEME_PREFIX}/{}", segments.join("/"))
 }
 
-// ─── Branch slug derivation ────────────────────────────────────────
-
-/// Derive the slug for a branch of `source_id`: `<source-slug>-branch`,
-/// uniquified among the source's children as `<source-slug>-branch-2`,
-/// `-3`, … on conflict. The branch is a CHILD of its source (see
-/// `SessionManager::branch_session_by_id`), so siblings are the
-/// source's other children. `None` when the source has no slug or is
-/// missing from the slice.
-///
-/// The derived slug is truncated so the result always passes
-/// [`validate_slug`] even for a near-cap source slug.
-#[must_use]
-pub fn derive_branch_slug(metas: &[SessionMetadata], source_id: SessionId) -> Option<String> {
-    let source = metas.iter().find(|m| m.session_id == source_id)?;
-    let source_slug = source.slug.as_deref()?;
-    // Reserve room for "-branch" plus a "-NN" uniquifier suffix.
-    let prefix: String = source_slug.chars().take(MAX_SLUG_LEN - 10).collect();
-    let base = format!("{prefix}-branch");
-    if slug_conflict(metas, Some(source_id), &base, source_id).is_none() {
-        return Some(base);
-    }
-    for n in 2..100 {
-        let candidate = format!("{base}-{n}");
-        if slug_conflict(metas, Some(source_id), &candidate, source_id).is_none() {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
 // ─── LLM-facing reference resolution ───────────────────────────────
 
 /// Single entry point for session references. Three accepted forms:
@@ -652,52 +622,6 @@ mod tests {
             meta_at(b, Some(a), Some("b")),
         ];
         assert!(compute_path(&cyclic, a).starts_with("sess:/"));
-    }
-
-    // ─── derive_branch_slug ────────────────────────────────────────
-
-    #[test]
-    fn derive_branch_slug_uniquifies_on_sibling_conflict() {
-        let metas = tree();
-        let s_memory = metas[1].session_id;
-        let s_task = metas[2].session_id;
-        assert_eq!(
-            derive_branch_slug(&metas, s_memory),
-            Some("memory-branch".to_string())
-        );
-        // With existing branches, the next free one wins.
-        let s_b1 = SessionId::new();
-        let s_b2 = SessionId::new();
-        let mut metas = tree();
-        metas.push(meta_at(s_b1, Some(s_memory), Some("memory-branch")));
-        metas.push(meta_at(s_b2, Some(s_memory), Some("memory-branch-2")));
-        assert_eq!(
-            derive_branch_slug(&metas, s_memory),
-            Some("memory-branch-3".to_string())
-        );
-        // A same-named child of a DIFFERENT parent does not count.
-        let s_b3 = SessionId::new();
-        let mut metas = tree();
-        metas.push(meta_at(s_b3, Some(s_task), Some("memory-branch")));
-        assert_eq!(
-            derive_branch_slug(&metas, s_memory),
-            Some("memory-branch".to_string())
-        );
-        // No slug on the source → no derived slug.
-        let root = metas[0].session_id;
-        assert_eq!(derive_branch_slug(&metas, root), None);
-        let ghost = SessionId::new();
-        assert_eq!(derive_branch_slug(&metas, ghost), None);
-    }
-
-    #[test]
-    fn derive_branch_slug_stays_within_length_cap() {
-        let s = SessionId::new();
-        let long = "x".repeat(MAX_SLUG_LEN);
-        let metas = vec![meta_at(s, None, Some(&long))];
-        let derived = derive_branch_slug(&metas, s).unwrap();
-        validate_slug(&derived).unwrap();
-        assert!(derived.ends_with("-branch"), "{derived}");
     }
 
     // ─── resolve_reference ─────────────────────────────────────────

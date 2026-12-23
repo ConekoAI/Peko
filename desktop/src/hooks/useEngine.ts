@@ -42,8 +42,8 @@ export function useEngineStatus() {
 
 /**
  * Manual restart. The supervisor normally auto-restarts once on
- * unexpected exit; this hook is for the diagnostics panel where a
- * developer/support agent wants to recover from `Failed`.
+ * unexpected exit; this hook is for the engine failure card, to
+ * recover from `Failed`.
  */
 export function useEngineRestart() {
   const qc = useQueryClient();

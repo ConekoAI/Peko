@@ -181,7 +181,6 @@
     "stopping": "Wird gestoppt…",
     "stopHint": "Es stoppt nach dem aktuellen Schritt und behält, was es schon erledigt hat.",
     "empty": "Noch nichts. Die Schritte erscheinen hier während der Arbeit.",
-    "reportTitle": "Einrichtungsbericht",
     "hide": "Einrichtungsbericht ausblenden",
     "stepFailed": "Dieser Schritt ist fehlgeschlagen",
     "titleSteps": "{{name}} geht seine Einrichtungsschritte durch",

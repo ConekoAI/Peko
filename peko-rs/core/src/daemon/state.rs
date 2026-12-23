@@ -6,9 +6,7 @@
 use peko_channel::ChannelPort;
 use peko_subject::ActorRef;
 
-use crate::agents::lifecycle::LifecycleManager;
 use crate::async_exec::inbox::SessionInbox;
-use crate::common::services::{ConfigAuthority, ConfigAuthorityImpl};
 use crate::common::types::config::PekoConfig;
 use crate::engine::tool_runtime::ToolRuntime;
 use crate::principal::{
@@ -71,9 +69,6 @@ pub(crate) struct AppState {
     /// Observability hub for audit, metrics, and tracing
     observability: Arc<Observability>,
 
-    /// Agent configuration service (unified)
-    config_service: Arc<ConfigAuthorityImpl>,
-
     /// Shared LLM resolver. Re-read in place via
     /// `ModelCatalog::reload` after `peko model {add,remove}` so the
     /// long-running daemon observes CLI mutations without a restart.
@@ -121,9 +116,6 @@ pub(crate) struct AppState {
     /// slim daemon builds).
     peer_registry: Option<Arc<crate::principal::peer::PeerRegistry>>,
 
-    /// Lifecycle manager (tracks active executions only)
-    lifecycle: Arc<LifecycleManager>,
-
     /// Tool runtime for async task execution (ADR-020)
     pub tool_runtime: Arc<ToolRuntime>,
 
@@ -152,7 +144,7 @@ pub(crate) struct AppState {
     /// client.
     pub runtime_signing_key: Arc<ed25519_dalek::SigningKey>,
 
-    /// In-memory revocation set for invite tokens (PR #11). The
+    /// Revoked invite tokens, kept in `runtime/invite_revocations.json`. The
     /// dispatcher's `check_request_allowed` consults this set before
     /// falling back to the Exposure-based ACL. The verifying key for
     /// minting/verifying tokens is derived from `runtime_signing_key`
@@ -277,15 +269,9 @@ pub(crate) struct AppState {
 /// id. Looked up by the `PrincipalStop` IPC handler to cancel the
 /// run. See `src/ipc/server.rs` for the streaming handler and the
 /// `PrincipalStop` IPC handler.
-#[allow(dead_code)] // field-by-field — kept as public-ish surface for tests.
 pub(crate) struct StreamingRunHandle {
     /// Principal name — diagnostic only.
     pub principal_name: String,
-    /// Peer subject whose thread this run belongs to — diagnostic
-    /// only (cheap, `ActorRef` is small). `None` for channel-responder
-    /// turns, which may run in a session without a single peer (a
-    /// group channel's child).
-    pub peer: Option<peko_auth::ActorRef>,
     /// Cancellation token for soft-interrupt. Setting this signals
     /// the agentic loop to finish the current step and exit cleanly.
     /// Cloned into both the agentic loop and the IPC handler.
@@ -309,7 +295,6 @@ impl std::fmt::Debug for AppState {
             .field("port", &self.port)
             .field("host", &self.host)
             .field("config", &self.config)
-            .field("config_service", &"<ConfigAuthorityImpl>")
             .field("principal_manager", &"<PrincipalManager>")
             .field("tool_runtime", &"<ToolRuntime>")
             .field("inbox_registry", &"<InboxRegistry>")
@@ -333,14 +318,9 @@ struct AppStateInner {
 
 /// Snapshot of daemon configuration
 #[derive(Debug, Clone)]
-#[allow(dead_code)] // fields on this snapshot are read by tests and inline e2e harnesses; cargo build's pass doesn't see them.
 pub(crate) struct DaemonConfigSnapshot {
-    /// Data directory path
-    pub data_dir: PathBuf,
     /// Config directory path
     pub config_dir: PathBuf,
-    /// Log level
-    pub log_level: String,
     /// How this daemon was launched (CLI vs. sidecar). Reflected in the
     /// `mode` field of `ResponsePacket::Status` so peers (notably the
     /// desktop's SidecarSupervisor) can tell who owns the IPC socket.
@@ -349,16 +329,6 @@ pub(crate) struct DaemonConfigSnapshot {
     pub launch_mode: crate::daemon::LaunchMode,
 }
 
-// Several methods on `AppState` are kept as a deliberate public-ish
-// surface even though `cargo build` doesn't see any in-crate callers:
-// the daemon-side live wiring reaches every service through the
-// `host: SystemHandle` port trait (`src/daemon/host.rs`), so the
-// underlying `AppState` getter methods look unused to the dead-code
-// pass after F9 narrowed the struct to `pub(crate)`. They're real
-// API surface for tests, the `daemon::run` direct field access, and
-// the inline `tunnel_e2e` / `principal_send_offline` tests; future
-// dead-code consolidation can revisit.
-#[allow(dead_code)]
 impl AppState {
     /// Create new application state (async constructor for stateless components)
     pub async fn new(
@@ -385,6 +355,7 @@ impl AppState {
     }
 
     /// Create new application state with custom data directory
+    #[cfg(test)]
     pub async fn with_data_dir(
         workspace_path: impl Into<PathBuf>,
         host: impl Into<String>,
@@ -531,16 +502,9 @@ impl AppState {
         let runtime_signing_key = load_runtime_signing_key(&runtime_identity, &vault)?;
         let device_runtime_id = runtime_identity.runtime_did.clone();
         let peko_config = load_peko_config(&config_dir);
-        let invite_revocation_set = Arc::new(crate::tunnel::InviteRevocationSet::new());
-        // peko-channel cross-runtime PR-B commit 2: the concrete
-        // `TunnelChannelPort` field on `AppState` is populated during
-        // channel-port construction (line ~706). The variable holds
-        // `None` until then; the init arm at ~706 swaps it for
-        // `Some(...)` once the local store has been built. `commit
-        // 3` will also assign the `CrossRuntimeChannelCtx` into the
-        // wrapper.
-        #[allow(unused_assignments)]
-        let mut tunnel_channel_port: Option<Arc<crate::tunnel::TunnelChannelPort>> = None;
+        let invite_revocation_set = Arc::new(crate::tunnel::InviteRevocationSet::open(
+            path_resolver.runtime_dir().join("invite_revocations.json"),
+        ));
         let streaming_runs: Arc<std::sync::Mutex<HashMap<String, StreamingRunHandle>>> =
             Arc::new(std::sync::Mutex::new(HashMap::new()));
 
@@ -548,8 +512,6 @@ impl AppState {
         // runners were deleted; the runtime now expects every agent
         // on disk to already have `host_runtime_id` set (which the
         // principal creation path does at v3).
-
-        let config_service = Arc::new(ConfigAuthorityImpl::new(path_resolver.clone()));
 
         // v3: Build the `LlmResolver` here so every agent cold-start
         // goes through `LlmResolver::build` instead of the deprecated
@@ -588,14 +550,6 @@ impl AppState {
         }
         let resolver = Arc::new(resolver_builder);
 
-        // Sprint 9 Commit 4: `StatelessAgentService` retired. The
-        // chat-gateway adapter framework (its only production caller,
-        // deleted in Commit 3) is gone. The agent-session paradigm
-        // owns ingress now via `Principal::Manager::receive_streaming`,
-        // which routes through `PrincipalManager` directly — no
-        // separate principal-message service slot is needed.
-        let lifecycle = Arc::new(LifecycleManager::new());
-
         // Compose an isolated tooling runtime for each daemon/test state.
         // Its async router must share the inbox registry the engine drains.
         // WS3 (implicit session management, 2026-08-11): hoist the
@@ -608,14 +562,6 @@ impl AppState {
         let inbox_registry = Arc::new(InboxRegistry::new(Arc::new(
             || -> Arc<dyn peko_session::AsyncInboxLike> { Arc::new(SessionInbox::new()) },
         )));
-        // Install as the process-global default BEFORE the core wiring
-        // below, so components constructed outside this composition root
-        // — `BashTool`'s process-global background executor (P0-4),
-        // `AsyncExecutionRouter::new`'s default transport — resolve THIS
-        // registry via
-        // `shared_inbox_registry()` and their completions land in the
-        // inboxes the agentic loop drains. (P0-1, 2026-09-27)
-        crate::async_exec::executor::install_shared_inbox_registry(Arc::clone(&inbox_registry));
 
         let observability = Arc::new(Observability::with_audit_dir(
             "api",
@@ -643,7 +589,7 @@ impl AppState {
         // is built first so we can both register it with the tool
         // runtime and store it on `AppState` (line ~939) without
         // doubling up the adapter construction.
-        let channel_port: Arc<dyn peko_channel::ChannelPort> = {
+        let tunnel_channel_port = {
             // peko-channel cross-runtime PR-B commit 2: wrap the
             // local `ChannelStore` in a `TunnelChannelPort` so the
             // tunnel dispatcher's `handle_inbound_tunnel_channel_event`
@@ -667,10 +613,9 @@ impl AppState {
             // (called once the tunnel has been provisioned) fills it in
             // via `TunnelChannelPort::set_ctx` so `post` / `invite` can
             // fan out to remote members.
-            let tcp = crate::tunnel::TunnelChannelPort::new(store);
-            tunnel_channel_port = Some(Arc::new(tcp.clone()));
-            Arc::new(tcp) as Arc<dyn peko_channel::ChannelPort>
+            Arc::new(crate::tunnel::TunnelChannelPort::new(store))
         };
+        let channel_port: Arc<dyn peko_channel::ChannelPort> = tunnel_channel_port.clone();
         // Install the real port process-wide so a later
         // `PrincipalContext::core()` tool-bag re-registration resolves
         // the same adapter via `peko_channel::global_channel_port()`
@@ -772,8 +717,6 @@ impl AppState {
                     .map(|p| p.id.clone())
                     .collect::<Vec<_>>();
                 tunnel_channel_port
-                    .as_ref()
-                    .expect("channel port initialized")
                     .local()
                     .reconcile_actor_locality(&hosted)
                     .await?;
@@ -804,19 +747,11 @@ impl AppState {
                 });
             }
             // ADR-111 D5: routes for a person are checked against their list.
-            tunnel_channel_port
-                .as_ref()
-                .expect("channel port initialized")
-                .set_device_lists(manager.device_lists());
+            tunnel_channel_port.set_device_lists(manager.device_lists());
             // ADR-150 D3: forged forwards are logged at Security severity.
-            tunnel_channel_port
-                .as_ref()
-                .expect("channel port initialized")
-                .set_observability(Arc::clone(&observability));
+            tunnel_channel_port.set_observability(Arc::clone(&observability));
             // ADR-081 D3: the runtime's one local user, with its fixed key.
             if let Err(e) = tunnel_channel_port
-                .as_ref()
-                .expect("channel port initialized")
                 .local()
                 .ensure_local_user(&runtime_identity.runtime_did)
                 .await
@@ -824,13 +759,8 @@ impl AppState {
                 tracing::warn!("Could not record the local user's identity: {e}");
             }
             // ADR-124: the local user goes by their person's name.
-            if let Err(e) = crate::tunnel::people::name_local_user(
-                tunnel_channel_port
-                    .as_ref()
-                    .expect("channel port initialized")
-                    .local(),
-            )
-            .await
+            if let Err(e) =
+                crate::tunnel::people::name_local_user(tunnel_channel_port.local()).await
             {
                 tracing::warn!("Could not name the local user: {e}");
             }
@@ -891,11 +821,7 @@ impl AppState {
                 )),
                 caller_runtime_id: "local".into(),
                 principal_manager: Arc::clone(&principal_manager),
-                channel_port: Arc::clone(
-                    tunnel_channel_port
-                        .as_ref()
-                        .expect("channel port constructed above"),
-                ),
+                channel_port: Arc::clone(&tunnel_channel_port),
             }));
 
         // Daemon services are installed after their manager dependencies exist.
@@ -1087,7 +1013,6 @@ impl AppState {
             host,
             config,
             observability,
-            config_service,
             resolver,
             vault: Arc::clone(&vault),
             principal_manager,
@@ -1096,18 +1021,8 @@ impl AppState {
             // Runtime-tier; PR-3 may add a Shared-tier sibling adapter.
             channel_port: channel_port.clone(),
             channel_binding_supervisor,
-            // peko-channel cross-runtime PR-B commit 2: the concrete
-            // `TunnelChannelPort` accessor. Built by the
-            // channel_port construction block above (line ~706); the
-            // `unwrap_or_else` here turns the local `None` default
-            // into a panic if someone reorders the construction
-            // without populating `tunnel_channel_port` — fail loud,
-            // not silent.
-            tunnel_channel_port: tunnel_channel_port.clone().unwrap_or_else(|| {
-                panic!("tunnel_channel_port must be initialized before AppState build")
-            }),
+            tunnel_channel_port,
             peer_registry,
-            lifecycle,
             tool_runtime,
             run_token_registry,
             inbox_registry,
@@ -1267,12 +1182,6 @@ impl AppState {
         self.observability.clone()
     }
 
-    /// Get the agent configuration service
-    #[must_use]
-    pub fn config_service(&self) -> &Arc<ConfigAuthorityImpl> {
-        &self.config_service
-    }
-
     /// Get the principal manager
     #[must_use]
     pub fn principal_manager(&self) -> &Arc<PrincipalManager> {
@@ -1316,11 +1225,6 @@ impl AppState {
         })
     }
 
-    // Sprint 9 Commit 4: `principal_service()` getter retired along
-    // with `StatelessAgentService`. The chat-gateway adapter framework
-    // (its only caller) was deleted in Commit 3; ingress now flows
-    // through `principal_manager()` under the agent-session paradigm.
-
     /// Phase 4 (agent-session paradigm sprint): the channel
     /// passive-binding supervisor (subscriber lifespan + bound-session
     /// turn drivers). Cloned `Arc` — callers (`daemon::run`'s boot
@@ -1334,6 +1238,7 @@ impl AppState {
     /// F20: get the peer quota registry. `None` when the daemon
     /// failed to load peer state at startup (logged as a warning).
     #[must_use]
+    #[allow(dead_code)] // the quota handler reaches it through `QuotaHost`
     pub fn peer_registry(&self) -> Option<&Arc<crate::principal::peer::PeerRegistry>> {
         self.peer_registry.as_ref()
     }
@@ -1363,6 +1268,11 @@ impl AppState {
             .read()
             .ok()
             .and_then(|guard| guard.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_jwt_validator(&self, validator: peko_auth::jwt::JwtValidator) {
+        *self.jwt_validator.write().unwrap() = Some(validator);
     }
 
     /// Build the bridge-token validator for a loaded credential.
@@ -1438,17 +1348,6 @@ impl AppState {
     #[must_use]
     pub fn runtime_metadata(&self) -> &peko_identity::runtime_metadata::RuntimeMetadata {
         &self.runtime_metadata
-    }
-
-    /// Get the count of registered agents
-    pub async fn agent_count(&self) -> anyhow::Result<usize> {
-        let agents = self.config_service.list_all().await?;
-        Ok(agents.len())
-    }
-
-    /// Get the count of active executions
-    pub async fn active_execution_count(&self) -> usize {
-        self.lifecycle.active_count().await
     }
 
     /// Start the PekoHub tunnel as a background task.
@@ -1871,12 +1770,6 @@ impl AppState {
         Ok(())
     }
 
-    /// Check if the tunnel has been started (has a cancellation token)
-    pub async fn tunnel_started(&self) -> bool {
-        let tc = self.tunnel_cancel.read().await;
-        tc.is_some()
-    }
-
     /// Stop the PekoHub tunnel
     pub async fn stop_tunnel(&self) {
         let mut tc = self.tunnel_cancel.write().await;
@@ -1903,17 +1796,6 @@ impl AppState {
     pub async fn tunnel_dispatcher(&self) -> Option<crate::tunnel::TunnelDispatcher> {
         let dispatcher = self.tunnel_dispatcher.read().await;
         dispatcher.clone()
-    }
-
-    /// Get the running count of consecutive failed reconnect attempts.
-    /// Reset to 0 on each successful connect.
-    pub async fn tunnel_attempts(&self) -> u32 {
-        *self.tunnel_attempts.read().await
-    }
-
-    /// Get the last tunnel error message, if any.
-    pub async fn tunnel_last_error(&self) -> Option<String> {
-        self.tunnel_last_error.read().await.clone()
     }
 
     /// Compute a high-level `TunnelHealth` snapshot used by
@@ -1952,7 +1834,6 @@ impl AppState {
 /// High-level snapshot of PekoHub tunnel health, surfaced via
 /// `peko daemon status --json` (issue #8).
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // tunnel state surface — used by IPC handler serialisation, not reachable from cargo build's dead-code graph
 pub(crate) enum TunnelHealth {
     /// No PekoHub credentials on disk; tunnel is intentionally off.
     Disabled,
@@ -2146,9 +2027,7 @@ fn runtime_config_path(config_dir: &Path) -> PathBuf {
 impl Default for DaemonConfigSnapshot {
     fn default() -> Self {
         Self {
-            data_dir: PathBuf::from(".peko"),
             config_dir: PathBuf::from(".peko"),
-            log_level: "info".to_string(),
             launch_mode: crate::daemon::LaunchMode::default(),
         }
     }
@@ -2528,25 +2407,31 @@ impl crate::tunnel::TunnelHost for AppState {
             tracing::debug!(%principal_did, "peko approvals refused: not the peko's owner");
             return Vec::new();
         };
-        crate::principal::policy_gate::pending_requests_for_owner(
+        let mut approvals = Vec::new();
+        for r in crate::principal::policy_gate::pending_requests_for_owner(
             &self.principal_manager,
             &principal,
             Some(person),
         )
         .await
-        .iter()
-        .map(|r| crate::tunnel::PekoApproval {
-            id: r.id.clone(),
-            actor: r.call.stamp.actor.clone(),
-            actor_name: r.call.stamp.name.clone(),
-            trust: r.call.stamp.trust.as_str().to_string(),
-            summary: crate::principal::policy_gate::request_summary(r),
-            reason: r.reason.clone(),
-            created_at: r.created_at.to_rfc3339(),
-            expires_at: r.expires_at.to_rfc3339(),
-            kind: crate::principal::policy_gate::request_kind(r),
-        })
-        .collect()
+        {
+            approvals.push(crate::tunnel::PekoApproval {
+                id: r.id.clone(),
+                actor: r.call.stamp.actor.clone(),
+                actor_name: crate::principal::policy_gate::request_actor_name(
+                    &self.principal_manager,
+                    &r,
+                )
+                .await,
+                trust: r.call.stamp.trust.as_str().to_string(),
+                summary: crate::principal::policy_gate::request_summary(&r),
+                reason: r.reason.clone(),
+                created_at: r.created_at.to_rfc3339(),
+                expires_at: r.expires_at.to_rfc3339(),
+                kind: crate::principal::policy_gate::request_kind(&r),
+            });
+        }
+        approvals
     }
 
     async fn decide_peko_approval_for_owner(
@@ -4153,21 +4038,7 @@ impl crate::ipc::handlers::audit::AuditHost for AppState {
     }
 }
 
-/// F7 thirteenth narrow handle: the port the `credential` IPC domain
-/// handler uses. Trait lives in `ipc::handlers::credential`. Sync
-/// because reading the in-memory vault (`Vault::list_providers` +
-/// `Vault::get_provider_key`) is a pure in-memory operation — no
-/// CredentialHost implementation for the daemon. Translates between
-/// the generic vault API (`Vault::list_credentials`,
-/// `Vault::set_credential`, `Vault::delete_credential`) and the IPC
-/// wire types in `crate::ipc::packet`.
-///
-/// PR 3 / `feature/model-first-config` adds the catalog join used to
-/// populate `CredentialRow::is_referenced` / `referenced_by`, the
-/// `force` flag on `delete_credential`, and the `replace_on` flag on
-/// `set_credential`. The catalog is read through
-/// `peko_providers::catalog::ModelCatalog` — the same instance the
-/// resolver uses, so any mutation is reflected here without a reload.
+/// Signing in to a model plan, through the process-wide sign-in flows.
 #[async_trait::async_trait]
 impl crate::ipc::handlers::plan_sign_in::PlanSignInHost for AppState {
     async fn plan_sign_in_start(&self, name: &str) -> anyhow::Result<(String, String)> {
@@ -4189,6 +4060,10 @@ impl crate::ipc::handlers::plan_sign_in::PlanSignInHost for AppState {
     }
 }
 
+/// Translates between the generic vault API (`Vault::list_credentials`,
+/// `Vault::set_credential`, `Vault::delete_credential`) and the IPC wire
+/// types in `crate::ipc::packet`, joined with the model catalog the resolver
+/// uses for `CredentialRow::is_referenced` / `referenced_by`.
 #[async_trait::async_trait]
 impl crate::ipc::handlers::credential::CredentialHost for AppState {
     fn list_credentials(
@@ -4939,17 +4814,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_stateless_components() {
-        let state = create_test_state().await;
-
-        // Initially no agents registered
-        assert_eq!(state.agent_count().await.unwrap(), 0);
-
-        // Initially no active executions
-        assert_eq!(state.active_execution_count().await, 0);
-    }
-
-    #[tokio::test]
     async fn test_appstate_has_registered_tools() {
         let state = create_test_state().await;
 
@@ -5146,7 +5010,7 @@ mod tests {
         state.stop_tunnel().await;
 
         assert!(!state.is_degraded().await);
-        assert_eq!(state.tunnel_attempts().await, 0);
-        assert_eq!(state.tunnel_last_error().await, None);
+        assert_eq!(*state.tunnel_attempts.read().await, 0);
+        assert_eq!(*state.tunnel_last_error.read().await, None);
     }
 }

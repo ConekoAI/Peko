@@ -32,7 +32,7 @@ When your peko is acting for you, it works freely. When it is acting for someone
 
 During the invitation-only pilot, choose **Put online** beside an HTML or ZIP attachment in Peko Chat. Pick a new address or replace a page you own. Review the files before confirming. You can also ask your peko to publish a finished folder. It asks for approval each time.
 
-For a project with several files, zip the finished folder with `index.html` at its root. Send the ZIP in Chat. Keep the archive within 10 MiB for another computer. The recipient can choose **Preview locally** without publishing. Open only projects you trust. Choose **Single-page app** when the app handles its own routes.
+For a project with several files, zip the finished folder with `index.html` at its root. Send the ZIP in Chat. Keep the archive within 10 MiB for another computer. The recipient can choose **Preview locally** without publishing. Open only projects you trust. Tick **Use index.html for single-page app routes** when the app handles its own routes.
 
 Anyone with the link can open the page and copy its files, even when your computer is off. Leave out secrets and private work. The page runs in the visitor's browser. Buttons that send a message from Chat cannot reach your peko online.
 

@@ -1,6 +1,6 @@
 # Peko CLI Reference
 
-Generated from the CLI's own `--help` output by `scripts/gen_cli_reference.py` (peko 0.19.1). Regenerate it after changing any command; `peko <command> --help` shows the same text.
+Generated from the CLI's own `--help` output by `scripts/gen_cli_reference.py` (peko 0.19.2). Regenerate it after changing any command; `peko <command> --help` shows the same text.
 
 ## `peko`
 
@@ -756,13 +756,12 @@ Provider API key management (OS keychain backed)
 Usage: peko credential [OPTIONS] <COMMAND>
 
 Commands:
-  set      Store or overwrite a credential in the vault
-  get      Fetch a credential record (the secret material is never shown)
-  delete   Delete a credential by id
-  list     List credentials with optional filters
-  migrate  Migrate legacy provider keys from the OS keychain into the vault
-  login    Sign in to a service in the browser and store the sign-in
-  help     Print this message or the help of the given subcommand(s)
+  set     Store or overwrite a credential in the vault
+  get     Fetch a credential record (the secret material is never shown)
+  delete  Delete a credential by id
+  list    List credentials with optional filters
+  login   Sign in to a service in the browser and store the sign-in
+  help    Print this message or the help of the given subcommand(s)
 
 ```
 
@@ -825,17 +824,6 @@ Options:
       --namespace <NAMESPACE>    Filter by namespace
       --kind <KIND>              Filter by kind
       --include-system           Include runtime-owned credentials (identity, tunnel)
-```
-
-### `peko credential migrate`
-
-```text
-Migrate legacy provider keys from the OS keychain into the vault.
-
-Legacy per-provider OS keychain entries are no longer a supported secret source; the unified vault is the single source of truth.
-
-Usage: peko credential migrate [OPTIONS]
-
 ```
 
 ### `peko credential login`

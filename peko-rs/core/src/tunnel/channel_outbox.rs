@@ -270,26 +270,37 @@ impl ChannelOutbox {
             .collect()
     }
 
-    /// Record a send attempt.
-    pub(crate) async fn attempted(&self, seq: u64) {
+    /// Record a send attempt of `sent`. Nothing happens when it is no longer
+    /// here: a later entry can carry its `seq`, but never its `request_id`.
+    pub(crate) async fn attempted(&self, sent: &OutboxEntry) {
         let mut guard = self.state.lock().await;
         let entries = self.loaded(&mut guard).await;
-        if let Some(entry) = entries.get_mut(&seq) {
+        if let Some(entry) = entries
+            .get_mut(&sent.seq)
+            .filter(|e| e.request_id == sent.request_id)
+        {
             entry.attempts = entry.attempts.saturating_add(1);
             entry.last_attempt = Some(Utc::now());
-            let snapshot = entry.clone();
-            drop(guard);
-            if let Err(e) = self.write(&snapshot).await {
+            // Still under the lock: a receipt must not remove the file
+            // between here and the write, or the entry would be back after a
+            // restart.
+            if let Err(e) = self.write(entry).await {
                 warn!("channel outbox: could not record a send attempt: {e}");
             }
         }
     }
 
     /// Drop an entry that can never be sent (its envelope cannot be built).
-    pub(crate) async fn discard(&self, seq: u64) {
+    /// Like [`Self::attempted`], it touches no other entry with its `seq`.
+    pub(crate) async fn discard(&self, unsendable: &OutboxEntry) {
         let mut guard = self.state.lock().await;
-        if let Some(entry) = self.loaded(&mut guard).await.remove(&seq) {
-            let _ = tokio::fs::remove_file(self.file_for(&entry)).await;
+        let entries = self.loaded(&mut guard).await;
+        if entries
+            .get(&unsendable.seq)
+            .is_some_and(|e| e.request_id == unsendable.request_id)
+        {
+            entries.remove(&unsendable.seq);
+            let _ = tokio::fs::remove_file(self.file_for(unsendable)).await;
         }
     }
 
@@ -519,7 +530,15 @@ impl ReceivedLog {
                     })
                     .map(|line| line + "\n")
                     .collect();
-                let _ = tokio::fs::write(&self.path, kept).await;
+                let path = self.path.clone();
+                let written = tokio::task::spawn_blocking(move || {
+                    peko_fs_persistence::atomic_write(&path, kept.as_bytes())
+                })
+                .await
+                .unwrap_or_else(|e| Err(std::io::Error::other(e)));
+                if let Err(e) = written {
+                    warn!("channel delivery: could not prune the received log: {e}");
+                }
             }
             *guard = Some(seen);
         }
@@ -532,14 +551,14 @@ impl ReceivedLog {
         self.loaded(&mut guard).await.contains_key(request_id)
     }
 
-    /// Record `request_id` as applied.
+    /// Record `request_id` as applied. The line is written before the lock
+    /// is given up, so that loading never rewrites the file under it.
     pub(crate) async fn record(&self, request_id: &str) {
         let mut guard = self.seen.lock().await;
         let at = Utc::now();
-        self.loaded(&mut guard)
-            .await
-            .insert(request_id.to_string(), at);
-        drop(guard);
+        let seen = self.loaded(&mut guard).await;
+        seen.retain(|_, applied| *applied >= at - ChronoDuration::days(KEEP_FOR_DAYS));
+        seen.insert(request_id.to_string(), at);
         let line = match serde_json::to_string(&ReceivedLine {
             request_id: request_id.to_string(),
             at,
@@ -703,7 +722,7 @@ mod tests {
             .collect();
         assert_eq!(due, [first.request_id.clone(), second.request_id.clone()]);
 
-        reloaded.attempted(first.seq).await;
+        reloaded.attempted(&first).await;
         let due: Vec<u64> = reloaded
             .due(false)
             .await
@@ -733,6 +752,54 @@ mod tests {
             1,
             "confirmed entries are gone on disk"
         );
+    }
+
+    /// A receipt that arrives while the attempt is being recorded still
+    /// removes the entry for good.
+    #[tokio::test]
+    async fn an_entry_confirmed_during_an_attempt_stays_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("outbox");
+        let outbox = ChannelOutbox::new(path.clone());
+        for _ in 0..20 {
+            let entry = outbox.enqueue("did:key:r1", posted("msg_1")).await.unwrap();
+            // The attempt runs first and is still writing when the receipt
+            // comes.
+            tokio::join!(
+                outbox.attempted(&entry),
+                outbox.confirm("did:key:r1", std::slice::from_ref(&entry.request_id)),
+            );
+            assert!(ChannelOutbox::new(path.clone()).due(true).await.is_empty());
+        }
+    }
+
+    /// Once the outbox is empty a new entry takes the first sequence
+    /// number again. A send of the confirmed entry that finishes late must
+    /// neither back off nor drop the new one.
+    #[tokio::test]
+    async fn a_late_attempt_or_discard_leaves_the_next_entry_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("outbox");
+        let outbox = ChannelOutbox::new(path.clone());
+        let old = outbox.enqueue("did:key:r1", posted("msg_1")).await.unwrap();
+        outbox
+            .confirm("did:key:r1", std::slice::from_ref(&old.request_id))
+            .await;
+        let new = outbox.enqueue("did:key:r1", posted("msg_2")).await.unwrap();
+        assert_eq!(old.seq, new.seq);
+
+        outbox.attempted(&old).await;
+        let due = outbox.due(false).await;
+        assert_eq!(due.len(), 1, "the new entry is still due");
+        assert_eq!(due[0].request_id, new.request_id);
+        assert_eq!(due[0].attempts, 0);
+
+        outbox.discard(&old).await;
+        assert!(outbox.pending_msg("msg_2").await);
+        assert_eq!(ChannelOutbox::new(path.clone()).due(true).await.len(), 1);
+
+        outbox.discard(&new).await;
+        assert!(ChannelOutbox::new(path).due(true).await.is_empty());
     }
 
     #[tokio::test]
@@ -787,5 +854,36 @@ mod tests {
         log.record("req-1").await;
         assert!(log.contains("req-1").await);
         assert!(ReceivedLog::new(path).contains("req-1").await);
+    }
+
+    /// Rows older than the outbox keeps an envelope are dropped: from the
+    /// file on load, from memory as new ones are recorded.
+    #[tokio::test]
+    async fn the_received_log_forgets_what_can_no_longer_be_resent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("received.jsonl");
+        let old = Utc::now() - ChronoDuration::days(KEEP_FOR_DAYS + 1);
+        let row = |id: &str, at| {
+            serde_json::to_string(&ReceivedLine {
+                request_id: id.into(),
+                at,
+            })
+            .unwrap()
+        };
+        let text = format!("{}\n{}\n", row("req-old", old), row("req-1", Utc::now()));
+        std::fs::write(&path, text).unwrap();
+        let log = ReceivedLog::new(path.clone());
+        assert!(!log.contains("req-old").await);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("req-old"));
+
+        log.seen
+            .lock()
+            .await
+            .as_mut()
+            .unwrap()
+            .insert("req-aged".into(), old);
+        log.record("req-2").await;
+        assert!(!log.contains("req-aged").await);
+        assert!(log.contains("req-1").await && log.contains("req-2").await);
     }
 }

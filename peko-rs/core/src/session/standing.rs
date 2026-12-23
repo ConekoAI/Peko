@@ -10,8 +10,8 @@
 //! `standing_child_declared` `System` event recording the declared
 //! `subagent_type`/`description`, and the Agent tool's attach-by-name
 //! path (`SubagentExecutor`) still recovers that default on resume.
-//! `record_declared_child` is no longer called by production code; it
-//! remains for tests exercising the legacy read path.
+//! `record_declared_child` writes such a record for the tests of that
+//! read path.
 //!
 //! A standing child is a session that was created from a `[children]`
 //! entry in `peko.toml`: `trigger == "spawn"`, `standing == true`,
@@ -26,8 +26,7 @@
 
 use std::path::Path;
 
-use anyhow::Result;
-use peko_session::{EventEnvelope, SessionEvent, SessionStorage, SystemEvent};
+use peko_session::{SessionEvent, SessionStorage};
 
 /// System event name recorded in a standing child's JSONL at creation.
 /// Carries the `[children]` declaration so a later resume/attach can
@@ -39,15 +38,16 @@ pub const STANDING_CHILD_DECLARED_EVENT: &str = "standing_child_declared";
 /// flags (`standing`, `slug`, `trigger`); this event exists so the
 /// declared `subagent_type`/`description` are recoverable from the
 /// session alone.
+#[cfg(test)]
 pub async fn record_declared_child(
     sessions_dir: &Path,
     session_id: &str,
     name: &str,
     subagent_type: &str,
     description: Option<&str>,
-) -> Result<()> {
-    let event = SessionEvent::System(SystemEvent {
-        envelope: EventEnvelope {
+) -> anyhow::Result<()> {
+    let event = SessionEvent::System(peko_session::SystemEvent {
+        envelope: peko_session::EventEnvelope {
             id: format!("evt_{}", uuid::Uuid::new_v4().simple()),
             ts: chrono::Utc::now(),
         },

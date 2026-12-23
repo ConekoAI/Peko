@@ -193,8 +193,8 @@ Execute shell commands, synchronously or in the background.
 
 **Owner runs only (ADR-078 D6, amended 2026-11-02).** The shell runs as the OS
 user, so no path rule can hold it: a run acting for anyone else would read every
-conversation the runtime keeps. The floor refuses it to trusted and untrusted
-peers alike and leaves it out of their wire catalog.
+conversation the runtime keeps. The floor refuses it to everyone else and
+leaves it out of their wire catalog.
 
 [Implementation](../../peko-rs/core/src/tools/builtin/bash.rs)
 
@@ -472,7 +472,7 @@ A principal manages its groups (ADR-082, ADR-092) and the role it runs in each c
 | `create` | `name`; optional `slug`, `members` | Creates a group (`group:<slug>`, else `chan_*`) with the caller as creator and first member, provisions its group session and binding (`wake: mention`), adds the owner when the run acts for them (a group made for the owner has them in it), and invites each member as `invite` does. Returns `channel` and the `invited` addresses. |
 | `invite` | `channel`, `actor` | The peko that owns a group adds its owner or a known contact. A shared group records the addition on its signed roster. |
 | `leave` | `channel` | Removes the caller from a group and deletes its binding; the session stays as history. |
-| `wake` | `channel`, `policy` | Sets the caller's policy on a group: `human` (every human root post starts a turn), `mention` (only `@<name>`, the default), or `off`. A person's reply never starts a turn; another peko's post does under `human` and `mention` when it mentions the caller, adds an item for it, or replies to one of its posts (ADR-120). |
+| `wake` | `channel`, `policy` | Sets the caller's policy on a group: `mention` (a post that addresses the caller starts a turn, whoever wrote it: a mention, a reply to one of its posts, or a board item for it; the default), `human` (so does a person's post that addresses no one; the owner's decision), or `off` (ADR-120, ADR-128). |
 | `role` | `channel`; optional `role` | Sets the role (a `RoleCatalog` id) the caller's turns run in a DM or group; omitting `role` returns it to the default role (`routing.peer_agent`, else `group` in a group, else `conversation`). Refuses a role the principal does not have. |
 | `remove` | `channel`, `actor` | The group's owner takes a member out of the group (ADR-133 D11). The owner is never removed, and the caller leaves rather than removing itself. It is a `remove` link on the group's roster chain, signed on any computer of the caller's; every member's computer and the removed member's own are handed it, and the removed member's copy keeps what it had and gets nothing new (ADR-150 D2). It does not stop them (see `Access` `stop`). Returns `removed` (the address). |
 | `board` | `channel`, `op`; per op `title` / `for` (add), `item` (claim, update, release, drop), `state` / `note` (update), `check_at` (claim, update) | Changes the group's board (ADR-101) by posting the change in the group; the runtime writes the post's readable line. `add` makes an item (`for` asks a member, by address or name, and wakes it like a mention); `claim` takes one for the caller (refused while someone else holds it); `update` moves one the caller holds or added (the group's owner may too) to `doing` / `blocked` / `done` with a `note`; `release` lets go; `drop` removes one the caller added. `check_at` (10 minutes to 30 days ahead) brings an item the caller holds back to it once; `blocked` without one gets 24 hours. Returns the item with its short `id` and a `note`; an `add` or `claim` also returns `similar`, the open items whose titles look like the same work (they share at least half the longer title's words). Groups only; open to any run that may post there. |
@@ -844,7 +844,7 @@ Run a saved Python workflow from the principal’s workflows directory.
 | `timeout_ms` | integer | no | — |
 | `input` | any | no | — |
 
-The script's environment says whom the run is for, from the run's stamp and never from its arguments: `PEKO_ACTING_FOR` (`user:local`, `visitor:local:<id>`, …) and `PEKO_ACTING_FOR_TRUST` (`owner` or `untrusted`); `peko_workflow.acting_for()` and `acting_for_trust()` read them. A script that serves one person keys on these, not on `args` or `input`. `input` is written to the script's stdin (an object as JSON, a string as is), so a peko can try a hook's workflow on a sample payload (ADR-143 D12). The engine writes its bundled `peko_workflow` library to `<config>/runtime/python` and puts that first on the script's `PYTHONPATH`, so `from peko_workflow import tools; tools.call("ModelCall", …)` works without installing anything. path must resolve to a .py file inside workflows/. timeout_ms is optional; omitted or zero means no limit. The run token is revoked when the run ends. The process receives runtime identity and can call tools through the workflow SDK. Nesting depth is injected internally from the run token and is absent from the public schema.
+The script's environment says whom the run is for, from the run's stamp and never from its arguments: `PEKO_ACTING_FOR` (`user:local`, `visitor:local:<id>`, …) and `PEKO_ACTING_FOR_TRUST` (`owner` or `untrusted`); `peko_workflow.acting_for()` and `acting_for_trust()` read them. A script that serves one person keys on these, not on `args` or `input`. `input` is written to the script's stdin (an object as JSON, a string as is), so a peko can try a hook's workflow on a sample payload (ADR-143 D12). The engine writes its bundled `peko_workflow` library to `<config>/runtime/python` and puts that first on the script's `PYTHONPATH`, so `from peko_workflow import tools; tools.call("ModelCall", …)` works without installing anything. `tools.call` waits as long as the tool takes; `_timeout` (seconds) limits one call, after which it raises `DaemonError` while the tool may still finish. It raises `DaemonError` too when the engine stops or restarts during the call. On Windows a script cannot call tools yet: `tools.call` raises an error that says so. path must resolve to a .py file inside workflows/. timeout_ms is optional; omitted or zero means no limit. The run token is revoked when the run ends. The process receives runtime identity and can call tools through the workflow SDK. Nesting depth is injected internally from the run token and is absent from the public schema.
 
 ## Session todos
 
@@ -911,8 +911,7 @@ Open plans also reach every owner run without a call: the `## Open plans` tail s
 **Owner runs only (ADR-078).** Plans are the principal's internal work and
 carry no compartment: every action reaches every plan the principal holds. The
 trust floor (`security::floor::OWNER_ONLY_TOOLS`) therefore refuses `Plan` to
-any run not acting for the owner — trusted and untrusted peers alike, including
-their standing children, group `@mention` turns, cron jobs they created, and
+any run not acting for the owner — including peers' standing children, group `@mention` turns, cron jobs they created, and
 subagents spawned from those runs — and leaves it out of their wire catalog. The
 refusal is a `floor_denied` ledger outcome, decided before policy review. An
 owner run in a mixed group is capped below owner and loses `Plan` too. Non-owner

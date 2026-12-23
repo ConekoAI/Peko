@@ -101,28 +101,17 @@ pub struct AgenticLoop {
     /// loop reads. The trait impl lives at
     /// `src/engine/agent_view_compat.rs` (orphan-rule-friendly).
     pub agent: Arc<dyn AgentView>,
-    /// Phase 9b.N.5b.9: switched from `Arc<crate::providers::Provider>`
-    /// to `Arc<dyn ProviderView>` so the loop holds the trait-object
-    /// surface the engine crate owns (the concrete `Provider` impl
-    /// remains root-only until a future `peko-providers` phase).
-    /// `ProviderView` impl at `src/engine/provider_view_compat.rs`
-    /// wraps the same `Provider`; callers passing the concrete root
-    /// type get an implicit `Unsize<Arc<dyn ProviderView>>` coercion.
+    /// The model provider, behind the trait so tests can supply their own.
     provider: Arc<dyn ProviderView>,
-    /// Phase 9b.N.5b.7: factory that builds a fresh `Box<dyn CompactorBackend>`
-    /// for every `run_inner_with_meter` invocation. Replaces the line-892
-    /// direct construction of `crate::session::compaction::background::BackgroundCompactor::new(...)`.
-    /// The factory trait lives at
-    /// `peko_session::compaction::factory`; the root impl captures the
-    /// inner `Arc<Provider>` at factory construction time. Default value
-    /// is built inside `new` from the concrete `Provider` parameter via
-    /// `BackgroundCompactorFactoryAdapter`.
+    /// Builds a fresh `Box<dyn CompactorBackend>` for every
+    /// `run_inner_with_meter` invocation. The usual one is
+    /// `peko_session::compaction::BackgroundCompactorFactoryAdapter`.
     compactor_factory: Arc<dyn BackgroundCompactorFactory>,
     system_prompt: String,
     /// Host tool execution, prompt sections, and lifecycle/bookkeeping ports.
     pub tooling: Arc<dyn ToolingSeam>,
     /// Spawning principal's runtime id. Always present for a loop constructed
-    /// from an `Agent`. Propagated to `HookInput::ToolCall::principal_id` so
+    /// from an `Agent`. Passed with every tool call so
     /// extension-scoped tools such as `Skill` can resolve per-principal state
     /// via the `ExtensionStateRegistry` at handle time.
     agent_principal_id: String,
@@ -188,7 +177,7 @@ pub struct AgenticLoop {
     resolved_model_id: String,
     /// F23: cache-stable system-prompt prefix. Rendered once at session
     /// start and re-rendered on profile mutation. Tool catalogs are
-    /// wire-only (see `build_tool_definitions`) so the prefix no
+    /// wire-only (see `ToolingSeam::list_tool_definitions`) so the prefix no
     /// longer references tool-table contents; the signature hash
     /// previously used to detect tool-table changes was dropped in
     /// F36. The `Arc<String>` lets the loop hand the same heap
@@ -335,8 +324,7 @@ impl AgenticLoop {
             compaction_config,
             force_compact: false,
             last_quota_tripped: std::sync::Mutex::new(false),
-            // Phase 4: opt-in audit sink. Callers (root's
-            // `Agent::new_with_shared_executor`) attach via
+            // Opt-in audit sink. Callers attach one via
             // `with_audit_sink` after `new` so the engine stays
             // decoupled from `peko-observability`.
             audit_sink: None,
@@ -417,10 +405,10 @@ impl AgenticLoop {
         self
     }
 
-    /// Phase 4 (`feature/multi-model-subagents`): bind an audit
+    /// Bind an audit
     /// sink. The loop emits one `model.selected` audit event per
     /// successful LLM call. `first_use_lookup` lets the caller
-    /// (root's `Agent::new_with_shared_executor`) project the
+    /// (core's `principal/agent_runner.rs`) project the
     /// principal's `seen_models` set into a closure so the engine
     /// stays decoupled from `peko-principal`. When `None`, the
     /// loop skips the lookup and emits at `Info` severity.
@@ -952,6 +940,7 @@ impl AgenticLoop {
         let mut iteration = 0;
         let mut total_usage = TokenUsage::default();
         let mut output_limit_recoveries = 0;
+        let mut unreadable_call_replies = 0;
 
         // Change-detection state for the tail runtime-context message
         // (see the injection site inside the loop). A section is
@@ -986,12 +975,7 @@ impl AgenticLoop {
         } else {
             FALLBACK_CONTEXT_WINDOW_TOKENS
         };
-        // Phase 9b.N.5b.7: route the line-892 construction through the
-        // `BackgroundCompactorFactory` port instead of naming
-        // `crate::session::compaction::background::BackgroundCompactor` directly.
-        // The default factory (built inside `new`) captures the inner
-        // `Arc<Provider>` and rebuilds a fresh `BackgroundCompactor`
-        // here with the loop's stored meters.
+        // A fresh compactor for this run, charged to the loop's meter.
         let compactor_backend = self.compactor_factory.build(Arc::clone(&self.quota_meter));
         // Compaction config comes from the loop's
         // stored field (loaded by root at construction time and passed
@@ -1767,6 +1751,18 @@ impl AgenticLoop {
                                     };
                                     match reissued {
                                         Ok(new_stream) => {
+                                            // The new attempt answers from
+                                            // the start, so nothing of the
+                                            // broken one is kept but its
+                                            // usage, which was spent.
+                                            orchestrator = StreamOrchestrator::new(
+                                                &run_id,
+                                                streaming_config.clone(),
+                                            );
+                                            accumulated_text.clear();
+                                            thinking_text.clear();
+                                            tool_calls.clear();
+                                            stop_reason = StopReason::Stop;
                                             stream = new_stream;
                                             continue 'inner_stream;
                                         }
@@ -1838,6 +1834,7 @@ impl AgenticLoop {
             // Handle tool calls
             if !tool_calls.is_empty() {
                 info!("Processing {} tool calls from stream", tool_calls.len());
+                unreadable_call_replies = 0;
 
                 // Build assistant message with tool calls
                 let mut assistant_content: Vec<ContentBlock> = Vec::new();
@@ -2018,7 +2015,7 @@ impl AgenticLoop {
                 // the top of the loop, so the two triggers stay
                 // consistent by construction.
                 let mid_turn_estimated =
-                    crate::compaction_driver::estimate_context_tokens_for_agentic(&messages).tokens;
+                    peko_session::compaction::Compactor::estimate_context_tokens(&messages).tokens;
                 if peko_session::compaction::should_auto_compact(
                     mid_turn_estimated,
                     compaction_driver.context_window(),
@@ -2057,7 +2054,9 @@ impl AgenticLoop {
                 continue;
             }
 
-            if stop_reason == StopReason::Length {
+            // A reply that ends in a tool call but carries none had a call
+            // whose arguments could not be read.
+            if matches!(stop_reason, StopReason::Length | StopReason::ToolUse) {
                 // Preserve the partial answer and billed usage, but do not
                 // announce it as a successful final answer.
                 session
@@ -2066,6 +2065,17 @@ impl AgenticLoop {
                 if !accumulated_text.is_empty() {
                     messages
                         .push(LlmMessage::assistant(accumulated_text).with_usage(iteration_usage));
+                }
+                if stop_reason == StopReason::ToolUse {
+                    self.recover_unreadable_call(
+                        &mut unreadable_call_replies,
+                        &mut messages,
+                        session,
+                        &run_id,
+                        &on_event,
+                    )
+                    .await?;
+                    continue;
                 }
                 self.recover_output_limit(
                     &mut output_limit_recoveries,
@@ -2211,28 +2221,39 @@ impl AgenticLoop {
         Ok(())
     }
 
-    /// Build tool definitions dynamically from `ToolingRuntime` (ADR-019 Phase 2)
-    ///
-    /// This queries the unified tool registry for currently enabled tools,
-    /// allowing tool changes to take effect without session restart.
-    /// ADR-066 P2 removed the capability-grant filter — presence in the
-    /// registry is visibility.
-    ///
-    pub async fn build_tool_definitions(&self) -> Vec<ToolDefinition> {
-        let principal_id = peko_subject::PrincipalId(self.agent_principal_id.clone());
-        let defs = self
-            .tooling
-            .list_tool_definitions(&principal_id, self.agent.acting_for())
-            .await
-            .definitions;
-
-        info!(
-            "Dynamically built {} tool definitions from ToolingRuntime: {:?}",
-            defs.len(),
-            defs.iter().map(|d| &d.name).collect::<Vec<_>>()
+    /// Tell the model its tool call could not be read, so it can make it
+    /// again; a model that keeps failing in a row ends the run.
+    async fn recover_unreadable_call(
+        &self,
+        replies: &mut usize,
+        messages: &mut Vec<LlmMessage>,
+        session: &dyn SessionView,
+        run_id: &str,
+        on_event: &(dyn Fn(AgenticEvent) + Send + Sync),
+    ) -> Result<()> {
+        const MAX_RECOVERIES: usize = 2;
+        *replies += 1;
+        if *replies > MAX_RECOVERIES {
+            let error = crate::AgenticError::UnreadableToolCalls { attempts: *replies };
+            on_event(AgenticEvent::Lifecycle {
+                run_id: run_id.to_string(),
+                phase: LifecyclePhase::Error,
+                error: Some(error.to_string()),
+            });
+            return Err(error.into());
+        }
+        let notice = format!(
+            "<tool-call-recovery attempt=\"{replies}/{MAX_RECOVERIES}\">\n\
+             Your last reply ended in a tool call whose arguments were not valid JSON, so no \
+             tool ran. Make the call again with complete, valid JSON arguments, or answer \
+             without it.\n\
+             </tool-call-recovery>"
         );
-
-        defs
+        session
+            .add_user_with_source(notice.clone(), peko_session::events::MessageSource::Hook)
+            .await?;
+        messages.push(LlmMessage::user(notice));
+        Ok(())
     }
 
     /// Workspace: the principal's workspace is the canonical answer
@@ -2583,110 +2604,6 @@ impl AgenticLoop {
     #[must_use]
     pub fn resolved_model_id(&self) -> &str {
         &self.resolved_model_id
-    }
-
-    /// Run the agent with streaming support
-    ///
-    /// This method uses `stream_with_tools()` to get real-time token-by-token
-    /// delivery from the provider. Events are emitted as they arrive.
-    ///
-    /// # Arguments
-    ///
-    /// * `user_text` - The user prompt; persisted verbatim as the user message
-    /// * `pre_user_messages` - Ephemeral LLM-only turns inserted before the user turn
-    /// * `on_event` - Callback for agentic events (called for each streaming event)
-    /// * `session` - Session for context storage
-    /// * `history` - Optional message history to resume from
-    /// * `streaming_config` - Configuration for the streaming orchestrator
-    ///
-    /// # Example
-    ///
-    /// ```rust,ignore
-    /// let result = agentic_loop
-    ///     .run_streaming(
-    ///         "What's the weather?",
-    ///         Vec::new(),
-    ///         |event| println!("{:?}", event),
-    ///         session,
-    ///         None,
-    ///         OrchestratorConfig::live(),
-    ///     )
-    ///     .await?;
-    /// ```
-    pub async fn run_streaming(
-        &self,
-        user_text: &str,
-        pre_user_messages: Vec<LlmMessage>,
-        on_event: impl Fn(AgenticEvent) + Send + Sync + 'static,
-        session: &dyn SessionView,
-        history: Option<Vec<LlmMessage>>,
-        streaming_config: OrchestratorConfig,
-    ) -> Result<AgenticResult> {
-        let run_id = format!("run_{}", chrono::Utc::now().timestamp_millis());
-
-        info!(
-            "Starting v4 streaming agentic loop for agent: {} (run_id: {})",
-            self.agent.name(),
-            run_id
-        );
-
-        // Phase 1: placeholder system message; overwritten by the
-        // renderer on iteration 1. The legacy `add_system` JSONL
-        // persistence path is gone.
-        // Repair loaded history before use: concurrent writers (cron,
-        // steering) can leave orphan tool_results / unpaired tool_calls
-        // / consecutive same-role runs in the JSONL, which providers
-        // reject with 400s — bricking the session (2026-08-07 field
-        // test, finding N1). Storage stays faithful; repair is
-        // consumption-side only and idempotent.
-        let mut messages = if let Some(h) = history.map(peko_message::repair::repair_history) {
-            info!("Loaded {} messages from history", h.len());
-            // Check if history already has a system message at the start.
-            // A compaction-boundary summary (System role) is not the
-            // prompt slot — see `history_has_prompt_slot`.
-            let has_system = history_has_prompt_slot(&h);
-            if has_system {
-                h
-            } else {
-                let mut msgs = vec![LlmMessage {
-                    role: MessageRole::System,
-                    content: vec![ContentBlock::Text {
-                        text: format!("You are {}.", self.agent.name()),
-                    }],
-                    ..Default::default()
-                }];
-                msgs.extend(h);
-                msgs
-            }
-        } else {
-            vec![LlmMessage {
-                role: MessageRole::System,
-                content: vec![ContentBlock::Text {
-                    text: format!("You are {}.", self.agent.name()),
-                }],
-                ..Default::default()
-            }]
-        };
-
-        // Append ephemeral LLM-only context turns (e.g. recalled prior-session
-        // summaries) before the new user turn. These are intentionally not
-        // persisted; only the raw `user_text` is stored in the session JSONL.
-        messages.extend(pre_user_messages);
-
-        // ADR-078: incoming text may not impersonate runtime blocks.
-        let user_text = peko_tools_core::neutralize_runtime_tags(user_text);
-        let user_text = user_text.as_str();
-
-        // Add user message
-        messages.push(LlmMessage::user(user_text.to_string()));
-
-        // Persist only the raw user text, never the composed LLM prompt.
-        // Phase 9b.N.5b.9b: route through `SessionView::add_user`.
-        session.add_user(user_text.to_string()).await?;
-
-        // Run the streaming loop
-        self.run_inner(messages, session, on_event, run_id, streaming_config)
-            .await
     }
 }
 

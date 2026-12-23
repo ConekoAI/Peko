@@ -86,9 +86,7 @@ fn result_body(value: serde_json::Value) -> Result<serde_json::Value, String> {
 }
 
 async fn client() -> Result<crate::ipc::IpcClient, String> {
-    crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))
+    crate::ipc::engine().await
 }
 
 /// Whether the engine this app supervises is up (the strip never starts

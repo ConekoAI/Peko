@@ -261,8 +261,7 @@ impl Client {
                     headers: headers.into_iter().collect(),
                     ..Default::default()
                 };
-                let transport =
-                    SseTransport::connect_with_auth(endpoint, auth, None, "legacy").await?;
+                let transport = SseTransport::connect_with_auth(endpoint, auth).await?;
                 transport.require_message_endpoint().await?;
                 let mut client = McpClient::with_capabilities(
                     Box::new(transport),
@@ -293,7 +292,13 @@ impl Client {
 
     pub fn is_closed(&self) -> bool {
         self.cancellation.is_cancelled()
-            || matches!(&self.connection,Connection::Sdk(client) if client.is_closed())
+            || match &self.connection {
+                Connection::Sdk(client) => client.is_closed(),
+                // Write-locked only while it shuts down.
+                Connection::Legacy(client) => client
+                    .try_read()
+                    .map_or(true, |client| !client.is_healthy()),
+            }
     }
 
     pub fn has_active_request(&self) -> bool {

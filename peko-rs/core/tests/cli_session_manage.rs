@@ -20,8 +20,8 @@
 //! see tool results, so every id the script references must be known
 //! before the send starts.
 //!
-//! Tier: mock-LLM (CI runs against the docker-compose stack with
-//! `MOCK_LLM_URL` set). Tests early-return if unset so `cargo test`
+//! Run by hand against the docker-compose mock stack
+//! (`make test-cli-session`); CI does not run this suite. Tests early-return if unset so `cargo test`
 //! still passes on a bare checkout.
 //!
 //! **`#[serial]`.** The mock's per-substring counter is global state

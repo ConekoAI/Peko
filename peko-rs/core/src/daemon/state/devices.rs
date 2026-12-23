@@ -1374,7 +1374,7 @@ impl AppState {
             .map_err(|e| format!("could not post: {e}"))?;
         self.drop_uploads(device, named).await;
         // What the person writes is read by them.
-        let _ = store.mark_person_read(&channel, &msg_id).await;
+        let _ = self.person_mark_read(&channel, &msg_id).await;
         // A DM with a peko hosted here: its turn starts as for any post
         // of the person's that arrives over the tunnel (ADR-090 D5), a
         // reply too (ADR-126 D7).
@@ -1501,12 +1501,11 @@ impl AppState {
             )
             .await
             {
-                // Who asked, by the name this computer knows them by.
-                let actor_name = match &record.call.stamp.name {
-                    Some(name) => Some(name.clone()),
-                    None => Some(self.display_name(&record.call.stamp.actor).await)
-                        .filter(|shown| *shown != record.call.stamp.actor),
-                };
+                let actor_name = crate::principal::policy_gate::request_actor_name(
+                    &self.principal_manager,
+                    &record,
+                )
+                .await;
                 out.push(json!({
                     "peko": name,
                     "id": record.id,
@@ -2907,9 +2906,7 @@ mod tests {
                 "127.0.0.1".to_string(),
                 11435,
                 DaemonConfigSnapshot {
-                    data_dir: data_dir.clone(),
                     config_dir: data_dir.clone(),
-                    log_level: "info".to_string(),
                     launch_mode: crate::daemon::LaunchMode::Headless,
                 },
                 data_dir,
@@ -3289,7 +3286,7 @@ mod tests {
         let me = rig.app.store().actor_info(&me()).await;
         assert_eq!(events[0]["author"].as_str(), Some(me.address.as_str()));
 
-        // Writing reads; the mark went to the person's other computers.
+        // Writing reads.
         let read = rig.app.store().person_read(&group).await.unwrap();
         assert_eq!(
             (read.unread, read.mark.as_deref()),
@@ -3326,14 +3323,17 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(
-            marks,
-            vec![(
+        // Both marks, the post's and the asked one, went to the person's
+        // other computers.
+        let mark = |msg_id: String| {
+            (
                 format!("user:hub:{ACCOUNT}"),
                 group.as_str().to_string(),
-                second
-            )]
-        );
+                msg_id,
+            )
+        };
+        let posted = posted["msg_id"].as_str().unwrap().to_string();
+        assert_eq!(marks, vec![mark(posted), mark(second)]);
 
         let board = rig
             .ask("board", json!({ "channel": group.as_str() }))
@@ -3782,7 +3782,7 @@ mod tests {
             PrincipalConfig, PrincipalGovernanceConfig, PrincipalIdentityConfig,
             PrincipalIntentConfig, PrincipalRoutingConfig,
         };
-        let roles = rig.app.config.data_dir.join(format!("pekos/{name}/roles"));
+        let roles = rig.app.data_dir.join(format!("pekos/{name}/roles"));
         tokio::fs::create_dir_all(&roles).await.unwrap();
         tokio::fs::write(
             roles.join("primary.md"),
@@ -5011,7 +5011,7 @@ mod tests {
             PrincipalIntentConfig, PrincipalRoutingConfig,
         };
         let mut rig = Rig::new().await;
-        let roles = rig.app.config.data_dir.join("pekos/mochi/roles");
+        let roles = rig.app.data_dir.join("pekos/mochi/roles");
         tokio::fs::create_dir_all(&roles).await.unwrap();
         tokio::fs::write(
             roles.join("primary.md"),
@@ -5121,13 +5121,7 @@ mod tests {
         use crate::principal::secret_requests::{self, Target};
 
         let mut rig = Rig::new().await;
-        let roles = rig
-            .app
-            .config
-            .data_dir
-            .join("pekos")
-            .join("mochi")
-            .join("roles");
+        let roles = rig.app.data_dir.join("pekos").join("mochi").join("roles");
         tokio::fs::create_dir_all(&roles).await.unwrap();
         tokio::fs::write(
             roles.join("primary.md"),
@@ -5259,13 +5253,7 @@ mod tests {
         use peko_tools_core::{ActingFor, Compartment, Origin, Trust};
 
         let mut rig = Rig::new().await;
-        let roles = rig
-            .app
-            .config
-            .data_dir
-            .join("pekos")
-            .join("mochi")
-            .join("roles");
+        let roles = rig.app.data_dir.join("pekos").join("mochi").join("roles");
         tokio::fs::create_dir_all(&roles).await.unwrap();
         tokio::fs::write(
             roles.join("primary.md"),
@@ -5301,33 +5289,28 @@ mod tests {
             .await
             .unwrap();
         let gate = PrincipalPolicyGate::new(Arc::downgrade(rig.app.principal_manager()));
-        let id = gate
-            .ask_owner(
-                &GatedCall {
-                    call_id: Some("call_gated".into()),
-                    principal_id: peko.id.0.clone(),
-                    principal_name: None,
-                    session_id: Some("guest-session".into()),
-                    agent_id: None,
-                    workspace: None,
-                    stamp: ActingFor {
-                        origin_actor: None,
-                        actor: "user:hub:noah".into(),
-                        name: Some("Noah".into()),
-                        trust: Trust::Untrusted,
-                        compartment: Compartment::Conversation {
-                            channel: "dm_x".into(),
-                        },
-                        origin: Origin::Ingress { channel: None },
-                        owner_request: false,
-                    },
-                    tool_name: "Read".into(),
-                    params: json!({ "file_path": "finances/q3.md" }),
+        let mut call = GatedCall {
+            call_id: Some("call_gated".into()),
+            principal_id: peko.id.0.clone(),
+            principal_name: None,
+            session_id: Some("guest-session".into()),
+            agent_id: None,
+            workspace: None,
+            stamp: ActingFor {
+                origin_actor: None,
+                actor: "user:hub:noah".into(),
+                name: Some("Noah".into()),
+                trust: Trust::Untrusted,
+                compartment: Compartment::Conversation {
+                    channel: "dm_x".into(),
                 },
-                "finances are private",
-            )
-            .await
-            .unwrap();
+                origin: Origin::Ingress { channel: None },
+                owner_request: false,
+            },
+            tool_name: "Read".into(),
+            params: json!({ "file_path": "finances/q3.md" }),
+        };
+        let id = gate.ask_owner(&call, "finances are private").await.unwrap();
 
         let listed = rig.ask("approvals", json!({})).await.unwrap();
         let waiting = listed["approvals"].as_array().unwrap();
@@ -5358,6 +5341,67 @@ mod tests {
             .await
             .unwrap_err();
         assert!(again.contains("already decided"), "{again}");
+
+        // A request that carries no name reads the same on the phone, on
+        // this computer and on the owner's other computers: the name this
+        // computer knows them by.
+        let maya = format!("user:hub:{}", uuid::Uuid::new_v4());
+        rig.app
+            .store()
+            .register_actor(
+                &maya.parse().unwrap(),
+                None,
+                None,
+                None,
+                Some("Maya"),
+                peko_channel::Registration::Public,
+            )
+            .await
+            .unwrap();
+        call.stamp.actor = maya;
+        call.stamp.name = None;
+        gate.ask_owner(&call, "finances are private").await.unwrap();
+
+        let phone = rig.ask("approvals", json!({})).await.unwrap();
+        assert_eq!(phone["approvals"][0]["actor_name"], "Maya", "{phone}");
+
+        let did = peko.did().await;
+        let elsewhere = {
+            use crate::tunnel::TunnelHost as _;
+            rig.app
+                .peko_approvals_for_owner(&did.0, &format!("user:hub:{ACCOUNT}"))
+                .await
+        };
+        assert_eq!(elsewhere.len(), 1);
+        assert_eq!(elsewhere[0].actor_name.as_deref(), Some("Maya"));
+
+        struct Sink(Mutex<Vec<Value>>);
+        #[async_trait::async_trait]
+        impl crate::ipc::response_sink::ResponseSink for Sink {
+            async fn send_bytes(&self, bytes: &[u8]) -> std::io::Result<()> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(serde_json::from_slice(bytes).map_err(std::io::Error::other)?);
+                Ok(())
+            }
+        }
+        use crate::ipc::handlers::RequestHandler as _;
+        let sink = Sink(Mutex::default());
+        crate::ipc::handlers::principal::PrincipalHandler::new(Arc::new(rig.app.clone()))
+            .handle(
+                crate::ipc::packet::RequestPacket::ApprovalList {
+                    request_id: 1,
+                    name: "mochi".into(),
+                },
+                &peko_auth::caller::CallerContext::local(),
+                &sink,
+                &crate::ipc::server::PeerAddr::Ip("127.0.0.1:0".parse().unwrap()),
+            )
+            .await
+            .unwrap();
+        let here = sink.0.into_inner().unwrap().pop().expect("one response");
+        assert_eq!(here["approvals"][0]["actor_name"], "Maya", "{here}");
     }
 
     #[tokio::test]

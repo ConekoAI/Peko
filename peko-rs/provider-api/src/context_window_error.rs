@@ -12,33 +12,23 @@
 //!
 //! Lifted from `src/providers/transport/client.rs::is_context_window_exceeded`
 //! in Phase 9b.N.5b.5 — this is a pure bool helper over `&anyhow::Error`,
-//! so it lives in the API crate. The HTTP-status extraction is inlined
-//! here (rather than depending on `crate::providers::transport::retry`'s
-//! `RetryableError::http_status`) so the API crate stays a thin types
-//! layer with no transport dependency.
-//!
-//! Mirrors the `is_auth_failure` pattern at
-//! `src/providers/rotating_auth.rs:117-120`: a pure bool helper over
-//! `&anyhow::Error` that reads the error string. No new error enum, no
-//! `ProviderError` variant, no breakage of existing call sites.
+//! so it lives in the API crate.
+
+use crate::retryable_error::stated_status;
 
 /// Returns `true` if `e` represents an HTTP 400/413 context-window overflow.
 ///
-/// Mirrors the well-known substring patterns the transport layer has
-/// historically matched. When we lift `is_context_window_exceeded` here
-/// the matching rules MUST stay byte-identical to the original
-/// implementation; F22's eviction loop relies on these substrings to
-/// trigger front-eviction + retry.
+/// F22's eviction loop relies on these substrings to trigger
+/// front-eviction + retry.
 pub fn is_context_window_exceeded(e: &anyhow::Error) -> bool {
     let msg = e.to_string();
 
-    // Extract the HTTP status (mirrors `RetryableError::http_status`'
-    // substring strategy — the transport layer logs `HTTP error NNN: ...`,
-    // ` status NNN`, or a bare ` NNN ` in the formatted error).
-    let has_400 =
-        msg.contains(" 400") || msg.contains("HTTP error 400") || msg.contains("status 400");
-    let has_413 =
-        msg.contains(" 413") || msg.contains("HTTP error 413") || msg.contains("status 413");
+    // The status the message states; one that states none is searched for
+    // the number.
+    let (has_400, has_413) = match stated_status(&msg) {
+        Some(status) => (status == 400, status == 413),
+        None => (msg.contains(" 400"), msg.contains(" 413")),
+    };
 
     // 413 is unambiguous (request body too large) — Anthropic's
     // payload-too-large on some deployments.
@@ -95,6 +85,12 @@ mod tests {
     #[test]
     fn test_is_context_window_exceeded_returns_false_for_other_4xx() {
         let e = anyhow::anyhow!("HTTP error 422: validation failed");
+        assert!(!is_context_window_exceeded(&e));
+    }
+
+    #[test]
+    fn digits_in_the_body_are_not_the_status() {
+        let e = anyhow::anyhow!("HTTP error 429: Limit 413 requests per minute");
         assert!(!is_context_window_exceeded(&e));
     }
 

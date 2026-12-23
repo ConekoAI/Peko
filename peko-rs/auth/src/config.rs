@@ -1,6 +1,5 @@
 //! Auth configuration loading and validation
 
-use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use super::types::{AuthConfigFile, RateLimitConfigFile};
@@ -163,34 +162,6 @@ impl AuthConfig {
     }
 }
 
-/// Check if a socket address is loopback
-#[must_use]
-pub fn is_loopback(addr: &SocketAddr) -> bool {
-    addr.ip().is_loopback()
-}
-
-/// Enforce that public binds require authentication.
-///
-/// Returns an error if the daemon is bound to a non-loopback address
-/// but no remote auth method is configured.
-pub fn enforce_auth_for_public_bind(
-    bind_addr: &SocketAddr,
-    auth_config: &AuthConfig,
-) -> anyhow::Result<()> {
-    if !is_loopback(bind_addr) {
-        if !auth_config.has_any_remote_auth_method() {
-            anyhow::bail!(
-                "Daemon is bound to {bind_addr}, but no remote authentication method is configured. \
-                 Configure pekohub JWT or API keys, or bind to 127.0.0.1."
-            );
-        }
-        tracing::info!(
-            "Daemon is bound to {bind_addr}. Remote access is enabled. Ensure your firewall rules are correct."
-        );
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,79 +186,6 @@ mod tests {
         fn runtime_dir(&self) -> PathBuf {
             self.dir.clone()
         }
-    }
-
-    #[test]
-    fn test_is_loopback() {
-        let loopback: SocketAddr = "127.0.0.1:11435".parse().unwrap();
-        assert!(is_loopback(&loopback));
-
-        let public: SocketAddr = "0.0.0.0:11435".parse().unwrap();
-        assert!(!is_loopback(&public));
-    }
-
-    #[test]
-    fn test_enforce_auth_loopback_ok() {
-        let addr: SocketAddr = "127.0.0.1:11435".parse().unwrap();
-        let config = AuthConfig {
-            enable_local_trust: true,
-            enable_pekohub_jwt: false,
-            enable_api_key: false,
-            trusted_issuers: vec![],
-            rate_limit: RateLimitConfig::default(),
-            config_path: PathBuf::from("/tmp/auth_config.toml"),
-            api_keys_path: PathBuf::from("/tmp/api_keys.toml"),
-            pekohub_path: PathBuf::from("/tmp/pekohub.toml"),
-        };
-        assert!(enforce_auth_for_public_bind(&addr, &config).is_ok());
-    }
-
-    #[test]
-    fn test_enforce_auth_public_without_auth_fails() {
-        let addr: SocketAddr = "0.0.0.0:11435".parse().unwrap();
-        let config = AuthConfig {
-            enable_local_trust: true,
-            enable_pekohub_jwt: false,
-            enable_api_key: false,
-            trusted_issuers: vec![],
-            rate_limit: RateLimitConfig::default(),
-            config_path: PathBuf::from("/tmp/auth_config.toml"),
-            api_keys_path: PathBuf::from("/tmp/api_keys.toml"),
-            pekohub_path: PathBuf::from("/tmp/pekohub.toml"),
-        };
-        assert!(enforce_auth_for_public_bind(&addr, &config).is_err());
-    }
-
-    #[test]
-    fn test_enforce_auth_public_with_jwt_ok() {
-        let addr: SocketAddr = "0.0.0.0:11435".parse().unwrap();
-        let config = AuthConfig {
-            enable_local_trust: true,
-            enable_pekohub_jwt: true,
-            enable_api_key: false,
-            trusted_issuers: vec!["pekohub".to_string()],
-            rate_limit: RateLimitConfig::default(),
-            config_path: PathBuf::from("/tmp/auth_config.toml"),
-            api_keys_path: PathBuf::from("/tmp/api_keys.toml"),
-            pekohub_path: PathBuf::from("/tmp/pekohub.toml"),
-        };
-        assert!(enforce_auth_for_public_bind(&addr, &config).is_ok());
-    }
-
-    #[test]
-    fn test_enforce_auth_public_with_api_key_ok() {
-        let addr: SocketAddr = "0.0.0.0:11435".parse().unwrap();
-        let config = AuthConfig {
-            enable_local_trust: true,
-            enable_pekohub_jwt: false,
-            enable_api_key: true,
-            trusted_issuers: vec![],
-            rate_limit: RateLimitConfig::default(),
-            config_path: PathBuf::from("/tmp/auth_config.toml"),
-            api_keys_path: PathBuf::from("/tmp/api_keys.toml"),
-            pekohub_path: PathBuf::from("/tmp/pekohub.toml"),
-        };
-        assert!(enforce_auth_for_public_bind(&addr, &config).is_ok());
     }
 
     #[test]

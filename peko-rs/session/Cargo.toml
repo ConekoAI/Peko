@@ -27,18 +27,12 @@ tracing = "0.1"
 tokio = { version = "1.35", features = ["sync", "time", "rt", "macros", "rt-multi-thread"] }
 # `dirs` is used by `load_compaction_config` to look up `~/.peko/config.toml`.
 dirs = "7.0"
-# `toml` is used by `load_compaction_config` + `MetadataDiscrepancy` config
-# diffing.
+# `toml` is used by `load_compaction_config`.
 toml = "1.1"
 # `scopeguard` is used by `BackgroundCompactor` to release in-flight
 # tracking on early return / panic.
 scopeguard = "1.2"
-# `blake3` is used by session id hashing in index/lock helpers.
-blake3 = "1.5"
 
 [dev-dependencies]
 tokio = { version = "1.35", features = ["full"] }
 tempfile = "3.10"
-# `serial_test` is used by compaction integration tests to serialize
-# state-touching checks; mirrors root's compaction integration tests.
-serial_test = "4.0"

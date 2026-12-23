@@ -1,12 +1,6 @@
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
-  runtimeList,
-  runtimeAdd,
-  runtimeRemove,
-  runtimeReconnect,
-  runtimeRename,
   oauthTokenExchange,
-  oauthTokenRefresh,
   accountSignIn,
   personLogOut,
   personPlaceBack,
@@ -16,7 +10,6 @@ import {
   type SignInState,
   hubOAuthRevoke,
   DEFAULT_HUB_URL,
-  credentialSetRaw,
   credentialGetRaw,
   pekohubLogout,
   startOAuthCallbackListener,
@@ -33,55 +26,13 @@ import {
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { t } from "../i18n";
 
-export function useRuntimes() {
-  return useQuery({
-    queryKey: ["runtimes"],
-    queryFn: runtimeList,
-    refetchInterval: 30000,
-  });
-}
-
-export function useAddRuntime() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: { id: string; name: string; pekohubUrl?: string }) =>
-      runtimeAdd(payload.id, payload.name, payload.pekohubUrl),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["runtimes"] }),
-  });
-}
-
-export function useRemoveRuntime() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => runtimeRemove(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["runtimes"] }),
-  });
-}
-
-export function useReconnectRuntime() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => runtimeReconnect(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["runtimes"] }),
-  });
-}
-
-export function useRenameRuntime() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: { id: string; name: string }) =>
-      runtimeRename(payload.id, payload.name),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["runtimes"] }),
-  });
-}
-
 // ─── OAuth2 PKCE Flow ───────────────────────────────────────
 
 /**
  * In-flight OAuth flow state (verifier + state + endpoints).
  *
  * Persisted to `sessionStorage` so that an accidental page reload
- * between `startOAuthConnect` and `exchangeOAuthCode` doesn't drop
+ * between `runOAuthFlow` and `exchangeOAuthCode` doesn't drop
  * the PKCE verifier — the user would otherwise have to restart the
  * whole flow. `sessionStorage` is scoped to the current tab and is
  * cleared when the tab closes, which matches the OAuth flow's
@@ -168,42 +119,6 @@ export interface CameFrom {
 }
 
 /**
- * Initiate the OAuth2 PKCE flow by opening the system browser.
- * Returns the authorize URL and stores the verifier/state locally.
- * The caller is responsible for collecting the authorization code
- * (via manual paste, local HTTP server, or custom protocol) and
- * passing it to `exchangeOAuthCode`.
- *
- * D6 deprecated the manual-paste path: prefer `runOAuthFlow` which
- * spawns a localhost listener and captures the redirect server-side.
- */
-export async function startOAuthConnect(
-  input: OAuthConnectInput,
-): Promise<string> {
-  const baseUrl = input.baseUrl.replace(/\/+$/, "");
-  const clientId = input.clientId ?? "peko-desktop";
-  const redirectUri = input.redirectUri ?? "http://localhost:0/callback";
-
-  const verifier = generateCodeVerifier();
-  const state = generateState();
-  const challenge = await generateCodeChallenge(verifier);
-
-  writeActiveFlow({ verifier, state, redirectUri, baseUrl });
-
-  const authorizeUrl = buildAuthorizeUrl({
-    baseUrl,
-    clientId,
-    redirectUri,
-    codeChallenge: challenge,
-    state,
-    scope: input.scope,
-  });
-
-  await openUrl(authorizeUrl);
-  return authorizeUrl;
-}
-
-/**
  * Default port the OAuth callback listener binds to. Hard-coded
  * because the PekoHub `redirect_uri` must be registered in advance
  * (it's a static OAuth client config) — using 0 / random would
@@ -214,8 +129,8 @@ const PEKOHUB_CALLBACK_PATH = "/callback";
 
 /**
  * End-to-end OAuth sign-in: bind the localhost listener, open
- * the authorize URL, capture the redirect, exchange, and discover
- * runtimes. The Rust-side `start_oauth_callback_listener` resolves
+ * the authorize URL, capture the redirect, and exchange the code.
+ * The Rust-side `start_oauth_callback_listener` resolves
  * once the browser hits the redirect, or rejects after 2 minutes.
  *
  * Listener and browser-redirect are started in parallel so the
@@ -278,13 +193,6 @@ function buildTokenBundle(resp: OAuthTokenResponse, hub: string): StoredTokenBun
 }
 
 /**
- * Store the OAuth token bundle in the OS keychain as JSON.
- */
-async function storeOAuthBundle(bundle: StoredTokenBundle): Promise<void> {
-  await credentialSetRaw("pekohub", JSON.stringify(bundle));
-}
-
-/**
  * Load the OAuth token bundle from the OS keychain.
  * Returns null if no credential is stored or parsing fails.
  */
@@ -302,31 +210,8 @@ export async function loadOAuthBundle(): Promise<StoredTokenBundle | null> {
 }
 
 /**
- * Refresh the stored access token if a refresh_token is available.
- * Updates the stored bundle on success.
- */
-export async function refreshStoredToken(
-  baseUrl: string,
-  clientId = "peko-desktop",
-): Promise<StoredTokenBundle | null> {
-  const bundle = await loadOAuthBundle();
-  if (!bundle?.refresh_token) return null;
-
-  const resp = await oauthTokenRefresh({
-    // Only the hub that issued the refresh token sees it.
-    baseUrl: bundle.hub ?? baseUrl,
-    clientId,
-    refreshToken: bundle.refresh_token,
-  });
-
-  const newBundle = buildTokenBundle(resp, bundle.hub ?? baseUrl);
-  await storeOAuthBundle(newBundle);
-  return newBundle;
-}
-
-/**
- * Exchange an authorization code for tokens, store the token bundle
- * securely, discover runtimes on PekoHub, and add them locally.
+ * Exchange an authorization code for tokens and hand them to the
+ * engine, which signs the account in and keeps them.
  */
 export async function exchangeOAuthCode(
   code: string,
@@ -383,13 +268,12 @@ export async function exchangeOAuthCode(
 
 /**
  * After a PekoHub sign-in: re-read what depends on it — the stored
- * bundle (the profile menu's signed-in state), the account's runtimes and
- * credentials, and its notifications.
+ * bundle (the profile menu's signed-in state), the account's credentials,
+ * and its notifications.
  */
 export async function afterPekohubSignIn(qc: QueryClient): Promise<void> {
   await Promise.all([
     qc.invalidateQueries({ queryKey: ["pekohub-bundle"] }),
-    qc.invalidateQueries({ queryKey: ["runtimes"] }),
     qc.invalidateQueries({ queryKey: ["credentials", "pekohub"] }),
     qc.invalidateQueries({ queryKey: ["hub-notifications"] }),
     qc.invalidateQueries({ queryKey: ["hub-account"] }),
@@ -397,32 +281,13 @@ export async function afterPekohubSignIn(qc: QueryClient): Promise<void> {
   ]);
 }
 
-/** TanStack Query mutation wrapper for the full OAuth exchange. */
-export function useOAuthConnect() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({
-      code,
-      state,
-    }: {
-      code: string;
-      state: string;
-    }) => exchangeOAuthCode(code, state),
-    onSuccess: () => afterPekohubSignIn(qc),
-  });
-}
-
 /**
  * Forget the PekoHub OAuth bundle + clear the in-flight PKCE flow.
  *
  * Server-side (`pekohub_logout` Tauri command) deletes the
- * `provider:pekohub/default` credential. The runtime's
- * `RuntimeConnection` rows with `connectionType === "pekohub"` are
- * the user's discovered-runtimes list and are NOT touched by the
- * server — the SPA simply invalidates the `runtimes` query so the
- * user re-lists from a clean slate on the next "Sign in with
- * PekoHub" click. Cached `pekohub` credential entries are also
- * invalidated so the UI re-fetches and reflects the empty state.
+ * `provider:pekohub/default` credential. Cached `pekohub` credential
+ * entries are invalidated so the UI re-fetches and reflects the empty
+ * state.
  *
  * Also clears any in-flight PKCE flow state from sessionStorage — a
  * stale verifier from a prior aborted sign-in is dead state.
@@ -447,7 +312,6 @@ export function usePekohubLogout() {
     onSuccess: () => {
       writeActiveFlow(null);
       qc.invalidateQueries({ queryKey: ["local-user-account"] });
-      qc.invalidateQueries({ queryKey: ["runtimes"] });
       qc.invalidateQueries({ queryKey: ["credentials", "pekohub"] });
       qc.invalidateQueries({ queryKey: ["pekohub-bundle"] });
     },

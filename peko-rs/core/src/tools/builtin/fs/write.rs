@@ -269,10 +269,6 @@ impl Tool for WriteTool {
         }
         result
     }
-
-    fn estimated_duration_ms(&self, _params: &serde_json::Value) -> u64 {
-        100 // Fast operation
-    }
 }
 
 #[cfg(test)]

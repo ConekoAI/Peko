@@ -8,9 +8,6 @@
 //! - `health`: Health check loop abstraction
 //! - `job_object`: Windows kill-on-close job objects (no-op elsewhere)
 
-// Allow dead_code during phased implementation (Phase 2 will use these)
-#![allow(dead_code)]
-
 pub mod health;
 pub mod job_object;
 pub mod kill;

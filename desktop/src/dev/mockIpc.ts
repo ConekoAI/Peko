@@ -23,22 +23,6 @@ const mockInstalled = new Set<string>();
 let mockActive: string | null = null;
 let mockTypingShown = true;
 
-/** A picture shaped like a pairing code (not a real one). */
-function mockCode(): string {
-  const n = 33;
-  let cells = "";
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
-      const corner = (x < 7 || x >= n - 7) && y < 7 ? true : x < 7 && y >= n - 7;
-      const on = corner
-        ? x % (n - 7) === 0 || x % (n - 7) === 6 || y % (n - 7) === 0 || y % (n - 7) === 6 ||
-          (x % (n - 7) > 1 && x % (n - 7) < 5 && y % (n - 7) > 1 && y % (n - 7) < 5)
-        : (x * 7 + y * 13 + ((x * y) % 5)) % 3 === 0;
-      if (on) cells += `<rect x="${x + 4}" y="${y + 4}" width="1" height="1"/>`;
-    }
-  }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n + 8} ${n + 8}"><rect width="100%" height="100%" fill="#fff"/><g fill="#000">${cells}</g></svg>`;
-}
 /** A peko's sharing (runtime ADR-113), changed by `principal_set_access`. */
 // A peko's spend this day, near its budget so the chat meter shows amber.
 let mockLimits: { cycle: "hourly" | "daily" | "weekly" | "monthly"; budget_per_cycle?: number } = {
@@ -904,37 +888,8 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       network.peers = network.peers.map((p) => ({ ...p, path: links ? "direct" : "relay" }));
       return network;
     }
-    case "network_link_retry":
-      return null;
     case "engine_status":
       return { kind: "running", pid: 4242, version: "0.1.0", uptime_secs: 3600 };
-    case "engine_diagnostics":
-      return {
-        state: { kind: "running", pid: 4242, version: "0.1.0", uptime_secs: 3600 },
-        pid: 4242,
-        version: "0.1.0",
-        expected_version: "0.1.0",
-        version_matches: true,
-        uptime_secs: 3600,
-        lockfile_path: "~/.peko/run/daemon.lock",
-        socket_path: "~/.peko/run/daemon.sock",
-        log_ring: [],
-        restart_count: 0,
-        last_error: null,
-        owns_process: true,
-        mode: "sidecar",
-      };
-    case "daemon_status":
-      return { running: true, pid: 4242, uptime: 3600, version: "0.1.0" };
-    case "system_status":
-      return {
-        daemon: { running: true, pid: 4242, uptime: 3600, version: "0.1.0" },
-        platform: "macos",
-        arch: "aarch64",
-        memory: { total: 32e9, used: 12e9, free: 20e9 },
-        cpu: { cores: 10, usage: 12 },
-        disk: { total: 1e12, used: 4e11, free: 6e11 },
-      };
     case "principal_list":
       return setupPekos ?? pekos;
     case "principal_get":
@@ -1226,8 +1181,7 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
     case "principal_answer_secret":
       return args.decline ? "Declined." : "Saved.";
     case "principal_approvals":
-    case "principal_permissions":
-      return cmd === "principal_permissions" ? { permissions: [] } : [];
+      return [];
     case "channel_list":
       return channels.map((c) => ({ channelId: c.channelId, runtimeId: "local" }));
     case "channel_undelivered":
@@ -1312,8 +1266,6 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       return board;
     case "model_list":
       return models;
-    case "runtime_list":
-      return [{ id: "local", name: "This computer", connectionType: "local", status: "connected" }];
     case "privacy_get":
       return privacy;
     case "privacy_set":
@@ -1324,8 +1276,6 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       return null;
     case "settings_list":
       return settings;
-    case "settings_get":
-      return settings.find((s) => s.key === args.key)?.value ?? null;
     case "mods_list":
       return {
         installed: mockMods.map(m => m.theme).filter(m => mockInstalled.has(m.id)),
@@ -1369,13 +1319,6 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       return mockCommunity(args.operation as CommunityOperation);
     case "hub_account":
       return mockSignedIn ? { handle: "mira", displayName: "Mira", avatar: null } : null;
-    case "paired_phones":
-    case "paired_phone_remove":
-      return [
-        { deviceId: "dev_mock1", name: "Mira's iPhone", platform: "ios", pairedAt: ago(60 * 26), lastSeen: ago(4) },
-      ];
-    case "phone_pair_start":
-      return { svg: mockCode(), expiresAt: new Date(Date.now() + 10 * 60_000).toISOString() };
     case "local_user_account":
       return null;
     case "local_person":

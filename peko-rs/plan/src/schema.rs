@@ -11,8 +11,8 @@
 //! - The [`NodeId`] newtype used to key dependencies and identify nodes
 //!   across the record.
 //! - Helper queries ([`PlanRecord::has_unresolved_nodes`],
-//!   [`PlanRecord::ready_nodes`], [`PlanRecord::current_focus_nodes`],
-//!   [`PlanRecord::validate_dag`]) that the runtime can call without
+//!   [`PlanRecord::ready_nodes`], [`PlanRecord::current_focus_nodes`])
+//!   and the DAG check ([`validate_nodes`]) that the runtime can call without
 //!   touching storage.
 //!
 //! It deliberately does NOT own: edge representation (encoded inline as
@@ -96,7 +96,7 @@ fn parse_id_suffix(s: &str, prefix: &str) -> Result<String> {
 /// - `closed: Some(...)` is terminal; subsequent `close` calls return
 ///   [`PlanError::AlreadyClosed`].
 /// - Storage does NOT enforce acyclicity. Use
-///   [`PlanRecord::validate_dag`] for callers who want strictness.
+///   [`validate_nodes`] for callers who want strictness.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanRecord {
@@ -207,13 +207,6 @@ impl PlanRecord {
         active.extend(self.ready_nodes());
         active.retain(|n| n.check_at.is_none_or(|at| at <= now));
         active
-    }
-
-    /// DFS cycle check over this record's nodes; see [`validate_nodes`].
-    /// Storage does NOT call this — it's available to the runtime for
-    /// callers who want strictness on `create`.
-    pub fn validate_dag(&self) -> Result<()> {
-        validate_nodes(&self.nodes)
     }
 }
 
@@ -693,7 +686,7 @@ mod tests {
                 check_at: None,
             },
         ];
-        let result = record.validate_dag();
+        let result = validate_nodes(&record.nodes);
         assert!(result.is_ok(), "expected Ok, got {result:?}");
     }
 
@@ -726,7 +719,7 @@ mod tests {
                 check_at: None,
             },
         ];
-        let err = record.validate_dag().expect_err("cycle must be rejected");
+        let err = validate_nodes(&record.nodes).expect_err("cycle must be rejected");
         assert!(matches!(err, PlanError::InvalidNodeId(_)));
     }
 
@@ -746,9 +739,7 @@ mod tests {
             updated_at: ts(1_700_000_000),
             check_at: None,
         }];
-        let err = record
-            .validate_dag()
-            .expect_err("missing dep must be rejected");
+        let err = validate_nodes(&record.nodes).expect_err("missing dep must be rejected");
         assert!(matches!(err, PlanError::InvalidNodeId(_)));
     }
 

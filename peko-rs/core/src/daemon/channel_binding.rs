@@ -92,7 +92,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::sync::RwLock;
-use tracing::{debug, warn};
+use tracing::{debug, error, warn};
 
 use peko_channel::{
     ChannelCursors, ChannelEvent, ChannelId, ChannelMeter, ChannelPort, ChannelResponder,
@@ -1734,7 +1734,6 @@ pub(crate) fn register_run(
         session_id.to_string(),
         StreamingRunHandle {
             principal_name: principal_name.to_string(),
-            peer: None,
             cancel: cancel.clone(),
             interrupt_acked: Arc::clone(&marker),
         },
@@ -2180,7 +2179,7 @@ impl ChannelBindingSupervisor {
     /// the principal is a member of). Replaces the pre-Phase-4
     /// `spawn_channel_subscribers` body; spawn-and-forget so a
     /// subscriber crash doesn't block daemon boot.
-    pub(crate) async fn spawn_all(self: &Arc<Self>) -> Vec<tokio::task::JoinHandle<()>> {
+    pub(crate) async fn spawn_all(self: &Arc<Self>) -> Vec<tokio::task::AbortHandle> {
         let principals = self.principal_manager.list_all().await;
         let mut handles = Vec::new();
         for principal in principals {
@@ -2235,12 +2234,12 @@ impl ChannelBindingSupervisor {
     }
 
     /// Spawn one subscriber unless the pair already has one. Returns
-    /// the `JoinHandle` for a fresh spawn, `None` on dedup hit.
+    /// the `AbortHandle` for a fresh spawn, `None` on dedup hit.
     async fn spawn_one(
         self: &Arc<Self>,
         principal: Arc<Principal>,
         channel: ChannelId,
-    ) -> Option<tokio::task::JoinHandle<()>> {
+    ) -> Option<tokio::task::AbortHandle> {
         {
             let mut spawned = self.spawned.lock().expect("spawned mutex poisoned");
             if !spawned.insert((principal.id.clone(), channel.clone())) {
@@ -2248,7 +2247,7 @@ impl ChannelBindingSupervisor {
             }
         }
 
-        let channel_key = channel.clone();
+        let pair = (principal.id.clone(), channel.clone());
         let channel_dir = cursor_dir(&self.runtime_dir, &channel).await;
         // Resume from the persisted per-member cursors so a daemon
         // restart doesn't re-observe (and, for bound channels,
@@ -2282,11 +2281,45 @@ impl ChannelBindingSupervisor {
         // ADR-151 D7: a signed-out folder's posts wait for its person.
         .with_hold(Arc::new(crate::principal::paused::is));
         let handle = sub.spawn();
+        let abort = handle.abort_handle();
         self.running
             .lock()
             .expect("running mutex poisoned")
-            .insert((principal.id.clone(), channel_key), handle.abort_handle());
-        Some(handle)
+            .insert(pair.clone(), abort.clone());
+        // A subscriber ends when its channel is gone, or by a crash.
+        // It is not started again here: its cursor has not moved past
+        // what it crashed on.
+        let supervisor = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let task = handle.id();
+            if let Err(e) = handle.await {
+                if e.is_panic() {
+                    error!(
+                        principal = %pair.0,
+                        channel = %pair.1,
+                        "channel subscriber crashed; the peko reads nothing there until it is \
+                         invited again or Peko restarts: {e}"
+                    );
+                }
+            }
+            if let Some(supervisor) = supervisor.upgrade() {
+                supervisor.subscriber_ended(&pair, task);
+            }
+        });
+        Some(abort)
+    }
+
+    /// Forget a subscriber that ended, so the pair can get a new one,
+    /// unless a newer one has already taken its place.
+    fn subscriber_ended(&self, pair: &(PrincipalId, ChannelId), task: tokio::task::Id) {
+        let mut running = self.running.lock().expect("running mutex poisoned");
+        if running.get(pair).is_some_and(|handle| handle.id() == task) {
+            running.remove(pair);
+            self.spawned
+                .lock()
+                .expect("spawned mutex poisoned")
+                .remove(pair);
+        }
     }
 
     /// ADR-142: the peko's folder moved (it was renamed). Its subscribers
@@ -2685,6 +2718,171 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         false
+    }
+
+    // -- the supervisor ----------------------------------------------------
+
+    /// Counts the events subscribers read; crashes on the first one when
+    /// told to.
+    #[derive(Default)]
+    struct CountingMeter {
+        read: AtomicUsize,
+        crash_next: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait]
+    impl ChannelMeter for CountingMeter {
+        async fn record_event(
+            &self,
+            _channel: &ChannelId,
+            _principal: &str,
+            _event: &ChannelEvent,
+        ) -> peko_channel::Result<()> {
+            assert!(
+                !self.crash_next.swap(false, Ordering::SeqCst),
+                "a read that crashes"
+            );
+            self.read.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    /// A supervisor over one loaded peko that is in one group.
+    struct Supervised {
+        talking: crate::daemon::cron_engine::tests::Talking,
+        tmp: tempfile::TempDir,
+        store: Arc<ChannelStore>,
+        meter: Arc<CountingMeter>,
+        supervisor: Arc<ChannelBindingSupervisor>,
+        peko: PrincipalId,
+        channel: ChannelId,
+    }
+
+    impl Supervised {
+        async fn new() -> Self {
+            let talking = crate::daemon::cron_engine::tests::Talking::new().await;
+            let (store, tmp) = test_store("supervisor");
+            let peko = talking.principal.id.clone();
+            let channel = store.create(&peko, CreateOpts::runtime("g")).await.unwrap();
+            let (llm, _) = peko_providers::LlmResolver::mock(
+                peko_providers::mock::MockAdapter::new(),
+                tmp.path().join("models.toml"),
+            )
+            .await;
+            let meter = Arc::new(CountingMeter::default());
+            let supervisor = Arc::new(ChannelBindingSupervisor::new(
+                Arc::clone(&store) as Arc<dyn ChannelPort>,
+                Arc::clone(&meter) as Arc<dyn ChannelMeter>,
+                tmp.path().to_path_buf(),
+                Arc::clone(&talking.manager),
+                llm,
+                Arc::new(Observability::new("test")),
+            ));
+            Self {
+                talking,
+                tmp,
+                store,
+                meter,
+                supervisor,
+                peko,
+                channel,
+            }
+        }
+
+        fn ensure(&self) {
+            self.supervisor
+                .ensure_subscriber(self.peko.clone(), self.channel.clone());
+        }
+
+        fn subscribed(&self) -> bool {
+            self.supervisor.has_subscriber(&self.peko, &self.channel)
+        }
+
+        async fn post(&self, text: &str) {
+            self.store
+                .post(
+                    &self.channel,
+                    &ActorRef::from(&self.peko),
+                    PostMsg::root(text),
+                )
+                .await
+                .unwrap();
+        }
+
+        /// Whether a post made now is read by the peko's subscriber.
+        async fn reads_a_post(&self) -> bool {
+            let before = self.meter.read.load(Ordering::SeqCst);
+            self.post("anyone here?").await;
+            eventually(|| async { self.meter.read.load(Ordering::SeqCst) > before }).await
+        }
+    }
+
+    /// A channel that went away and came back is read again.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_channel_that_comes_back_gets_a_new_subscriber() {
+        let s = Supervised::new().await;
+        let dir = s
+            .tmp
+            .path()
+            .join("channels")
+            .join(peko_channel::fs::channel_dir_name(&s.channel));
+        let aside = s.tmp.path().join("aside");
+        std::fs::rename(&dir, &aside).unwrap();
+        let ended = s
+            .supervisor
+            .spawn_one(Arc::clone(&s.talking.principal), s.channel.clone())
+            .await
+            .unwrap();
+        assert!(eventually(|| async { ended.is_finished() && !s.subscribed() }).await);
+
+        std::fs::rename(&aside, &dir).unwrap();
+        s.ensure();
+        assert!(eventually(|| async { s.subscribed() }).await);
+        assert!(s.reads_a_post().await);
+    }
+
+    /// A subscriber that crashed can be started again.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_crashed_subscriber_can_be_replaced() {
+        let s = Supervised::new().await;
+        s.meter.crash_next.store(true, Ordering::SeqCst);
+        s.post("the first post").await;
+        s.supervisor
+            .spawn_one(Arc::clone(&s.talking.principal), s.channel.clone())
+            .await
+            .unwrap();
+        assert!(eventually(|| async { !s.subscribed() }).await);
+
+        s.ensure();
+        assert!(eventually(|| async { s.subscribed() }).await);
+        assert!(s.reads_a_post().await);
+    }
+
+    /// ADR-142: the subscriber a rename starts is kept when the one it
+    /// replaced ends.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_restarted_principal_keeps_its_new_subscriber() {
+        let s = Supervised::new().await;
+        let old = s
+            .supervisor
+            .spawn_one(Arc::clone(&s.talking.principal), s.channel.clone())
+            .await
+            .unwrap();
+        s.supervisor.restart_principal(&s.peko).await;
+        assert!(eventually(|| async { old.is_finished() }).await);
+        // Heard of only now, after the new one started.
+        s.supervisor
+            .subscriber_ended(&(s.peko.clone(), s.channel.clone()), old.id());
+
+        assert!(s.subscribed());
+        let running = s.supervisor.running.lock().unwrap().clone();
+        let new = &running[&(s.peko.clone(), s.channel.clone())];
+        assert_ne!(new.id(), old.id());
+        assert!(!new.is_finished());
+        assert!(s.reads_a_post().await);
     }
 
     // -- responder end-to-end (stub driver, real ChannelStore) -------------
@@ -4357,7 +4555,6 @@ mod tests {
             sid("child-1"),
             StreamingRunHandle {
                 principal_name: "self".into(),
-                peer: None,
                 cancel: theirs.clone(),
                 interrupt_acked: Arc::new(tokio::sync::Notify::new()),
             },

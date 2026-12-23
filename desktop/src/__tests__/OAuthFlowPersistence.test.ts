@@ -5,7 +5,7 @@ import { readActiveFlow, writeActiveFlow } from "../hooks/useRuntimes";
  * Tests for the OAuth-flow persistence helpers (D3).
  *
  * Before D3, `activeOAuthFlow` was a module-level `let`, so any page
- * reload between `startOAuthConnect` (browser redirect to PekoHub)
+ * reload between `runOAuthFlow` (browser redirect to PekoHub)
  * and `exchangeOAuthCode` (back in the desktop app) would silently
  * drop the PKCE verifier + state, forcing the user to restart the
  * flow. The fix persists the flow to `sessionStorage`, which is

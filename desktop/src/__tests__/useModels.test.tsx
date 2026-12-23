@@ -7,7 +7,6 @@ const modelAddMock = vi.fn();
 const modelUpdateMock = vi.fn();
 const modelRemoveMock = vi.fn();
 const modelTestMock = vi.fn();
-const modelReloadMock = vi.fn();
 
 vi.mock("../lib/api", () => ({
   modelList: () => modelListMock(),
@@ -15,7 +14,6 @@ vi.mock("../lib/api", () => ({
   modelUpdate: (args: unknown) => modelUpdateMock(args),
   modelRemove: (id: string) => modelRemoveMock(id),
   modelTest: (id: string) => modelTestMock(id),
-  modelReload: () => modelReloadMock(),
 }));
 
 import {
@@ -23,7 +21,6 @@ import {
   useAddModel,
   useUpdateModel,
   useRemoveModel,
-  useReloadModels,
 } from "../hooks/useModels";
 import { MODEL_SPEC_DEFAULT, resolveSpec } from "../types";
 
@@ -42,7 +39,6 @@ describe("useModels hooks", () => {
     modelUpdateMock.mockReset();
     modelRemoveMock.mockReset();
     modelTestMock.mockReset();
-    modelReloadMock.mockReset();
 
     // PR 4 / feature/model-first-config: include a populated
     // spec on the anthropic mock row so resolveSpec() inside the
@@ -74,7 +70,6 @@ describe("useModels hooks", () => {
     modelUpdateMock.mockResolvedValue({ id: "anthropic", displayName: "Anthropic (edited)" });
     modelRemoveMock.mockResolvedValue(true);
     modelTestMock.mockResolvedValue({ id: "anthropic", ok: true, message: "ok", latencyMs: 120 });
-    modelReloadMock.mockResolvedValue({ modelsCount: 1, keysCount: 1 });
   });
 
   describe("useModels", () => {
@@ -172,21 +167,6 @@ describe("useModels hooks", () => {
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
       expect(modelRemoveMock).toHaveBeenCalledWith("anthropic");
       expect(refetchSpy).toHaveBeenCalledWith({ queryKey: ["models"] });
-    });
-  });
-
-  describe("useReloadModels", () => {
-    it("calls modelReload and refetches models + credentials", async () => {
-      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      const refetchSpy = vi.spyOn(qc, "refetchQueries");
-
-      const { result } = renderHookWith(() => useReloadModels(), qc);
-      result.current.mutate();
-
-      await waitFor(() => expect(result.current.isSuccess).toBe(true));
-      expect(modelReloadMock).toHaveBeenCalled();
-      expect(refetchSpy).toHaveBeenCalledWith({ queryKey: ["models"] });
-      expect(refetchSpy).toHaveBeenCalledWith({ queryKey: ["credentials"] });
     });
   });
 });

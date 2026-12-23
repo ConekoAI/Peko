@@ -11,7 +11,7 @@
 //! ADR-066 P2 deleted the capability evaluation: every detected entry is
 //! `enabled` (presence = visibility = executability). Built from:
 //! 1. Built-in tools (`installation::all_tool_names()`).
-//! 2. Agent prompts under `<workspace>/agents/` (loaded by
+//! 2. Agent prompts under `<workspace>/roles/` (loaded by
 //!    `agent_prompt::load_agent_prompt`, passed in here).
 //! 3. Workspace scan over `<workspace>/{tools,skills,mcp,hooks,plugins}/`.
 //!    Each subdirectory is one catalog entry (id = basename,
@@ -52,7 +52,7 @@ impl PrincipalCatalog {
     /// * `workspace` — the principal's workspace root. The scan walks
     ///   `{tools,skills,mcp,hooks,plugins}/` if those directories exist;
     ///   missing directories produce no entries.
-    /// * `agent_prompts` — agents discovered under `<workspace>/agents/`.
+    /// * `agent_prompts` — agents discovered under `<workspace>/roles/`.
     #[must_use]
     pub fn build(workspace: &Path, agent_prompts: &HashMap<String, AgentPrompt>) -> Self {
         let mut entries: Vec<CatalogEntry> = Vec::new();

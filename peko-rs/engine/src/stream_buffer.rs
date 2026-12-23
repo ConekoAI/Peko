@@ -161,29 +161,6 @@ impl StreamBuffer {
         events
     }
 
-    /// Check if there's content that should be flushed after idle timeout
-    pub fn check_idle_flush(&mut self) -> Vec<AgenticEvent> {
-        if self.text_buffer.is_empty() {
-            return vec![];
-        }
-
-        if self.last_emit.elapsed() >= self.config.idle_timeout
-            && self.text_buffer.len() >= self.config.min_chars
-        {
-            let text = std::mem::take(&mut self.text_buffer);
-            self.sequence += 1;
-            self.last_emit = Instant::now();
-            vec![AgenticEvent::AssistantDelta {
-                run_id: self.run_id.clone(),
-                text,
-                sequence: self.sequence,
-                is_interstitial: self.is_interstitial,
-            }]
-        } else {
-            vec![]
-        }
-    }
-
     /// Get current buffer size in characters
     #[must_use]
     pub fn buffer_len(&self) -> usize {

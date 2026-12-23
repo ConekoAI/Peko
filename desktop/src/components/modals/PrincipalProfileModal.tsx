@@ -260,7 +260,7 @@ export default function PrincipalProfileModal({
         runtimeId: principal.runtimeId,
       });
       // Clear the rendered link so the user sees the burn took
-      // effect. The runtime's in-memory revocation set rejects
+      // effect. The runtime's revocation set rejects
       // any subsequent request carrying this token, but the
       // token has already been removed from the user's view.
       setMintedInvite(null);

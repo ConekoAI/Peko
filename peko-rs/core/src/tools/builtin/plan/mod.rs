@@ -136,14 +136,14 @@ pub fn parse_check_at(value: Option<&serde_json::Value>) -> AnyhowResult<CheckAt
     if let Ok(at) = chrono::DateTime::parse_from_rfc3339(raw) {
         return Ok(CheckAtParam::At(at.with_timezone(&chrono::Utc)));
     }
-    let ms = peko_cron::tools::parse_duration_ms(raw).map_err(|_| {
-        anyhow::anyhow!(
-            "'checkAt' must be an RFC 3339 time or a duration like \"90m\" or \"2d\", got {raw:?}"
-        )
-    })?;
-    Ok(CheckAtParam::At(
-        chrono::Utc::now() + chrono::Duration::milliseconds(ms as i64),
-    ))
+    let at = peko_cron::tools::parse_duration_ms(raw)
+        .and_then(|ms| peko_cron::tools::time_after(chrono::Utc::now(), ms))
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "'checkAt' must be an RFC 3339 time or a duration like \"90m\" or \"2d\", got {raw:?}"
+            )
+        })?;
+    Ok(CheckAtParam::At(at))
 }
 
 /// Resolve a `NodeId` from a string the LLM supplied. User-supplied
@@ -258,3 +258,26 @@ impl PlanPort for TestPlanPort {
 
 mod tool;
 pub use tool::PlanTool;
+
+#[cfg(test)]
+mod check_at_tests {
+    use super::*;
+
+    #[test]
+    fn a_check_in_is_a_time_or_a_length_that_fits_one() {
+        let parse = |text: &str| parse_check_at(Some(&serde_json::json!(text)));
+        assert!(matches!(parse("90m"), Ok(CheckAtParam::At(_))));
+        for bad in [
+            "5天",
+            "99999999999999d",
+            "200000000000d",
+            "18446744073709551615",
+        ] {
+            let error = match parse(bad) {
+                Ok(_) => panic!("{bad} is no check-in"),
+                Err(e) => e.to_string(),
+            };
+            assert!(error.contains("'checkAt' must be"), "{error}");
+        }
+    }
+}

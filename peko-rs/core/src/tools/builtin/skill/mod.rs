@@ -15,7 +15,7 @@ pub use frontmatter::{
     parse_yaml_frontmatter, parse_yaml_frontmatter_typed, PageAudience, PageFrontmatter,
     SkillFrontmatter,
 };
-pub use tool::{SkillTool, ESCAPE_SENTINEL};
+pub use tool::SkillTool;
 
 use std::path::PathBuf;
 use std::sync::Arc;

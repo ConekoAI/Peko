@@ -31,6 +31,72 @@ pub(crate) fn media_omitted_note(mime_type: &str) -> String {
     format!("[A {mime_type} attachment was left out: this API cannot carry it.]")
 }
 
+/// The call a model made with `arguments` as its JSON text. None at all is
+/// `{}`: a tool without parameters may be called without any. Text that is
+/// not valid JSON (a reply cut off partway through the call) makes no call:
+/// it is dropped, not run with guessed arguments.
+pub(crate) fn tool_call(id: String, name: String, arguments: &str) -> Option<ContentBlock> {
+    let arguments = if arguments.trim().is_empty() {
+        serde_json::json!({})
+    } else {
+        match serde_json::from_str(arguments) {
+            Ok(arguments) => arguments,
+            Err(_) => {
+                tracing::warn!(
+                    tool = %name,
+                    call = %id,
+                    "dropping a tool call whose arguments are not valid JSON"
+                );
+                return None;
+            }
+        }
+    };
+    Some(ContentBlock::ToolCall {
+        id,
+        name,
+        arguments,
+    })
+}
+
+/// The error a provider reports inside a response stream, worded as a
+/// refused request is (`HTTP error 529: overloaded_error: Overloaded`), so
+/// the retry classifier reads both the same way. `error` is the provider's
+/// error object, or its bare message. A kind with no known status is left
+/// to the classifier's reading of its name and message.
+pub(crate) fn stream_error(error: &Value) -> anyhow::Error {
+    let code = &error["code"];
+    let kinds: Vec<&str> = [code.as_str(), error["type"].as_str()]
+        .into_iter()
+        .flatten()
+        .filter(|kind| !kind.is_empty())
+        .collect();
+    let status = code.as_u64().or_else(|| {
+        kinds.iter().find_map(|kind| match *kind {
+            "overloaded_error" | "server_is_overloaded" | "slow_down" => Some(529),
+            "api_error" | "server_error" | "internal_server_error" => Some(500),
+            "rate_limit_error" | "rate_limit_exceeded" | "insufficient_quota" => Some(429),
+            "billing_error" => Some(402),
+            "authentication_error" | "invalid_api_key" => Some(401),
+            "invalid_request_error" | "context_length_exceeded" => Some(400),
+            _ => None,
+        })
+    });
+    let mut text = status.map_or_else(
+        || "Provider error".to_string(),
+        |status| format!("HTTP error {status}"),
+    );
+    for (i, kind) in kinds.iter().enumerate() {
+        if !kinds[..i].contains(kind) {
+            text.push_str(&format!(": {kind}"));
+        }
+    }
+    match error["message"].as_str().or(error.as_str()) {
+        Some(message) => text.push_str(&format!(": {message}")),
+        None => text.push_str(&format!(": {error}")),
+    }
+    anyhow::anyhow!(text)
+}
+
 /// Accumulates partial tool call data during streaming across multiple SSE events.
 ///
 /// This component handles the stateful accumulation of tool call parts (id, name, arguments)
@@ -159,21 +225,15 @@ impl ToolCallAccumulator {
     /// Call this when receiving a "stop" or "end" event for a content block.
     ///
     /// # Returns
-    /// * `Some(ContentBlock::ToolCall)` if a pending tool call exists (even with empty/invalid args)
-    /// * `None` if no pending tool call at this index
+    /// * `Some(ContentBlock::ToolCall)` if a pending tool call exists; one that never got any
+    ///   arguments has `{}`
+    /// * `None` if no pending tool call at this index, or its arguments are not valid JSON
     #[must_use]
     pub fn finalize(&self, index: usize) -> Option<ContentBlock> {
         if let Ok(mut buffer) = self.buffer.lock() {
             if let Some(entry) = buffer.remove(&index) {
                 if let (Some(id), Some(name)) = (entry.id, entry.name) {
-                    // Parse arguments, fallback to empty object if invalid
-                    let arguments = serde_json::from_str(&entry.arguments)
-                        .unwrap_or_else(|_| serde_json::json!({}));
-                    return Some(ContentBlock::ToolCall {
-                        id,
-                        name,
-                        arguments,
-                    });
+                    return tool_call(id, name, &entry.arguments);
                 }
             }
         }
@@ -200,28 +260,7 @@ impl ToolCallAccumulator {
                 let (Some(id), Some(name)) = (entry.id, entry.name) else {
                     return None;
                 };
-                let arguments = if entry.arguments.trim().is_empty() {
-                    serde_json::json!({})
-                } else {
-                    match serde_json::from_str(&entry.arguments) {
-                        Ok(arguments) => arguments,
-                        Err(_) => {
-                            tracing::warn!(
-                                tool = %name,
-                                "dropping a streamed tool call whose arguments are not valid JSON"
-                            );
-                            return None;
-                        }
-                    }
-                };
-                Some((
-                    index,
-                    ContentBlock::ToolCall {
-                        id,
-                        name,
-                        arguments,
-                    },
-                ))
+                tool_call(id, name, &entry.arguments).map(|call| (index, call))
             })
             .collect()
     }
@@ -259,8 +298,9 @@ impl Clone for PendingEvents {
     }
 }
 
-/// The stop reason of a Chat Completions finish, held until the usage
-/// chunk that follows it (or `[DONE]`). A clone starts empty.
+/// A response's stop reason, held until the usage that follows it: a Chat
+/// Completions finish until its usage chunk (or `[DONE]`), a dropped
+/// Responses call until `response.completed`. A clone starts empty.
 #[derive(Debug, Default)]
 pub struct HeldFinish(Mutex<Option<peko_provider_api::StopReason>>);
 
@@ -369,8 +409,7 @@ pub trait ApiAdapter: Send + Sync {
     /// when budget-mode thinking is enabled (which is detected
     /// from the model id, not from `ChatOptions` alone). Headers
     /// returned here are merged after `extra_headers()`, so static
-    /// headers win on collision (callers can rely on `with_header`
-    /// for stable overrides).
+    /// headers win on collision.
     fn extra_request_headers(
         &self,
         _model_id: &str,
@@ -669,6 +708,92 @@ impl ApiAdapter for AnyAdapter {
             Self::Anthropic(a) => a.wire_classifier(),
             Self::OpenAiCompatible(a) => a.wire_classifier(),
             Self::Mock(a) => a.wire_classifier(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tool_call_tests {
+    use super::*;
+    use peko_provider_api::{BodyStringClassifier, RetryClassification, RetryClassifier};
+    use serde_json::json;
+
+    #[test]
+    fn a_call_ends_with_its_arguments_or_not_at_all() {
+        for (arguments, expected) in [
+            (r#"{"path":"a"}"#, Some(json!({"path":"a"}))),
+            ("", Some(json!({}))),
+            (r#"{"path":"a","content":"half of the fi"#, None),
+        ] {
+            let pending = || {
+                let calls = ToolCallAccumulator::new();
+                let _ = calls.append_arguments(0, Some("c1".into()), arguments);
+                calls.buffer.lock().unwrap().get_mut(&0).unwrap().name = Some("Write".into());
+                calls
+            };
+            let expected = expected.map(|arguments| ContentBlock::ToolCall {
+                id: "c1".into(),
+                name: "Write".into(),
+                arguments,
+            });
+            assert_eq!(pending().finalize(0), expected);
+            let drained: Vec<_> = pending()
+                .drain_finished()
+                .into_iter()
+                .map(|(_, call)| call)
+                .collect();
+            assert_eq!(drained, expected.into_iter().collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn a_providers_stream_error_reads_like_a_refused_request() {
+        let transient = RetryClassification::Transient { retry_after: None };
+        for (error, text, class) in [
+            (
+                json!({"type":"overloaded_error","message":"Overloaded"}),
+                "HTTP error 529: overloaded_error: Overloaded",
+                transient.clone(),
+            ),
+            (
+                json!({"code":502,"message":"upstream went away"}),
+                "HTTP error 502: upstream went away",
+                transient.clone(),
+            ),
+            (
+                json!({"type":"requests","code":"rate_limit_exceeded","message":"Slow down"}),
+                "HTTP error 429: rate_limit_exceeded: requests: Slow down",
+                transient,
+            ),
+            (
+                json!({"type":"insufficient_quota","code":"insufficient_quota","message":"No"}),
+                "HTTP error 429: insufficient_quota: No",
+                RetryClassification::QuotaExceeded,
+            ),
+            (
+                json!({"type":"billing_error","message":"Pay first"}),
+                "HTTP error 402: billing_error: Pay first",
+                RetryClassification::QuotaExceeded,
+            ),
+            (
+                json!({"type":"authentication_error","message":"Bad key"}),
+                "HTTP error 401: authentication_error: Bad key",
+                RetryClassification::AuthFailure,
+            ),
+            (
+                json!({"type":"invalid_request_error","code":"context_length_exceeded","message":"Too long"}),
+                "HTTP error 400: context_length_exceeded: invalid_request_error: Too long",
+                RetryClassification::ContextWindowExceeded,
+            ),
+            (
+                json!("something odd"),
+                "Provider error: something odd",
+                RetryClassification::InvalidRequest,
+            ),
+        ] {
+            let error = stream_error(&error);
+            assert_eq!(error.to_string(), text);
+            assert_eq!(BodyStringClassifier.classify(&error), class, "{text}");
         }
     }
 }

@@ -1,17 +1,7 @@
-//! Root-side test harness for `peko_engine::AgenticLoop`.
+//! Tests of `peko_engine::AgenticLoop`.
 //!
-//! The test suite lives here (Phase 9b.N.5b.9) because the fixtures
-//! (`Agent`, `ToolingRuntime`, `ActorRef`, `SessionManager`, etc.) are
-//! root-only types that `peko-engine` cannot depend on without violating
-//! `check_workspace_deps.py` forbidden-edge rules. Root provides the test
-//! harness, `peko-engine` owns the production type — production callers
-//! import `peko_engine::AgenticLoop` (or `peko_engine::AgenticLoop`
-//! via the re-export block in `src/engine/mod.rs`).
-//!
-//! Phase 16 retired the `pub use peko_engine::agentic_loop::{...}`
-//! re-export that used to live here: those items are already exported
-//! from `src/engine/mod.rs`'s `pub use peko_engine::{...}` block, so the
-//! in-file re-export was dead. The file is now a test-only module.
+//! They live here because their fixtures (`Agent`, `ToolingRuntime`, ...)
+//! are core types `peko-engine` cannot depend on.
 
 #[cfg(test)]
 mod tests {
@@ -26,6 +16,7 @@ mod tests {
     use peko_provider_api::StopReason;
     use peko_providers::{AnyAdapter, MockAdapter, Provider};
     use peko_quota::QuotaScope;
+    use peko_session::compaction::BackgroundCompactorFactoryAdapter;
     use peko_session::manager::SessionManager;
     use peko_session::Session;
     use std::sync::{Arc, Mutex};
@@ -69,9 +60,14 @@ mod tests {
                 .await
                 .unwrap(),
             );
-            let loop_=AgenticLoop::new(agent,provider.clone(),tooling,
-                Arc::new(crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(provider.clone())),
-                peko_engine::CompactionConfig::default()).await;
+            let loop_ = AgenticLoop::new(
+                agent,
+                provider.clone(),
+                tooling,
+                Arc::new(BackgroundCompactorFactoryAdapter::new(provider.clone())),
+                peko_engine::CompactionConfig::default(),
+            )
+            .await;
             let session = test_session("output-limit-agent", temp.path()).await;
             let result = loop_
                 .run_with_resume(
@@ -155,9 +151,14 @@ mod tests {
             .await
             .unwrap(),
         );
-        let loop_=AgenticLoop::new(agent,provider.clone(),tooling,
-            Arc::new(crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(provider.clone())),
-            peko_engine::CompactionConfig::default()).await;
+        let loop_ = AgenticLoop::new(
+            agent,
+            provider.clone(),
+            tooling,
+            Arc::new(BackgroundCompactorFactoryAdapter::new(provider.clone())),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await;
         let session = test_session("output-tools-agent", temp.path()).await;
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink = events.clone();
@@ -182,6 +183,78 @@ mod tests {
         let recovery = format!("{:?}", requests[1].messages);
         assert!(recovery.contains("output-limit-recovery"));
         assert!(recovery.contains("completed-write") && recovery.contains("empty-write"));
+    }
+
+    /// A reply that ends in a call it does not carry (one whose arguments
+    /// could not be read) is not a final answer: the model is asked again,
+    /// and the run fails when it keeps doing so.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial(core)]
+    async fn an_unreadable_call_is_asked_for_again_and_stops_after_two() {
+        peko_identity::init_test_env();
+        let unreadable = || {
+            peko_providers::mock::MockResponse::Stream(vec![
+                peko_providers::StreamEvent::TextDelta {
+                    content_index: 0,
+                    delta: "Let me look.".into(),
+                },
+                peko_providers::StreamEvent::Done {
+                    stop_reason: StopReason::ToolUse,
+                },
+            ])
+        };
+        for exhausted in [false, true] {
+            let temp = TempDir::new().unwrap();
+            let tooling = test_tooling().await;
+            let (provider, mock) = mock_provider();
+            mock.queue_stream_response(unreadable());
+            mock.queue_stream_response(unreadable());
+            if exhausted {
+                mock.queue_stream_response(unreadable());
+            } else {
+                // A call that can be read starts the count over.
+                let path = temp.path().join("a.txt");
+                mock.queue_tool_call("read", "Read", serde_json::json!({"file_path": path}));
+                mock.queue_stream_response(unreadable());
+            }
+            mock.queue_text("complete");
+            let agent = Arc::new(
+                Agent::new_for_test(
+                    test_agent_config("unreadable-call-agent"),
+                    temp.path(),
+                    tooling.clone(),
+                )
+                .await
+                .unwrap(),
+            );
+            let loop_ = AgenticLoop::new(
+                agent,
+                provider.clone(),
+                tooling,
+                Arc::new(BackgroundCompactorFactoryAdapter::new(provider.clone())),
+                peko_engine::CompactionConfig::default(),
+            )
+            .await;
+            let session = test_session("unreadable-call-agent", temp.path()).await;
+            let result = loop_
+                .run_with_resume("Look it up", Vec::new(), |_| {}, &session, None)
+                .await;
+            let requests = mock.recorded_requests();
+            if exhausted {
+                let error = result.unwrap_err();
+                assert!(matches!(
+                    error.downcast_ref::<peko_engine::AgenticError>(),
+                    Some(peko_engine::AgenticError::UnreadableToolCalls { attempts: 3 })
+                ));
+                assert_eq!(requests.len(), 3);
+            } else {
+                assert_eq!(result.unwrap().final_answer, "complete");
+                assert_eq!(requests.len(), 5);
+                let asked = format!("{:?}", requests[1].messages);
+                assert!(asked.contains("tool-call-recovery"));
+                assert!(asked.contains("Let me look."));
+            }
+        }
     }
 
     /// Build a mock provider with a fresh MockAdapter.
@@ -287,17 +360,15 @@ mod tests {
                 .unwrap(),
         );
         let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        core.clone(),
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
+            agent.clone(),
+            provider.clone(),
+            core.clone(),
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await;
 
         // Phase 9b.N.5b.9d: `AgenticLoop::run()` was removed (it owned
         // a `SessionManager` + `PathResolver` orchestration path that
@@ -390,17 +461,15 @@ mod tests {
         );
         let extension_core = tooling.clone();
         let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        extension_core,
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
+            agent.clone(),
+            provider.clone(),
+            extension_core,
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await;
 
         let session = test_session("rt001-agent", temp_dir.path()).await;
         let events: Arc<Mutex<Vec<AgenticEvent>>> = Arc::new(Mutex::new(Vec::new()));
@@ -470,17 +539,15 @@ mod tests {
         );
         let extension_core = tooling.clone();
         let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        extension_core,
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
+            agent.clone(),
+            provider.clone(),
+            extension_core,
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await;
 
         let session = test_session("rt002-agent", temp_dir.path()).await;
         let events: Arc<Mutex<Vec<AgenticEvent>>> = Arc::new(Mutex::new(Vec::new()));
@@ -541,17 +608,15 @@ mod tests {
         );
         let extension_core = tooling.clone();
         let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        extension_core,
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
+            agent.clone(),
+            provider.clone(),
+            extension_core,
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await;
 
         let session = test_session("rt003-agent", temp_dir.path()).await;
         let result = loop_
@@ -587,17 +652,15 @@ mod tests {
         );
         let extension_core = tooling.clone();
         let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        extension_core,
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await
+            agent.clone(),
+            provider.clone(),
+            extension_core,
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await
         // RT-004 exercises the "permanent error" contract: the
         // loop must surface the original error verbatim, emit a
         // `Lifecycle::Error`, and not panic. To assert that, the
@@ -668,17 +731,15 @@ mod tests {
         );
         let extension_core = tooling.clone();
         let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        extension_core,
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
+            agent.clone(),
+            provider.clone(),
+            extension_core,
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await;
 
         let session = test_session("rt005-agent", temp_dir.path()).await;
         let session_clone = session.clone();
@@ -734,17 +795,15 @@ mod tests {
         );
         let extension_core = tooling.clone();
         let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        extension_core,
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
+            agent.clone(),
+            provider.clone(),
+            extension_core,
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await;
 
         let session = test_session("rt005b-agent", temp_dir.path()).await;
         let session_clone = session.clone();
@@ -858,17 +917,15 @@ mod tests {
         );
         let extension_core = tooling.clone();
         let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        extension_core,
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
+            agent.clone(),
+            provider.clone(),
+            extension_core,
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await;
 
         let session = test_session("rt005c-agent", temp_dir.path()).await;
 
@@ -1003,16 +1060,14 @@ mod tests {
         // default `PROVIDER_MAX_ATTEMPTS=8` would otherwise widen
         // `max_attempts` to 8 in the emitted `Retry` events).
         let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        extension_core,
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
+            agent.clone(),
+            provider.clone(),
+            extension_core,
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
         .await
         .with_stream_max_retries(3)
         .with_shared_budget(peko_providers::transport::SharedRetryBudget::arc(3));
@@ -1098,6 +1153,78 @@ mod tests {
         }
     }
 
+    /// A reply whose connection breaks partway is asked for again from the
+    /// start: its text is not kept beside the new one, and the call it had
+    /// made does not run.
+    #[tokio::test]
+    #[serial_test::serial(core)]
+    async fn a_reply_broken_partway_leaves_nothing_in_the_retried_one() {
+        peko_identity::init_test_env();
+        let tooling = test_tooling().await;
+        let temp_dir = TempDir::new().unwrap();
+        let (provider, mock) = mock_provider();
+        let written = temp_dir.path().join("written.txt");
+        mock.queue_stream_response(peko_providers::mock::MockResponse::Broken(
+            vec![
+                peko_providers::StreamEvent::ThinkingDelta {
+                    content_index: 0,
+                    delta: "Half a thought".into(),
+                },
+                peko_providers::StreamEvent::TextDelta {
+                    content_index: 0,
+                    delta: "Here is the pl".into(),
+                },
+                peko_providers::StreamEvent::ToolCallEnd {
+                    content_index: 1,
+                    tool_call: ContentBlock::ToolCall {
+                        id: "broken-write".into(),
+                        name: "Write".into(),
+                        arguments: serde_json::json!({"file_path": written, "content": "x"}),
+                    },
+                },
+                peko_providers::StreamEvent::Done {
+                    stop_reason: StopReason::ToolUse,
+                },
+            ],
+            "error decoding response body".into(),
+        ));
+        // No `Done` of its own: the broken reply's stop reason is gone too.
+        mock.queue_stream_response(peko_providers::mock::MockResponse::Stream(vec![
+            peko_providers::StreamEvent::TextDelta {
+                content_index: 0,
+                delta: "Here is the plan.".into(),
+            },
+        ]));
+        let agent = Arc::new(
+            Agent::new_for_test(
+                test_agent_config("broken-reply-agent"),
+                temp_dir.path(),
+                tooling.clone(),
+            )
+            .await
+            .unwrap(),
+        );
+        let loop_ = AgenticLoop::new(
+            agent,
+            provider.clone(),
+            tooling,
+            Arc::new(BackgroundCompactorFactoryAdapter::new(provider.clone())),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await;
+        let session = test_session("broken-reply-agent", temp_dir.path()).await;
+        let result = loop_
+            .run_with_resume("Plan it", Vec::new(), |_| {}, &session, None)
+            .await
+            .unwrap();
+        assert_eq!(result.final_answer, "Here is the plan.");
+        assert_eq!(result.iterations, 1);
+        assert!(!written.exists(), "the broken reply's call must not run");
+        let saved = format!("{:?}", session.read().await.load_history().await.unwrap());
+        assert_eq!(saved.matches("Here is the pl").count(), 1, "{saved}");
+        assert!(!saved.contains("broken-write"), "{saved}");
+    }
+
     // ===================================================================
     // RT-007b: F31b — once the retry budget is exhausted, the loop must
     // surface the original error verbatim (no swallowing, no rewrap)
@@ -1129,16 +1256,14 @@ mod tests {
         );
         let extension_core = tooling.clone();
         let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        extension_core,
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
+            agent.clone(),
+            provider.clone(),
+            extension_core,
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
         .await
         .with_stream_max_retries(3);
 
@@ -1273,16 +1398,14 @@ mod tests {
         );
         let extension_core = tooling.clone();
         let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        extension_core,
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
+            agent.clone(),
+            provider.clone(),
+            extension_core,
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
         .await
         .with_quota_meter(meter);
 
@@ -1550,17 +1673,15 @@ mod tests {
         );
         let extension_core = tooling.clone();
         let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        extension_core,
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
+            agent.clone(),
+            provider.clone(),
+            extension_core,
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await;
 
         let session = test_session("tool-loop-agent", temp_dir.path()).await;
         let result = loop_
@@ -1716,17 +1837,15 @@ mod tests {
                 .unwrap(),
         );
         let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        core,
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
+            agent.clone(),
+            provider.clone(),
+            core,
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await;
 
         let session = test_session("para-tools-agent", temp_dir.path()).await;
         let started = Instant::now();
@@ -1923,16 +2042,14 @@ mod tests {
         let queue: SharedSessionInbox =
             std::sync::Arc::new(crate::async_exec::executor::SessionInbox::new());
         let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        extension_core.clone(),
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
+            agent.clone(),
+            provider.clone(),
+            extension_core.clone(),
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
         .await
         .with_async_completion_queue(queue.clone());
 
@@ -2071,16 +2188,14 @@ mod tests {
 
         let queue: SharedSessionInbox = std::sync::Arc::new(SessionInbox::new());
         let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        extension_core.clone(),
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
+            agent.clone(),
+            provider.clone(),
+            extension_core.clone(),
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
         .await
         .with_async_completion_queue(queue.clone());
 
@@ -2188,16 +2303,14 @@ mod tests {
         );
         let cancel = tokio_util::sync::CancellationToken::new();
         let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        tooling.clone(),
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
+            agent.clone(),
+            provider.clone(),
+            tooling.clone(),
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
         .await
         .with_cancel_token(cancel.clone());
 
@@ -2269,16 +2382,14 @@ mod tests {
         let cancel = tokio_util::sync::CancellationToken::new();
         cancel.cancel(); // pre-cancel
         let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        extension_core,
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
+            agent.clone(),
+            provider.clone(),
+            extension_core,
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
         .await
         .with_cancel_token(cancel);
 
@@ -2517,17 +2628,15 @@ mod tests {
         );
         let extension_core = tooling.clone();
         let loop_ = AgenticLoop::new(
-        agent,
-        provider.clone(),
-        extension_core,
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
+            agent,
+            provider.clone(),
+            extension_core,
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await;
 
         let result = loop_
             .run_with_resume("anything", Vec::new(), |_| {}, &session, Some(history))
@@ -2583,17 +2692,15 @@ mod tests {
         );
         let extension_core = tooling.clone();
         let loop_ = AgenticLoop::new(
-        agent,
-        provider.clone(),
-        extension_core,
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
+            agent,
+            provider.clone(),
+            extension_core,
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await;
 
         let session = test_session(&agent_name, temp_dir.path()).await;
         let session_id = session.id().await;
@@ -2666,17 +2773,15 @@ mod tests {
         );
         let extension_core = tooling.clone();
         let loop_ = AgenticLoop::new(
-        agent.clone(),
-        provider.clone(),
-        extension_core,
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
+            agent.clone(),
+            provider.clone(),
+            extension_core,
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await;
 
         let session = test_session(&agent_name, temp_dir.path()).await;
         let session_id = session.id().await;
@@ -2822,11 +2927,9 @@ mod tests {
             agent,
             provider.clone(),
             tooling.clone(),
-            std::sync::Arc::new(
-                crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                    provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-                ),
-            ),
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
             peko_engine::CompactionConfig::default(),
         )
         .await;
@@ -3214,17 +3317,15 @@ mod tests {
         );
         let expected = provider.model_id().clone();
         let loop_ = AgenticLoop::new(
-        Arc::clone(&agent) as Arc<dyn AgentView>,
-        Arc::clone(&provider),
-        agent.tooling(),
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
+            Arc::clone(&agent) as Arc<dyn AgentView>,
+            Arc::clone(&provider),
+            agent.tooling(),
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await;
 
         // Test path: agent has no resolved id (`new_for_test` skips
         // the resolver). Loop must fall back to `provider.model_id()`.
@@ -3282,17 +3383,15 @@ mod tests {
                 .unwrap(),
         );
         let loop_ = AgenticLoop::new(
-        Arc::clone(&agent) as Arc<dyn AgentView>,
-        Arc::clone(&provider),
-        agent.tooling(),
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
+            Arc::clone(&agent) as Arc<dyn AgentView>,
+            Arc::clone(&provider),
+            agent.tooling(),
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await;
 
         // Pin the field: `iteration=3` → Some(state { iteration: 3 }).
         let ctx = loop_.build_turn_context(3, &[], "test-session", None);
@@ -3346,18 +3445,16 @@ mod tests {
             chrono::Utc::now(),
         ));
         let loop_ = AgenticLoop::new(
-        Arc::clone(&agent) as Arc<dyn AgentView>,
-        Arc::clone(&provider),
-        agent.tooling(),
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await
-    .with_quota_meter(Arc::clone(&meter));
+            Arc::clone(&agent) as Arc<dyn AgentView>,
+            Arc::clone(&provider),
+            agent.tooling(),
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await
+        .with_quota_meter(Arc::clone(&meter));
 
         // Iteration 1: meter not exhausted yet → rising edge false.
         let ctx_pre = loop_.build_turn_context(1, &[], "test-session", None);
@@ -3433,18 +3530,16 @@ mod tests {
         cancel.cancel(); // simulate mid-run PrincipalStop
 
         let loop_ = AgenticLoop::new(
-        Arc::clone(&agent) as Arc<dyn AgentView>,
-        Arc::clone(&provider),
-        agent.tooling(),
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await
-    .with_cancel_token(cancel);
+            Arc::clone(&agent) as Arc<dyn AgentView>,
+            Arc::clone(&provider),
+            agent.tooling(),
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await
+        .with_cancel_token(cancel);
 
         let ctx = loop_.build_turn_context(1, &[], "test-session", None);
         assert!(ctx.soft_cancel_pending);
@@ -3499,17 +3594,15 @@ mod tests {
                 .unwrap(),
         );
         let mut loop_ = AgenticLoop::new(
-        Arc::clone(&agent) as Arc<dyn AgentView>,
-        Arc::clone(&provider),
-        agent.tooling(),
-        std::sync::Arc::new(
-            crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-            ),
-        ),
-        peko_engine::CompactionConfig::default(),
-    )
-    .await;
+            Arc::clone(&agent) as Arc<dyn AgentView>,
+            Arc::clone(&provider),
+            agent.tooling(),
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await;
         // Drop the test-side handle so the loop is the unique owner
         // of the `Arc<Agent>`. This is the precondition for
         // `Arc::get_mut(&mut loop_.agent)` to succeed — pinning this
@@ -3602,11 +3695,9 @@ mod tests {
             agent.clone(),
             provider.clone(),
             extension_core,
-            std::sync::Arc::new(
-                crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                    provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-                ),
-            ),
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
             peko_engine::CompactionConfig::default(),
         )
         .await
@@ -3686,11 +3777,9 @@ mod tests {
             agent.clone(),
             provider.clone(),
             extension_core,
-            std::sync::Arc::new(
-                crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                    provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-                ),
-            ),
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
             peko_engine::CompactionConfig::default(),
         )
         .await
@@ -3804,11 +3893,9 @@ mod tests {
             agent.clone(),
             provider.clone(),
             extension_core,
-            std::sync::Arc::new(
-                crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                    provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-                ),
-            ),
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
             peko_engine::CompactionConfig::default(),
         )
         .await
@@ -3921,11 +4008,9 @@ mod tests {
                 agent.clone(),
                 provider.clone(),
                 extension_core,
-                std::sync::Arc::new(
-                    crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                        provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-                    ),
-                ),
+                std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                    provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+                )),
                 peko_engine::CompactionConfig::default(),
             )
             .await
@@ -3987,11 +4072,9 @@ mod tests {
                 agent.clone(),
                 provider.clone(),
                 extension_core,
-                std::sync::Arc::new(
-                    crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                        provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-                    ),
-                ),
+                std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                    provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+                )),
                 peko_engine::CompactionConfig::default(),
             )
             .await
@@ -4056,11 +4139,9 @@ mod tests {
             agent.clone(),
             provider.clone(),
             extension_core,
-            std::sync::Arc::new(
-                crate::engine::background_compactor_factory_compat::BackgroundCompactorFactoryAdapter::new(
-                    provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>,
-                ),
-            ),
+            std::sync::Arc::new(BackgroundCompactorFactoryAdapter::new(
+                provider.clone() as std::sync::Arc<dyn peko_engine::ProviderView>
+            )),
             peko_engine::CompactionConfig::default(),
         )
         .await;

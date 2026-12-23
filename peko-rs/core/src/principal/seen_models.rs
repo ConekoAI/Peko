@@ -1,26 +1,15 @@
 //! `seen_models.json` — first-use-per-model tracking for the
 //! audit-warning UX.
 //!
-//! Phase 4 of `feature/multi-model-subagents` (plan:
-//! `/Users/rlsn/.claude/plans/goofy-humming-wall.md`). Persists a
-//! per-principal set of model ids the principal has already
-//! called. Powers `mark_model_seen(model_id) -> bool` which
-//! returns `true` on first use so the caller can pick
-//! `Warning` severity for the audit row instead of `Info`.
+//! Persists a per-principal set of model ids the principal has already
+//! called. [`mark_seen`] records a model and returns `true` on
+//! first use so the caller can pick `Warning` severity for the
+//! audit row instead of `Info`.
 //!
-//! ## Atomic-write pattern
-//!
-//! Mirrors `peko-rs/core/src/daemon/config_drift.rs:17-21, 274-298`:
-//!
-//! 1. Serialize the in-memory set to pretty JSON.
-//! 2. Write to `<path>.json.tmp`.
-//! 3. `sync_all()` to flush.
-//! 4. `rename` `.tmp` over the real file — POSIX-atomic.
-//!
-//! A crash before step 4 leaves the previous good copy intact; a
-//! crash after leaves the new file in place. The loader silently
-//! discards an orphaned `.tmp` (same as
-//! `peko-rs/quota/src/state.rs:80-93`).
+//! Each run holds its own copy of the set, read when the run
+//! starts; the file is shared. A model new to a run is therefore
+//! looked up in the file before it counts as a first use. Two runs
+//! that first use a model at the same moment may both report it.
 //!
 //! ## On-disk shape
 //!
@@ -36,8 +25,8 @@
 //! file loads cleanly.
 
 use std::collections::BTreeSet;
-use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -74,7 +63,6 @@ impl SeenModels {
     /// the file is missing (fresh principal). Errors only on
     /// parse / I/O failures; the atomic-rename persistence
     /// means we never see a partial write under the real path.
-    /// Orphaned `.tmp` siblings are silently discarded.
     pub fn load(path: &Path) -> Result<Self> {
         match std::fs::read(path) {
             Ok(bytes) => {
@@ -88,26 +76,11 @@ impl SeenModels {
         }
     }
 
-    /// Atomic save: serialize → `.tmp` → fsync → rename over
-    /// the real file. Creates parent dirs if missing.
+    /// Replace the file. Creates parent dirs if missing.
     pub fn save(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("create parent dir {}", parent.display()))?;
-        }
-        let tmp = path.with_extension("json.tmp");
         let json = serde_json::to_vec_pretty(self).context("serialize seen_models")?;
-        {
-            let mut file =
-                std::fs::File::create(&tmp).with_context(|| format!("create {}", tmp.display()))?;
-            file.write_all(&json)
-                .with_context(|| format!("write {}", tmp.display()))?;
-            file.sync_all()
-                .with_context(|| format!("fsync {}", tmp.display()))?;
-        }
-        std::fs::rename(&tmp, path)
-            .with_context(|| format!("rename {} → {}", tmp.display(), path.display()))?;
-        Ok(())
+        peko_fs_persistence::atomic_write_unsynced(path, &json)
+            .with_context(|| format!("write {}", path.display()))
     }
 
     /// `true` if the model id is already in the set, `false`
@@ -130,6 +103,30 @@ impl SeenModels {
         }
         Ok(fresh)
     }
+}
+
+/// Record that the principal at `workspace_path` used `model_id`.
+/// Returns whether this is its first use. `seen` is the run's own
+/// copy of the set; only a model missing from it touches the file.
+/// A file that cannot be read or written is logged and costs at most
+/// a repeated first use.
+pub fn mark_seen(seen: &Mutex<BTreeSet<String>>, workspace_path: &Path, model_id: &str) -> bool {
+    let mut seen = seen.lock().expect("seen_models mutex poisoned");
+    if seen.contains(model_id) {
+        return false;
+    }
+    let path = seen_models_path(workspace_path);
+    let mut stored = SeenModels::load(&path).unwrap_or_else(|e| {
+        tracing::warn!("{e:#}; starting seen_models.json over");
+        SeenModels::empty()
+    });
+    stored.models.extend(seen.iter().cloned());
+    let fresh = stored.add_then_save(model_id, &path).unwrap_or_else(|e| {
+        tracing::warn!("failed to persist seen_models.json: {e:#}");
+        true
+    });
+    *seen = stored.models;
+    fresh
 }
 
 /// Resolve the canonical `seen_models.json` path for a

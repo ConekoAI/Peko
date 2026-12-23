@@ -50,8 +50,7 @@ pub fn render_quota_tripped_section() -> String {
 pub struct TurnPromptContext {
     /// Principal runtime id (for hook dispatch).
     pub principal_id: String,
-    /// Real session id for this run — stamped onto the
-    /// `SessionSnapshot` the `SessionContextBuild` hook receives.
+    /// Real session id for this run.
     pub session_id: String,
     /// Role name (for `{{role_name}}`; `{{agent_name}}` is a legacy
     /// alias rendered with the same value).
@@ -105,7 +104,7 @@ pub struct TurnPromptContext {
     /// Tool definitions resolved by the loop for this iteration. The
     /// renderer does NOT consume this field — tool catalogs travel
     /// exclusively on the wire as the `tools[]` JSON-schema array,
-    /// built by the engine's `build_tool_definitions`. Kept on the
+    /// built by `ToolingSeam::list_tool_definitions`. Kept on the
     /// typed context so hook handlers can introspect the visible set
     /// if they need to.
     pub tool_definitions: Vec<ToolDefinition>,

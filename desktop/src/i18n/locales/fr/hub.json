@@ -9,11 +9,8 @@
     "notSignedIn": "PekoHub · non connecté",
     "signInAgain": "Relancer la connexion",
     "signInWith": "Se connecter avec PekoHub",
-    "signOut": "Se déconnecter",
     "logOut": "Se déconnecter",
     "waiting": "En attente de la redirection depuis PekoHub… terminez la connexion dans votre navigateur pour continuer. Si la page ne s'est pas ouverte, recommencez.",
-    "connectFailed": "Vous êtes connecté, mais cet ordinateur n'a pas pu se connecter à PekoHub : {{error}}",
-    "unknownError": "erreur inconnue",
     "signInFailed": "Échec de la connexion. Vérifiez votre navigateur et réessayez.",
     "useSignInPicture": "Utiliser mon image de connexion",
     "editProfile": "Modifier le profil"

@@ -10,6 +10,7 @@ on:
     branches: [master, main]
     paths:
       - 'desktop/**'
+      - 'mods/**'
       - 'peko-rs/core/src/ipc/fixtures/**'
       - 'peko-rs/protocol/**'
       - '.github/workflows/desktop.yml'
@@ -17,6 +18,7 @@ on:
     branches: [master, main]
     paths:
       - 'desktop/**'
+      - 'mods/**'
       - 'peko-rs/core/src/ipc/fixtures/**'
       - 'peko-rs/protocol/**'
       - '.github/workflows/desktop.yml'
@@ -57,7 +59,8 @@ jobs:
               - 'desktop/*.json'
               - 'desktop/*.ts'
               - 'desktop/*.html'
-              - 'desktop/audit.toml'
+              # Built into the app (src-tauri/src/mods.rs).
+              - 'mods/**'
               - 'desktop/.trivyignore'
               # The runtime's wire types the desktop's tests build (peko-protocol).
               - 'peko-rs/protocol/**'
@@ -282,34 +285,10 @@ jobs:
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
 
+      # To ignore an advisory, list it with the reason in
+      # desktop/src-tauri/.cargo/audit.toml, which cargo-audit reads from here.
       - name: Audit Rust dependencies
-        run: |
-          # `audit.toml` is searched starting from the working directory
-          # and walking ancestors. It correctly suppresses the
-          # `unic-*` and `glib` warnings, but newer versions of
-          # `cargo-audit` (≥0.21) appear to require `--ignore` for
-          # the vulnerability (RUSTSEC-2026-0185 quinn-proto) class.
-          # The CLI flag is a belt-and-suspenders fallback that
-          # matches the entries in `desktop/audit.toml`.
-          #
-          # When any of these advisories are resolved upstream, drop
-          # the matching `--ignore` from this list AND from
-          # `audit.toml` in the same commit.
-          cargo audit --ignore RUSTSEC-2025-0075 \
-                      --ignore RUSTSEC-2025-0080 \
-                      --ignore RUSTSEC-2025-0098 \
-                      --ignore RUSTSEC-2025-0100 \
-                      --ignore RUSTSEC-2024-0429 \
-                      --ignore RUSTSEC-2024-0412 \
-                      --ignore RUSTSEC-2024-0413 \
-                      --ignore RUSTSEC-2024-0416 \
-                      --ignore RUSTSEC-2024-0418 \
-                      --ignore RUSTSEC-2026-0185 \
-                      --ignore RUSTSEC-2026-0186 \
-                      --ignore RUSTSEC-2026-0190 \
-                      --ignore RUSTSEC-2026-0194 \
-                      --ignore RUSTSEC-2026-0195 \
-                      --ignore RUSTSEC-2026-0204
+        run: cargo audit
 
       - name: Audit npm dependencies
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

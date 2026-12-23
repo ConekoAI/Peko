@@ -335,8 +335,7 @@ impl ConnectionManager {
 
     /// Connect to a Windows named pipe (ADR-038) and round-trip a Ping.
     ///
-    /// Mirrors `connect_unix_with_timeout`
-    /// in shape. Tokio's `ClientOptions::open` is synchronous (it calls
+    /// Mirrors `connect_unix_with_timeout` in shape. Tokio's `ClientOptions::open` is synchronous (it calls
     /// `CreateFileW`), so we wrap the whole open-and-ping in
     /// `spawn_blocking` to keep the async runtime non-blocked, then
     /// apply a timeout.
@@ -411,32 +410,11 @@ impl ConnectionManager {
 
 /// Local helper struct used by `connect_pipe_with_timeout` to shuttle the
 /// freshly-opened `NamedPipeClient` and its name out of the blocking
-/// `spawn_blocking` closure. On non-Windows builds the struct is unused
-/// and the type alias resolves to a unit stub.
+/// `spawn_blocking` closure.
 #[cfg(windows)]
 struct NamedPipeHandle {
     client: tokio::net::windows::named_pipe::NamedPipeClient,
     name: String,
-}
-
-#[cfg(all(not(windows), not(unix)))]
-struct NamedPipeHandle {}
-
-/// Stub for non-Unix platforms
-#[cfg(not(unix))]
-impl ConnectionManager {
-    #[allow(dead_code)]
-    async fn connect_unix(_path: &str) -> anyhow::Result<ConnectionHandle> {
-        anyhow::bail!("Unix sockets not supported on this platform")
-    }
-
-    #[allow(dead_code)]
-    pub(crate) async fn connect_unix_with_timeout(
-        _path: &str,
-        _timeout: Duration,
-    ) -> anyhow::Result<ConnectionHandle> {
-        anyhow::bail!("Unix sockets not supported on this platform")
-    }
 }
 
 /// The file of a CLI's reply socket; removing it when the connection is

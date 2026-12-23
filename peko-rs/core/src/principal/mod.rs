@@ -64,10 +64,8 @@ pub mod secret_requests;
 pub mod seed;
 pub mod seed_origin;
 pub mod setup_status;
-// Phase 4 of `feature/multi-model-subagents` (plan:
-// `/Users/rlsn/.claude/plans/goofy-humming-wall.md`).
-// `seen_models.json` persistence + the `PrincipalContext::mark_model_seen`
-// helper that powers the first-use-per-model audit-warning UX.
+// `seen_models.json` persistence + the `mark_seen` helper that powers
+// the first-use-per-model audit-warning UX.
 pub mod former_names;
 pub(crate) mod owner_conversations;
 pub mod owner_name;

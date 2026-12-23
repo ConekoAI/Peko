@@ -41,7 +41,6 @@ pub fn should_auto_compact(
 
 /// Quota configuration for background compaction
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub struct CompactionQuota {
     /// Minimum time between compactions
     pub cooldown_seconds: u64,
@@ -209,62 +208,6 @@ impl BackgroundCompactor {
         }
     }
 
-    /// Create with custom config and quota
-    #[allow(dead_code)]
-    pub fn with_config(
-        provider: Arc<dyn ProviderView>,
-        config: CompactionConfig,
-        quota: CompactionQuota,
-        meter: Arc<QuotaMeter>,
-    ) -> Self {
-        let (request_tx, mut request_rx) = mpsc::channel::<CompactionRequest>(4);
-        let state = Arc::new(Mutex::new(WorkerState {
-            last_compaction: None,
-            compaction_count: 0,
-            consecutive_auto: 0,
-            consecutive_failures: 0,
-            is_compacting: false,
-        }));
-
-        let state_clone = state.clone();
-        let meter_clone = Arc::clone(&meter);
-        // ADR-141 D1: compaction writes the record of the run it
-        // compacts; the run built this compactor inside its scope.
-        let acting_for = UsageAttribution::current();
-
-        // Spawn background worker task with custom config. Same
-        // `QuotaScope::with` wrap as `new` — see comment there.
-        tokio::spawn(async move {
-            let worker_body = async move {
-                debug!("Background compaction worker started (custom config)");
-
-                while let Some(request) = request_rx.recv().await {
-                    let provider = provider.clone();
-                    let state = state_clone.clone();
-                    let config = config.clone();
-
-                    // Process compaction request with custom config
-                    let result =
-                        process_compaction_request_with_config(request, provider, state, config)
-                            .await;
-
-                    if let Err(e) = result {
-                        error!("Background compaction error: {}", e);
-                    }
-                }
-
-                debug!("Background compaction worker stopped");
-            };
-            UsageAttribution::with(acting_for, QuotaScope::with(meter_clone, worker_body)).await;
-        });
-
-        Self {
-            request_tx,
-            state,
-            quota,
-        }
-    }
-
     /// Request compaction (non-blocking)
     /// Returns receiver for result
     pub async fn request_compaction(
@@ -357,31 +300,6 @@ impl BackgroundCompactor {
         true
     }
 
-    /// Get current worker status
-    #[allow(dead_code)]
-    pub async fn status(&self) -> String {
-        let state = self.state.lock().await;
-        let cooldown_remaining = state
-            .last_compaction
-            .map(|last| {
-                let elapsed = last.elapsed().unwrap_or(Duration::ZERO).as_secs();
-                if elapsed < self.quota.cooldown_seconds {
-                    format!("{}s", self.quota.cooldown_seconds - elapsed)
-                } else {
-                    "ready".to_string()
-                }
-            })
-            .unwrap_or_else(|| "ready".to_string());
-
-        format!(
-            "🧹 Compactions: {} | Consecutive auto: {} | Cooldown: {} | In progress: {}",
-            state.compaction_count,
-            state.consecutive_auto,
-            cooldown_remaining,
-            if state.is_compacting { "yes" } else { "no" }
-        )
-    }
-
     /// Hydrate the worker quota state from the persisted per-session
     /// snapshot (compaction audit fix #4).
     ///
@@ -461,7 +379,7 @@ async fn process_compaction_request_with_config(
     }
 
     // Perform compaction. The worker task is already inside a
-    // `QuotaScope::with` (see `BackgroundCompactor::new`/`with_config`),
+    // `QuotaScope::with` (see `BackgroundCompactor::new`),
     // so `Compactor::compact` builds its own `StackedMeteredProvider`
     // from the active task-local inside `generate_summary_with_llm`.
     // The summarization LLM call then auto-charges.

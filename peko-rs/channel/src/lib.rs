@@ -98,7 +98,7 @@ pub use answering::{Answering, AnsweringEntry, AnsweringPhase, AnsweringTurn, Ty
 pub use attention::{AttentionItem, ChannelAttention};
 pub use board::{Authority, Board, BoardItem, Covered};
 pub use cli_handlers::ChannelCliRouter;
-pub use cost::{audit_meter, AuditChannelMeter, ChannelMeter, NoopChannelMeter};
+pub use cost::{AuditChannelMeter, ChannelMeter, NoopChannelMeter};
 pub use cursors::ChannelCursors;
 pub use port::{
     dm_channel_id, local_principal, portable_post, portable_proven_post, short_name_unambiguous,

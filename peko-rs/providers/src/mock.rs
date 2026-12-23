@@ -25,6 +25,11 @@ pub enum MockResponse {
     /// Return a stream that sends these events and then says nothing
     /// more, without ending: a model that is still answering.
     Silent(Vec<StreamEvent>),
+    /// Return a stream that sends these events and then fails with this
+    /// error: a connection lost in the middle of an answer.
+    Broken(Vec<StreamEvent>, String),
+    /// Crash instead of answering.
+    Panic(String),
     /// Return this stream, or this error, once the notify fires: a model
     /// that is thinking until the test lets it answer.
     Held(Result<Vec<StreamEvent>, String>, Arc<tokio::sync::Notify>),
@@ -278,7 +283,7 @@ impl MockAdapter {
     /// Rough text-to-token estimate for mock usage synthesis.
     ///
     /// Mirrors the char-budget heuristic in
-    /// `crate::session::compaction::Compactor::estimate_tokens`
+    /// `peko_session::compaction::Compactor::estimate_tokens`
     /// (`(s.len() + 20) / 4 + 4`) — duplicated locally to keep the
     /// providers crate's dependency direction (providers → session
     /// would invert). Used at queue time to populate
@@ -320,7 +325,10 @@ impl MockAdapter {
                 response.model = model_id.to_string();
                 Ok(response)
             }
-            Some(MockResponse::Error(msg)) => Err(anyhow::anyhow!(msg)),
+            Some(MockResponse::Error(msg) | MockResponse::Broken(_, msg)) => {
+                Err(anyhow::anyhow!(msg))
+            }
+            Some(MockResponse::Panic(msg)) => panic!("{msg}"),
             Some(MockResponse::Silent(_) | MockResponse::Held(..)) => {
                 Err(anyhow::anyhow!("a stream that stays open has no chat form"))
             }
@@ -376,6 +384,7 @@ impl MockAdapter {
     ) -> Result<Pin<Box<dyn futures::Stream<Item = anyhow::Result<StreamEvent>> + Send>>> {
         self.record_request(messages, tools, true, options);
         let events = match self.pop_stream_response() {
+            Some(MockResponse::Panic(msg)) => panic!("{msg}"),
             Some(MockResponse::Stream(events)) => events,
             Some(MockResponse::Success(response)) => {
                 // Convert ChatResponse to stream events
@@ -430,6 +439,14 @@ impl MockAdapter {
                     futures::stream::iter(events.into_iter().map(Ok))
                         .chain(futures::stream::pending()),
                 ));
+            }
+            Some(MockResponse::Broken(events, msg)) => {
+                let items: Vec<Result<StreamEvent>> = events
+                    .into_iter()
+                    .map(Ok)
+                    .chain(std::iter::once(Err(anyhow::anyhow!(msg))))
+                    .collect();
+                return Ok(Box::pin(futures::stream::iter(items)));
             }
             Some(MockResponse::Held(answer, release)) => {
                 use futures::StreamExt;

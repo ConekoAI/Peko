@@ -36,9 +36,7 @@ pub struct ScheduledMessage {
 }
 
 async fn client() -> Result<crate::ipc::IpcClient, String> {
-    crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))
+    crate::ipc::engine().await
 }
 
 /// The engine's reason, when it refused, without the `[kind]` it leads with.

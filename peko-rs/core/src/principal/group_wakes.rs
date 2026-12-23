@@ -10,6 +10,7 @@
 //!
 //! A person's post is never counted here and never held.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -39,9 +40,20 @@ pub const REQUEST_ID_PREFIX: &str = "wakes-";
 /// One lock for every book: each change is a small read, edit and write.
 static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Books whose file is there but cannot be opened, by path: the limits
+/// hold from here until it can.
+static UNSAVED: LazyLock<std::sync::Mutex<HashMap<PathBuf, File>>> =
+    LazyLock::new(Default::default);
+
 /// Wakes every task that waits for a limit to free up, after any change
 /// to any book (a reset, new limits, a new held post).
 static CHANGED: LazyLock<tokio::sync::Notify> = LazyLock::new(tokio::sync::Notify::new);
+
+fn unsaved() -> std::sync::MutexGuard<'static, HashMap<PathBuf, File>> {
+    UNSAVED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// Resolves when some book changes after this call (the wait starts when
 /// the future is made, not when it is first polled).
@@ -290,13 +302,24 @@ impl WakeBook {
         }
     }
 
-    fn load(&self) -> File {
-        let mut file: File = std::fs::read(&self.path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+    /// The book, and whether it may be saved back: not when the file is
+    /// there but cannot be opened.
+    fn load(&self) -> (File, bool) {
+        let (mut file, readable) = match peko_fs_persistence::read_json_or_set_aside(&self.path) {
+            Ok(file) => {
+                unsaved().remove(&self.path);
+                (file, true)
+            }
+            Err(e) => {
+                tracing::warn!(path = %self.path.display(), "group wakes: cannot be read: {e}");
+                (
+                    unsaved().get(&self.path).cloned().unwrap_or_default(),
+                    false,
+                )
+            }
+        };
         file.channel.clone_from(&self.channel);
-        file
+        (file, readable)
     }
 
     fn save(&self, file: &File) {
@@ -318,10 +341,14 @@ impl WakeBook {
             let _guard = LOCK
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let mut file = self.load();
+            let (mut file, readable) = self.load();
             file.prune(now);
             let out = change(&mut file);
-            self.save(&file);
+            if readable {
+                self.save(&file);
+            } else {
+                unsaved().insert(self.path.clone(), file);
+            }
             out
         };
         CHANGED.notify_waiters();
@@ -332,7 +359,7 @@ impl WakeBook {
         let _guard = LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut file = self.load();
+        let (mut file, _) = self.load();
         file.prune(now);
         file
     }
@@ -695,5 +722,23 @@ mod tests {
             serde_json::from_str::<Vec<Limit>>(&json).unwrap(),
             [Limit::Count(3), Limit::None]
         );
+    }
+
+    #[test]
+    fn a_broken_file_is_kept() {
+        let (book, _dir) = book();
+        crate::security::assert_a_broken_file_is_kept(&book.path, || {
+            book.spend(at(0));
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_limit_holds_while_the_book_cannot_be_opened() {
+        let (book, _dir) = book();
+        std::fs::create_dir_all(book.path.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&book.path, &book.path).unwrap();
+        let woken = (0..100).filter(|_| book.spend(at(0))).count();
+        assert_eq!(woken, DEFAULT_PER_HOUR as usize);
     }
 }

@@ -1,4 +1,4 @@
-use tauri::{AppHandle, Emitter, Listener, Manager};
+use tauri::{AppHandle, Manager};
 
 pub mod clients;
 pub mod commands;
@@ -13,7 +13,6 @@ pub mod state;
 pub mod storage;
 pub mod telemetry;
 pub mod tray;
-pub mod updater;
 pub mod usage;
 pub mod webview_language;
 pub mod window_fit;
@@ -81,7 +80,6 @@ pub fn run() {
                 )
                 .build(),
         )
-        .plugin(tauri_plugin_os::init())
         // In-app updates (commands/update.rs).
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_shell::init())
@@ -91,7 +89,7 @@ pub fn run() {
         // call in the setup closure below + the OS-side metadata
         // (Info.plist `CFBundleURLTypes`, NSIS installer, deb metadata).
         .plugin(tauri_plugin_deep_link::init())
-        .manage(tauri::async_runtime::block_on(state::init_state()))
+        .manage(state::AppState::new())
         .setup(|app| {
             allow_attachment_dirs(app.handle());
 
@@ -142,8 +140,7 @@ pub fn run() {
             computer::register_shortcut(app.handle());
 
             // Install the sidecar supervisor (ADR-043). This is the
-            // canonical owner of the engine lifecycle from now on —
-            // the legacy `daemon` module defers to it.
+            // canonical owner of the engine lifecycle.
             let supervisor = sidecar::install(&app.handle().clone());
             supervisor.set_expected_version(expected_engine_version());
 
@@ -152,68 +149,13 @@ pub fn run() {
             // folder yet: then the setup wizard chooses one first and
             // starts the engine itself (`home::setup_finish`).
             home::evaluate_at_boot();
-            let supervisor_for_spawn = supervisor.clone();
-            let app_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 if home::engine_held() {
                     return;
                 }
-                if let Err(e) = supervisor_for_spawn.start() {
+                if let Err(e) = supervisor.start() {
                     eprintln!("[peko-desktop] sidecar spawn failed: {e}");
-                    let _ = app_handle.emit(
-                        "engine-state-changed",
-                        &sidecar::EngineState::Failed {
-                            message: format!("spawn failed: {e}"),
-                        },
-                    );
                 }
-            });
-
-            // Bridge: EngineState → RuntimeStatus.
-            //
-            // The supervisor is the single source of truth for engine
-            // lifecycle (ADR-043). The AppState's `RuntimeStatus` is
-            // a derived view of that state, updated reactively via the
-            // `engine-state-changed` event — never by an independent
-            // probe. The legacy init-state probe was racy: it ran
-            // before this supervisor existed and produced spurious
-            // "Disconnected" labels (and double-spawned the daemon).
-            //
-            // (a) Initial-state capture handles the race where the
-            // supervisor's first emit fires before the listener is
-            // registered — without this, a fast-starting engine would
-            // be reported as `Disconnected` until its next emit.
-            //
-            // (b) The listener's EventId is dropped intentionally:
-            // Tauri's event system keeps listeners alive for the
-            // AppHandle's lifetime, so no `unlisten` is needed. A
-            // future reader should not "fix" the dropped handle.
-            let app_handle_for_bridge = app.handle().clone();
-            let supervisor_for_bridge = supervisor.clone();
-            tauri::async_runtime::spawn(async move {
-                update_local_runtime(
-                    &app_handle_for_bridge,
-                    map_engine_state_to_runtime_status(&supervisor_for_bridge.state()),
-                )
-                .await;
-
-                let listener_handle = app_handle_for_bridge.clone();
-                let _ = app_handle_for_bridge.listen("engine-state-changed", move |event| {
-                    // Best-effort parse — the supervisor always
-                    // emits `EngineState`, but a malformed payload
-                    // shouldn't crash the listener. If parsing
-                    // fails, leave the current status; the next
-                    // emit will retry.
-                    if let Ok(engine_state) =
-                        serde_json::from_str::<sidecar::EngineState>(event.payload())
-                    {
-                        let handle = listener_handle.clone();
-                        let status = map_engine_state_to_runtime_status(&engine_state);
-                        tauri::async_runtime::spawn(async move {
-                            update_local_runtime(&handle, status).await;
-                        });
-                    }
-                });
             });
 
             Ok(())
@@ -260,8 +202,7 @@ pub fn run() {
             // and the main loop is tearing down.
             if let tauri::RunEvent::Exit = event {
                 if let Some(sup) = app_handle.try_state::<std::sync::Arc<sidecar::Supervisor>>() {
-                    let sup = sup.inner().clone();
-                    let _ = sup.stop();
+                    sup.stop_for_exit();
                 }
             }
         });
@@ -310,36 +251,6 @@ fn answer_permission(
             PermissionResponse::Allow
         }
         _ => PermissionResponse::Default,
-    }
-}
-
-/// Map a supervisor `EngineState` to the AppState's `RuntimeStatus`.
-///
-/// The supervisor is the canonical owner of the engine lifecycle;
-/// this mapping is the single derivation point that turns supervisor
-/// state into the local-runtime status the AppState exposes.
-fn map_engine_state_to_runtime_status(state: &sidecar::EngineState) -> state::RuntimeStatus {
-    use sidecar::EngineState::*;
-    match state {
-        Running { .. } => state::RuntimeStatus::Connected,
-        Starting | Restarting { .. } => state::RuntimeStatus::Connecting,
-        Failed { .. } => state::RuntimeStatus::Error,
-        Stopped => state::RuntimeStatus::Disconnected,
-    }
-}
-
-/// Update the AppState's `local` runtime entry with the given status.
-///
-/// Cheap — the AppState holds an `RwLock<HashMap<…>>`, so this only
-/// takes a write lock for the duration of the map insert. The
-/// `RuntimeConnection` carries everything else (id, name, ipc_path)
-/// that the original `local_default()` set, so only the `status`
-/// field needs to change.
-async fn update_local_runtime(app_handle: &AppHandle, status: state::RuntimeStatus) {
-    let app_state = app_handle.state::<state::AppState>();
-    if let Some(mut local) = app_state.get_runtime("local").await {
-        local.status = status;
-        app_state.set_runtime(local).await;
     }
 }
 

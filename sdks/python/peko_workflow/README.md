@@ -3,8 +3,8 @@
 Client SDK for **agent-authored workflows** (ADR-061): plain Python
 files in a principal's workspace that call back into the peko daemon over IPC
 to execute tools **with the calling peko's identity** — server-side principal
-resolution, server-side capability derivation, execution through the F37
-funnel (capability gate, hooks, audit).
+resolution, then the same dispatcher as any other call of that peko (trust
+checks, tool ledger, audit).
 
 The SDK is stdlib-only (`socket` + `json` + `os`) and holds no credentials and
 no policy: everything it can do, the calling peko can do.
@@ -14,16 +14,31 @@ no policy: everything it can do, the calling peko can do.
 ```python
 import peko_workflow as peko
 
-# Glob runs as *your* principal: the daemon resolves the session key,
-# derives the principal's grants, and routes through the capability gate.
+# Glob runs as *your* principal: the daemon resolves the session key and
+# checks the call against whom the run is for.
 result = peko.tools.call("Glob", pattern="*.py", path="/some/dir")
 print(result)  # the tool's structured result
 
 try:
     peko.tools.call("Bash", command="rm -rf /")
 except peko.ToolError as e:
-    print(f"denied by the capability gate: {e.content}")
+    print(f"refused or failed: {e.content}")
 ```
+
+## How long a call waits
+
+`tools.call` waits until the tool is done, however long that takes; the
+workflow's or hook's own time limit still ends the script. While a call is
+quiet the SDK checks that the engine is still there, and raises `DaemonError`
+when it has stopped or restarted. To wait less, pass `_timeout` in seconds:
+
+```python
+peko.tools.call("ModelCall", _timeout=30, prompt="…")
+```
+
+Past `_timeout` the call raises `DaemonError`, but the engine is not told: the
+tool may still finish, so do not repeat a call that changes something. (A plain
+`timeout` goes to the tool as one of its parameters.)
 
 ## Workspace path defaults
 
@@ -84,8 +99,8 @@ mirroring the Rust `DaemonClient`.
  "result": {"matches": ["a.py"]}, "success": true, "truncated": false}
 ```
 
-`success: false` covers tool errors *and* capability-gate denials (the
-fail-closed path surfaces as data, not a transport error). An invalid or
+`success: false` covers tool errors *and* refused calls (a refusal
+surfaces as data, not a transport error). An invalid or
 expired `run_token` instead answers with a transport-level
 `{"type": "error", ...}` packet (raised as `DaemonError`). Results larger
 than the 60 000-byte datagram budget arrive with `truncated: true`, `content`
@@ -93,8 +108,9 @@ clipped with a `[truncated by peko: ...]` marker, and `result: null`.
 
 ## Platform support
 
-macOS/Linux (unix datagram sockets) only for the spike. The Windows named-pipe
-transport (`\\.\pipe\peko-<user>`, ADR-038) is a TODO.
+macOS and Linux (unix datagram sockets). On Windows the engine listens on a
+named pipe (`\\.\pipe\peko-<user>`, ADR-038), which the SDK does not speak yet:
+calling a tool there raises `DaemonError`.
 
 ## License
 

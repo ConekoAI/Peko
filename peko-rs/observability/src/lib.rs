@@ -202,12 +202,6 @@ impl Observability {
         metrics.counter(name, value);
     }
 
-    /// Record a timing
-    pub async fn timing(&self, name: &str, duration_ms: u64) {
-        let mut metrics = self.metrics.write().await;
-        metrics.histogram(name, duration_ms);
-    }
-
     /// Start a trace span
     pub async fn start_span(&self, name: &str, parent_id: Option<&str>) -> TraceSpan {
         let tracer = self.tracer.read().await;
@@ -218,21 +212,6 @@ impl Observability {
     pub async fn get_audit_log(&self, limit: usize) -> Vec<AuditEvent> {
         let audit = self.audit.read().await;
         audit.get_entries(limit).await
-    }
-}
-
-/// Health status
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HealthStatus {
-    Healthy,
-    Degraded,
-    Unhealthy,
-}
-
-impl HealthStatus {
-    #[must_use]
-    pub fn is_healthy(&self) -> bool {
-        matches!(self, HealthStatus::Healthy)
     }
 }
 

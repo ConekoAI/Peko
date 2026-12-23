@@ -637,11 +637,7 @@ impl DeviceLists {
     /// that no longer checks out is dropped, with a warning.
     #[must_use]
     pub fn new(path: Option<PathBuf>) -> Self {
-        let file: ListsFile = path
-            .as_ref()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let (path, file) = crate::security::open_state::<ListsFile>(path);
         let mut lists = HashMap::new();
         for (account, links) in file.accounts {
             match DeviceList::verify(&account, links) {
@@ -1710,5 +1706,17 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_broken_file_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("device_lists.json");
+        let links = first(&key()).links;
+        crate::security::assert_a_broken_file_is_kept(&path, || {
+            DeviceLists::new(Some(path.clone()))
+                .accept(ACCOUNT, links.clone())
+                .unwrap();
+        });
     }
 }

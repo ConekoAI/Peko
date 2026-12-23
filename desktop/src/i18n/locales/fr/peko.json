@@ -182,7 +182,6 @@
     "stopping": "Arrêt…",
     "stopHint": "Il s'arrête après l'étape en cours et garde ce qu'il a déjà fait.",
     "empty": "Rien pour l'instant. Les étapes apparaissent ici au fur et à mesure.",
-    "reportTitle": "Rapport de préparation",
     "hide": "Masquer le rapport de préparation",
     "stepFailed": "Cette étape a échoué",
     "titleSteps": "{{name}} suit ses étapes de préparation",

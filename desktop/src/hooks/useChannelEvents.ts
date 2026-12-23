@@ -2,10 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
-  channelEvents,
   channelEventsPage,
   channelEventsWatch,
-  type ChannelEvent,
   type ChannelEventsPage,
   type RuntimeId,
 } from "../lib/api";
@@ -16,36 +14,6 @@ const DEFAULT_RUNTIME_ID = "local";
 
 function effectiveRuntimeId(runtimeId?: RuntimeId): string {
   return runtimeId ?? DEFAULT_RUNTIME_ID;
-}
-
-/**
- * Fetch the full event log for one channel. `since` is the cursor
- * returned by the prior fetch — None / null means "from the start".
- *
- * PR-1 ships read-only with a 10s refetchInterval fallback so the
- * UI auto-refreshes even if the daemon hasn't emitted a `peko-stream`
- * event yet. PR-2 wires the actual event subscription and bumps
- * `staleTime` so the interval becomes a safety net, not the primary
- * mechanism.
- *
- * Reads are membership-gated runtime-side (ADR-058): when the local
- * principal is not a member of the channel, the query rejects with a
- * `ChannelError` whose `kind === "forbidden"` so the UI can render a
- * membership gate instead of a generic failure.
- */
-export function useChannelEvents(
-  channelId: string | undefined,
-  since?: string | null,
-  runtimeId?: RuntimeId,
-) {
-  const rid = effectiveRuntimeId(runtimeId);
-  return useQuery<ChannelEvent[], ChannelError>({
-    queryKey: ["channel-events", rid, channelId, since ?? null] as const,
-    enabled: !!channelId,
-    queryFn: () => channelEvents(channelId!, since, rid).catch(rethrowAsChannelError),
-    staleTime: 5_000,
-    refetchInterval: 10_000,
-  });
 }
 
 /** How many events a chat opens on, and each earlier page holds. */
@@ -189,9 +157,7 @@ export function useChannelLog(channelId: string | undefined, runtimeId?: Runtime
  * `#[serde(tag = "type", rename_all = "camelCase")]` so the daemon
  * emits `{type: "channel_event", channelId: "...", payload: {...},
  * timestamp: "..."}`. We filter on `type === "channel_event"` and
- * `channelId === channelId` — the camelCase field name matches the
- * chat-side `useIpcStream` convention (which reads `payload.type` +
- * `payload.content`).
+ * `channelId === channelId`.
  */
 export function useChannelStreamInvalidator(
   channelId: string | undefined,

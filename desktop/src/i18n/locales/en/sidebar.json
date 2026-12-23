@@ -28,8 +28,7 @@
     "blockTitle": "Block {{name}}?",
     "blockBody": "{{name}} won't be able to message you. You can unblock them in Settings.",
     "invite": "Invite people",
-    "groupProfile": "Group profile",
-    "copyGroupId": "Copy group ID"
+    "groupProfile": "Group profile"
   },
   "menu": {
     "create": "Create a peko",

@@ -637,14 +637,6 @@ fn write_baseline(path: &PathBuf, baseline: &Baseline) -> Result<()> {
     Ok(())
 }
 
-/// Re-export the severity enum so callers can reference it
-/// without depending on the observability crate's exact path
-/// (e.g. from a test).
-#[allow(dead_code)]
-pub(crate) fn severity() -> AuditSeverity {
-    AuditSeverity::Security
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

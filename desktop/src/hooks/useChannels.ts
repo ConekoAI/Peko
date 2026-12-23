@@ -127,26 +127,6 @@ export function useChannels(
   return merged;
 }
 
-/**
- * List channels for a single principal — used by the per-principal
- * sidebar variant when only one principal is in scope. Thin wrapper
- * over `channelList` so the call site doesn't import the API module
- * directly.
- */
-export function useChannelsForPrincipal(
-  principalName: string | undefined,
-  runtimeId?: RuntimeId,
-) {
-  const rid = effectiveRuntimeId(runtimeId);
-  return useQuery<ChannelSummary[], ChannelError>({
-    queryKey: ["channels", rid, principalName] as const,
-    enabled: !!principalName,
-    queryFn: () =>
-      channelList(principalName!, rid).catch(rethrowAsChannelError),
-    staleTime: 30_000,
-  });
-}
-
 // ─── Single channel detail + members ──────────────────────────────
 
 export function useChannel(

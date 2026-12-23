@@ -28,8 +28,7 @@
     "blockTitle": "屏蔽 {{name}}？",
     "blockBody": "{{name}} 将无法再给你发消息。你可以在设置中解除屏蔽。",
     "invite": "邀请成员",
-    "groupProfile": "群组资料",
-    "copyGroupId": "复制群组 ID"
+    "groupProfile": "群组资料"
   },
   "menu": {
     "create": "创建 peko",

@@ -181,7 +181,6 @@
     "stopping": "Stopping…",
     "stopHint": "It stops after the step it is on and keeps what it has done.",
     "empty": "Nothing yet. Steps appear here as it works.",
-    "reportTitle": "Setup report",
     "hide": "Hide the setup report",
     "stepFailed": "This step failed",
     "titleSteps": "{{name}} is going through its setup steps",

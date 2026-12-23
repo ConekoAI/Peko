@@ -2,7 +2,7 @@
 
 This page is for a coding agent (Claude Code, Codex and the like) setting up or operating Peko for a person. It is plain Markdown at `https://pekohub.ai/docs/en/agents.md`. People using Peko Chat should read [Install Peko](/docs/en/install) instead.
 
-Peko runs persistent AI agents ("pekos") on the person's computer. You drive it with the `peko` command. A background daemon runs the pekos; the CLI talks to it over a local socket. There is no HTTP API.
+Peko runs persistent AI agents ("pekos") on the person's computer. You drive it with the `peko` command. A background daemon runs the pekos; the CLI talks to it over a local socket. An HTTP API for services is off by default.
 
 ## Rules
 
@@ -41,7 +41,7 @@ Leave out `--model` to have the endpoint list what it offers. For a local model 
 ## Create a peko and talk to it
 
 ```bash
-peko daemon start
+peko engine start
 peko create <name> --model my-model
 peko send <name> "Hello, what can you do?"
 peko log <name>
@@ -73,7 +73,7 @@ peko log <name> --watch      # follow the conversation
 peko stop <name>             # stop the turn it is running
 peko seed <name>             # export its definition as a seed
 peko export <name>           # snapshot the whole peko, keys included
-peko daemon status
+peko engine status
 ```
 
 Each peko is a folder of plain files under `~/.peko/pekos/<name>/`: `peko.toml` (definition), `roles/*.md` (its jobs), `kb/` (memory), `skills/`, `mcp/`. Capabilities are added by editing those files; edits apply on the peko's next turn.

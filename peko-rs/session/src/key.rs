@@ -7,9 +7,8 @@
 //! - [`sanitize_key_component`] / [`safe_filename_component`] — component
 //!   sanitizers for key segments and on-disk filenames.
 //! - [`derive_base_session_key`] / [`derive_overlay_key`] /
-//!   [`base_key_from_overlay`] / [`parse_session_key_v2`] — the v2
-//!   peer/overlay session-key family (`agent:{agent}:peer:{type}:{id}`),
-//!   used by peer-child provisioning and spawn cleanup.
+//!   [`base_key_from_overlay`] — the peer/overlay session-key family
+//!   (`agent:{agent}:peer:{type}:{id}`), used by peer-child provisioning.
 //!
 //! The legacy OpenClaw derivation machinery (`derive_session_key`,
 //! `SessionScope`, `SessionKeyContext`, `ChatType`, `scope_from_key`)
@@ -162,79 +161,6 @@ pub fn derive_overlay_key(base_key: &str, overlay_type: &str, overlay_id: &str) 
     format!("{base_key}:overlay:{overlay_type}:{overlay_id}")
 }
 
-/// Parse a peer-based session key (v2 format)
-#[derive(Debug, Clone)]
-pub struct ParsedSessionKeyV2 {
-    pub agent: String,
-    pub peer_type: String,
-    pub peer_id: String,
-    pub overlay_type: Option<String>,
-    pub overlay_id: Option<String>,
-    pub is_overlay: bool,
-    pub raw: String,
-}
-
-/// Parse a session key (supports both v1 and v2 formats)
-#[must_use]
-pub fn parse_session_key_v2(key: &str) -> Option<ParsedSessionKeyV2> {
-    let parts: Vec<&str> = key.split(':').collect();
-
-    if parts.len() < 2 {
-        return None;
-    }
-
-    // Check for peer-based format (v2)
-    // Format: agent:{agent}:peer:{type}:{id}[:overlay:{type}:{id}]
-    if parts.len() >= 5 {
-        if let Some(peer_idx) = parts.iter().position(|&p| p == "peer") {
-            let agent = parts.get(1)?.to_string();
-            let peer_type = parts.get(peer_idx + 1)?.to_string();
-            let peer_id = parts
-                .iter()
-                .skip(peer_idx + 2)
-                .take_while(|&&p| p != "overlay")
-                .copied()
-                .collect::<Vec<_>>()
-                .join(":");
-
-            // Check for overlay
-            if let Some(overlay_idx) = parts.iter().position(|&p| p == "overlay") {
-                let overlay_type = parts.get(overlay_idx + 1)?.to_string();
-                let overlay_id = parts
-                    .iter()
-                    .skip(overlay_idx + 2)
-                    .take_while(|&&p| p != "overlay")
-                    .copied()
-                    .collect::<Vec<_>>()
-                    .join(":");
-
-                return Some(ParsedSessionKeyV2 {
-                    agent,
-                    peer_type,
-                    peer_id,
-                    overlay_type: Some(overlay_type),
-                    overlay_id: Some(overlay_id),
-                    is_overlay: true,
-                    raw: key.to_string(),
-                });
-            }
-
-            return Some(ParsedSessionKeyV2 {
-                agent,
-                peer_type,
-                peer_id,
-                overlay_type: None,
-                overlay_id: None,
-                is_overlay: false,
-                raw: key.to_string(),
-            });
-        }
-    }
-
-    // Legacy format (v1) - not parsed by this function
-    None
-}
-
 /// Get the base key from an overlay key
 #[must_use]
 pub fn base_key_from_overlay(overlay_key: &str) -> Option<String> {
@@ -295,8 +221,6 @@ mod tests {
             key,
             derive_base_session_key("root", &ActorRef::User("default".into()))
         );
-        let parsed = parse_session_key_v2(&key).expect("v2-parseable");
-        assert_eq!(parsed.peer_type, "public");
     }
 
     #[test]
@@ -311,42 +235,6 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_session_key_v2_base() {
-        let key = "agent:testagent:peer:user:alice";
-        let parsed = parse_session_key_v2(key).unwrap();
-
-        assert_eq!(parsed.agent, "testagent");
-        assert_eq!(parsed.peer_type, "user");
-        assert_eq!(parsed.peer_id, "alice");
-        assert!(!parsed.is_overlay);
-        assert_eq!(parsed.overlay_type, None);
-    }
-
-    #[test]
-    fn test_parse_session_key_v2_overlay() {
-        // Sprint 9 Commit 2: overlay_id uses "cli" channel prefix.
-        let key = "agent:testagent:peer:user:alice:overlay:channel:cli:guild123";
-        let parsed = parse_session_key_v2(key).unwrap();
-
-        assert_eq!(parsed.agent, "testagent");
-        assert_eq!(parsed.peer_type, "user");
-        assert_eq!(parsed.peer_id, "alice");
-        assert!(parsed.is_overlay);
-        assert_eq!(parsed.overlay_type, Some("channel".to_string()));
-        assert_eq!(parsed.overlay_id, Some("cli:guild123".to_string()));
-    }
-
-    #[test]
-    fn test_parse_session_key_v2_agent_peer() {
-        let key = "agent:testagent:peer:agent:helper";
-        let parsed = parse_session_key_v2(key).unwrap();
-
-        assert_eq!(parsed.agent, "testagent");
-        assert_eq!(parsed.peer_type, "agent");
-        assert_eq!(parsed.peer_id, "helper");
-    }
-
-    #[test]
     fn test_base_key_from_overlay() {
         // Sprint 9 Commit 2: overlay_id uses "cli" channel prefix.
         let overlay = "agent:test:peer:user:alice:overlay:channel:cli:guild123";
@@ -355,14 +243,5 @@ mod tests {
 
         // Non-overlay key returns None
         assert_eq!(base_key_from_overlay("agent:test:peer:user:alice"), None);
-    }
-
-    #[test]
-    fn test_legacy_key_returns_none() {
-        // Legacy v1 channel prefix should not be parsed by v2 parser.
-        // Sprint 9 Commit 2: "cli" replaced "discord" as the fixture
-        // string — the v1 format is still unrecognized by v2.
-        let legacy = "agent:testagent:cli:123456";
-        assert!(parse_session_key_v2(legacy).is_none());
     }
 }

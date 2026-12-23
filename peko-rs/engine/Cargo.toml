@@ -12,24 +12,13 @@ repository = "https://github.com/peko-labs/peko"
 
 peko-message = { path = "../message" }
 peko-provider-api = { path = "../provider-api" }
-# Phase 6 — `ProviderView` lives in `peko-providers` next to `Provider`,
-# and `peko-engine` keeps a back-compat `peko_engine::ProviderView`
-# re-export so the many `Arc<dyn ProviderView>` sites that pre-date
-# Phase 6 don't need to be rewritten. The dep is one-way:
-# `peko-providers` MUST NOT depend on `peko-engine` (Rule 11
-# providers→engine ban).
+# One way: `peko-providers` must not depend on this crate (Rule 11).
 peko-providers = { path = "../providers" }
 peko-tools-core = { path = "../tools-core" }
 peko-quota = { path = "../quota" }
 peko-events = { path = "../events" }
 peko-subject = { path = "../subject" }
-# Phase 7 — the compaction data types + CompactorBackend trait port +
-# `drop_oldest_respecting_pairs` helper live in `peko-session`. Engine
-# re-exports them via `peko_engine::compaction::{...}` /
-# `peko_engine::drop_oldest_respecting_pairs` so the pre-Phase-7
-# import paths keep compiling. Engine depends on `peko-session`
-# (allowed direction); `peko-session` MUST NOT depend on
-# `peko-engine`.
+# One way: `peko-session` must not depend on this crate.
 peko-session = { path = "../session" }
 
 async-trait = "0.1"
@@ -40,33 +29,15 @@ anyhow = "1.0"
 thiserror = "2.0"
 # `chrono` is used by error.rs tests (window_end timestamp comparisons).
 chrono = { version = "0.4", features = ["serde"] }
-# `uuid` is used by execution.rs::TaskId::new().
-uuid = { version = "1.7", features = ["v4"] }
 tracing = "0.1"
 tokio = { version = "1.35", features = ["rt", "macros", "sync", "time", "rt-multi-thread", "fs"] }
-# `tokio-util` CancellationToken: needed by Phase 9b.N.2's funnel
-# (`execute_tool_via_core_with_context` accepts
-# `Option<tokio_util::sync::CancellationToken>` to match the
-# pre-existing `src/engine/tool_executor.rs:110` signature).
 tokio-util = { version = "0.7", features = ["rt"] }
-# Phase 9b.N.5b.5 — `futures::stream::iter` powers
-# `synthetic_stream::synthesize_stream_from_blocking` (lifted from
-# `src/providers/synthetic_stream.rs`). The helper takes a blocking
-# `ChatResponse` and emits a `Stream<StreamEvent>` so the loop can
-# process non-streaming providers through the same code path as
-# real SSE streams.
 futures = "0.3"
 
 [dev-dependencies]
 tokio = { version = "1.35", features = ["full"] }
-# Phase 9b.N.5b.4 — `tempfile` is used by `prompt::memory::tests`
-# (`discover_shared_context_*` cases). `peko-subject` moved to
-# `[dependencies]` in Phase 9b.N.5b.9 because `agentic_loop.rs` uses
-# the typed `PrincipalId` value.
 tempfile = "3.10"
 
-# Phase 9b.N.5b.4 — `regex` is used by `prompt::placeholder::replace_placeholders`
-# to strip unfilled `{{...}}` placeholders when `remove_missing=true`. The
-# dependency follows `tools-builtin`'s `regex = "1.10"` pinning.
+# Strips unfilled `{{...}}` placeholders from prompts.
 [dependencies.regex]
 version = "1.10"

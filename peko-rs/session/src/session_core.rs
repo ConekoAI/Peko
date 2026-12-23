@@ -30,7 +30,7 @@ use async_trait::async_trait;
 /// The trait exposes the surface the engine needs:
 /// - Tool result write-back (`add_tool_result`)
 /// - Compaction bookkeeping (`record_compaction`,
-///   `load_previous_compaction_summary`, `update_context_cache`)
+///   `load_previous_compaction_summary`)
 /// - Agentic-loop message appends (`add_user`, `add_assistant`,
 ///   `add_assistant_with_blocks`, `set_model`,
 ///   `record_model_change`, `set_model_context_limit`, `id`,
@@ -61,11 +61,6 @@ pub trait SessionCore: Send + Sync + 'static {
     ) -> Result<()>;
 
     async fn load_previous_compaction_summary(session: &Self) -> Result<Option<String>>;
-
-    async fn update_context_cache(
-        session: &Self,
-        messages: &[peko_message::LlmMessage],
-    ) -> Result<()>;
 
     async fn id(session: &Self) -> String;
 
@@ -194,8 +189,6 @@ pub trait SessionView: Send + Sync + 'static {
 
     async fn load_previous_compaction_summary(&self) -> Result<Option<String>>;
 
-    async fn update_context_cache(&self, messages: &[peko_message::LlmMessage]) -> Result<()>;
-
     async fn id(&self) -> String;
 
     /// See [`SessionCore::token_usage`]. Default: all zeros.
@@ -307,11 +300,6 @@ where
     async fn load_previous_compaction_summary(&self) -> Result<Option<String>> {
         let guard = self.read().await;
         T::load_previous_compaction_summary(&*guard).await
-    }
-
-    async fn update_context_cache(&self, messages: &[peko_message::LlmMessage]) -> Result<()> {
-        let guard = self.read().await;
-        T::update_context_cache(&*guard, messages).await
     }
 
     async fn id(&self) -> String {

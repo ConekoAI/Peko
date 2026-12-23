@@ -77,10 +77,7 @@ pub fn write_open(folder: &Path, name: &str, logged_out: bool) -> std::io::Resul
          open = {quoted}\n\
          logged_out = {logged_out}\n"
     );
-    let path = folder.join(PEOPLE_FILE);
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, &path)
+    crate::storage::replace_file(&folder.join(PEOPLE_FILE), text.as_bytes())
 }
 
 /// Whether `folder` keeps its people in places.
@@ -477,6 +474,8 @@ mod tests {
         let folder = tmp.path();
         assert_eq!(read_open(folder), Open::default());
         std::fs::create_dir_all(folder.join("people/local")).unwrap();
+        // Another write's temporary file, left behind, is not in the way.
+        std::fs::create_dir(folder.join("people.toml.tmp")).unwrap();
         write_open(folder, "local", false).unwrap();
         assert_eq!(open_place(folder), Some(folder.join("people/local")));
         write_open(folder, "local", true).unwrap();

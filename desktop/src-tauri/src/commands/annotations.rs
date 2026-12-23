@@ -148,9 +148,7 @@ fn sit_in_from(value: &serde_json::Value) -> Result<SitIn, String> {
 }
 
 async fn client() -> Result<crate::ipc::IpcClient, String> {
-    crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))
+    crate::ipc::engine().await
 }
 
 /// The notes on a conversation's messages.

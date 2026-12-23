@@ -203,13 +203,6 @@ pub fn key_of_address(keys: &dyn ActorKeys, address: &str) -> Option<String> {
         .map(|a| key_of(keys, &a))
 }
 
-fn load(path: &Path) -> StopsFile {
-    std::fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
-}
-
 fn save(path: &Path, file: &StopsFile) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -247,18 +240,37 @@ fn settle(file: &mut StopsFile, now: DateTime<Utc>) -> bool {
 }
 
 fn with_file<T>(path: &Path, now: DateTime<Utc>, f: impl FnOnce(&mut StopsFile) -> (T, bool)) -> T {
+    edit_file(path, now, f).0
+}
+
+/// [`with_file`], and whether what `f` read and changed is what the file
+/// says: a stop that is only returned stops no one.
+fn edit_file<T>(
+    path: &Path,
+    now: DateTime<Utc>,
+    f: impl FnOnce(&mut StopsFile) -> (T, bool),
+) -> (T, std::io::Result<()>) {
     let _guard = LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut file = load(path);
+    let mut file: StopsFile = match peko_fs_persistence::read_json_or_set_aside(path) {
+        Ok(file) => file,
+        Err(e) => {
+            tracing::error!(path = %path.display(), "stops cannot be read: {e}");
+            return (f(&mut StopsFile::default()).0, Err(e));
+        }
+    };
     let settled = settle(&mut file, now);
     let (out, changed) = f(&mut file);
     if changed || settled {
         if let Err(e) = save(path, &file) {
             tracing::warn!(path = %path.display(), "stops not written: {e}");
+            if changed {
+                return (out, Err(e));
+            }
         }
     }
-    out
+    (out, Ok(()))
 }
 
 /// Every stop, newest first; with `all`, ended ones too.
@@ -316,8 +328,8 @@ pub fn stopped_keys(path: &Path, now: DateTime<Utc>) -> HashSet<String> {
 /// Stop `key`. A stop already holding is replaced only by a longer one
 /// (a block outlasts every timeout), keeping when it began and its count.
 /// Returns the stop that holds afterwards.
-pub fn stop(path: &Path, key: &str, new: NewStop, now: DateTime<Utc>) -> Stop {
-    with_file(path, now, |file| {
+pub fn stop(path: &Path, key: &str, new: NewStop, now: DateTime<Utc>) -> std::io::Result<Stop> {
+    let (out, saved) = edit_file(path, now, |file| {
         if let Some(existing) = file.stops.iter_mut().find(|s| s.key == key && s.holds(now)) {
             let longer = match (existing.until, new.until) {
                 (None, _) => false,
@@ -354,12 +366,13 @@ pub fn stop(path: &Path, key: &str, new: NewStop, now: DateTime<Utc>) -> Stop {
         };
         file.stops.push(stop.clone());
         (stop, true)
-    })
+    });
+    saved.map(|()| out)
 }
 
 /// Lift the stop on `key` (the owner's act). Returns it, if one held.
-pub fn lift(path: &Path, key: &str, now: DateTime<Utc>) -> Option<Stop> {
-    with_file(path, now, |file| {
+pub fn lift(path: &Path, key: &str, now: DateTime<Utc>) -> std::io::Result<Option<Stop>> {
+    let (out, saved) = edit_file(path, now, |file| {
         match file.stops.iter_mut().find(|s| s.key == key && s.holds(now)) {
             Some(stop) => {
                 stop.ended = Some(Ended::Lifted);
@@ -369,7 +382,8 @@ pub fn lift(path: &Path, key: &str, now: DateTime<Utc>) -> Option<Stop> {
             }
             None => (None, false),
         }
-    })
+    });
+    saved.map(|()| out)
 }
 
 /// A post from `key` arrived: if a stop holds, count it and say whether
@@ -421,8 +435,13 @@ pub enum Review {
 }
 
 /// Apply the owner's `review` to the stop with request id `id`.
-pub fn review(path: &Path, id: &str, review: Review, now: DateTime<Utc>) -> Option<Stop> {
-    with_file(path, now, |file| {
+pub fn review(
+    path: &Path,
+    id: &str,
+    review: Review,
+    now: DateTime<Utc>,
+) -> std::io::Result<Option<Stop>> {
+    let (out, saved) = edit_file(path, now, |file| {
         let Some(stop) = file
             .stops
             .iter_mut()
@@ -440,7 +459,8 @@ pub fn review(path: &Path, id: &str, review: Review, now: DateTime<Utc>) -> Opti
             }
         }
         (Some(stop.clone()), true)
-    })
+    });
+    saved.map(|()| out)
 }
 
 /// What the peko should know of `key` when it talks to them: earlier
@@ -480,22 +500,24 @@ pub fn parse_timeout(text: &str) -> Result<Duration, String> {
     let n: i64 = number
         .parse()
         .map_err(|_| format!("`{text}` is not a length like 30m, 6h or 2d"))?;
+    // `None` when the length is more than a duration can hold.
     let length = match unit.trim() {
-        "m" | "min" | "mins" | "minutes" => Duration::minutes(n),
-        "h" | "hr" | "hrs" | "hours" => Duration::hours(n),
-        "d" | "day" | "days" => Duration::days(n),
+        "m" | "min" | "mins" | "minutes" => Duration::try_minutes(n),
+        "h" | "hr" | "hrs" | "hours" => Duration::try_hours(n),
+        "d" | "day" | "days" => Duration::try_days(n),
         _ => return Err(format!("`{text}` is not a length like 30m, 6h or 2d")),
     };
     if n <= 0 {
         return Err("a timeout must be longer than nothing".into());
     }
-    if length > Duration::days(MAX_TIMEOUT_DAYS) {
-        return Err(format!(
-            "a timeout lasts at most {MAX_TIMEOUT_DAYS} days; leave `for` out to stop them until \
-             the owner decides"
-        ));
-    }
-    Ok(length)
+    length
+        .filter(|length| *length <= Duration::days(MAX_TIMEOUT_DAYS))
+        .ok_or_else(|| {
+            format!(
+                "a timeout lasts at most {MAX_TIMEOUT_DAYS} days; leave `for` out to stop them \
+                 until the owner decides"
+            )
+        })
 }
 
 #[cfg(test)]
@@ -515,6 +537,10 @@ mod tests {
             conversation: Some("dm_x".into()),
             until,
         }
+    }
+
+    fn stop(path: &Path, key: &str, new: NewStop, now: DateTime<Utc>) -> Stop {
+        super::stop(path, key, new, now).unwrap()
     }
 
     fn peko() -> StoppedBy {
@@ -583,7 +609,9 @@ mod tests {
         let now = t("2026-11-29T12:00:00Z");
         let made = stop(&path, "k", new(Some(now + Duration::hours(1)), peko()), now);
         assert_eq!(unreviewed(&path, now).len(), 1);
-        let kept = review(&path, &made.request_id(), Review::Block, now).unwrap();
+        let kept = review(&path, &made.request_id(), Review::Block, now)
+            .unwrap()
+            .unwrap();
         assert_eq!(kept.until, None);
         assert!(unreviewed(&path, now).is_empty());
         lift(&path, "k", now).unwrap();
@@ -610,6 +638,36 @@ mod tests {
         assert_eq!(parse_timeout("7d").unwrap(), Duration::days(7));
         assert!(parse_timeout("8d").is_err());
         assert!(parse_timeout("0m").is_err());
-        assert!(parse_timeout("soon").is_err());
+        for bad in ["soon", "", "5天"] {
+            let error = parse_timeout(bad).unwrap_err();
+            assert!(error.contains("is not a length"), "{error}");
+        }
+        for long in ["99999999999999d", "999999999999999999h"] {
+            let error = parse_timeout(long).unwrap_err();
+            assert!(error.contains("at most 7 days"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_broken_file_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        crate::security::assert_a_broken_file_is_kept(&path, || {
+            let _ = super::stop(&path, "k", new(None, peko()), Utc::now());
+        });
+    }
+
+    /// A stop that cannot be kept stops no one, so making or lifting one says so.
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_that_cannot_be_saved_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        // A link to itself is there and cannot be opened.
+        std::os::unix::fs::symlink(&path, &path).unwrap();
+        let now = Utc::now();
+        assert!(super::stop(&path, "k", new(None, peko()), now).is_err());
+        assert!(super::lift(&path, "k", now).is_err());
+        assert!(active(&path, "k", now).is_none());
     }
 }

@@ -227,9 +227,7 @@ pub async fn channel_list(
     let _ = resolved; // PR #5 will branch on `resolved`.
     let runtime_id = runtime_id.unwrap_or_else(|| "local".to_string());
 
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_list(&principal_name)
         .await
@@ -251,9 +249,7 @@ pub async fn channel_get(
     let _ = resolved;
     let runtime_id = runtime_id.unwrap_or_else(|| "local".to_string());
 
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_peek(&channel_id, None, None, None, None, None)
         .await
@@ -294,9 +290,7 @@ pub async fn channel_events(
     let _ = resolved;
     let runtime_id_echo = runtime_id.unwrap_or_else(|| "local".to_string());
 
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_peek(
             &channel_id,
@@ -340,9 +334,7 @@ pub async fn channel_events_page(
     tail: usize,
     before: Option<String>,
 ) -> Result<ChannelEventsPage, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_peek(
             &channel_id,
@@ -413,9 +405,7 @@ pub async fn channel_members(
     let _ = resolved;
     let runtime_id = runtime_id.unwrap_or_else(|| "local".to_string());
 
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_members(&channel_id)
         .await
@@ -502,9 +492,7 @@ pub struct ChannelGroupSummary {
 /// (`channel_info`). The caller must be a member.
 #[tauri::command]
 pub async fn channel_info(channel_id: String) -> Result<ChannelInfo, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_info(&channel_id)
         .await
@@ -568,9 +556,7 @@ pub async fn channel_wakes(
     per_day: Option<String>,
     reset: Option<bool>,
 ) -> Result<ChannelWakes, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_wakes(
             &channel_id,
@@ -595,9 +581,7 @@ pub async fn channel_set_wake(
     principal_name: String,
     wake: String,
 ) -> Result<String, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_set_wake(&channel_id, &principal_name, &wake)
         .await
@@ -622,9 +606,7 @@ pub async fn channel_board(
     op: Option<serde_json::Value>,
     sender_name: Option<String>,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_board(&channel_id, op, sender_name.as_deref())
         .await
@@ -760,9 +742,7 @@ pub async fn channel_react(
     emoji: String,
     remove: Option<bool>,
 ) -> Result<(), String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_react(&channel_id, &to, &emoji, remove.unwrap_or(false))
         .await
@@ -804,9 +784,7 @@ pub async fn channel_post(
         }
     }
 
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     // Runtime ADR-126 D6: a reply you make names its message by `msg_id`.
     let value = match reply_to.as_deref() {
         Some(reply_to) if sender_name.is_none() => {
@@ -852,9 +830,7 @@ pub async fn channel_create(
     let _ = resolved;
     let _ = runtime_id.unwrap_or_else(|| "local".to_string());
 
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_create(creator_name.as_deref(), &name)
         .await
@@ -883,9 +859,7 @@ pub async fn channel_invite(
     let _ = resolved;
     let runtime_id_echo = runtime_id.unwrap_or_else(|| "local".to_string());
 
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_invite(&channel_id, inviter_name.as_deref(), &invitee_name)
         .await
@@ -920,9 +894,7 @@ pub async fn channel_leave(
     let _ = resolved;
     let runtime_id_echo = runtime_id.unwrap_or_else(|| "local".to_string());
 
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_leave(&channel_id, principal_name.as_deref())
         .await
@@ -955,9 +927,7 @@ pub async fn channel_events_watch(
     since: Option<String>,
     _runtime_id: Option<String>,
 ) -> Result<(), String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     client
         .channel_events_watch(&app, &channel_id, since.as_deref())
         .await
@@ -1933,9 +1903,7 @@ fn person_groups_from(value: &serde_json::Value) -> Result<Vec<PersonGroupSummar
 /// this computer isn't signed in to PekoHub.
 #[tauri::command]
 pub async fn group_invitations() -> Result<Vec<GroupInvitationSummary>, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_invitations()
         .await
@@ -1954,9 +1922,7 @@ pub async fn group_invitations() -> Result<Vec<GroupInvitationSummary>, String> 
 /// Accept or decline a group's invitation (runtime ADR-092 D2).
 #[tauri::command]
 pub async fn group_invitation_answer(channel_id: String, accept: bool) -> Result<(), String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_invitation_answer(&channel_id, accept)
         .await
@@ -1968,9 +1934,7 @@ pub async fn group_invitation_answer(channel_id: String, accept: bool) -> Result
 /// computer isn't signed in to PekoHub.
 #[tauri::command]
 pub async fn person_dms() -> Result<Vec<PersonDmSummary>, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_person_dms()
         .await
@@ -1985,9 +1949,7 @@ pub async fn person_dms() -> Result<Vec<PersonDmSummary>, String> {
 /// (runtime ADR-095 D6). Returns its channel id.
 #[tauri::command]
 pub async fn person_dm_open(account: String, name: Option<String>) -> Result<String, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_open_person_dm(account.trim(), name.as_deref().filter(|n| !n.is_empty()))
         .await
@@ -2002,9 +1964,7 @@ pub async fn person_dm_open(account: String, name: Option<String>) -> Result<Str
 /// isn't signed in to PekoHub.
 #[tauri::command]
 pub async fn dm_requests() -> Result<Vec<DmRequestSummary>, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_dm_requests()
         .await
@@ -2025,9 +1985,7 @@ pub async fn dm_request_answer(
     if !matches!(answer.as_str(), "accept" | "decline" | "block") {
         return Err(format!("Answer accept, decline, or block, not {answer:?}"));
     }
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_dm_request_answer(&channel_id, &answer)
         .await
@@ -2041,9 +1999,7 @@ pub async fn dm_request_answer(
 /// The people you blocked, as account IDs (runtime ADR-095 D6).
 #[tauri::command]
 pub async fn blocked_people() -> Result<Vec<BlockedPerson>, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_blocked()
         .await
@@ -2060,9 +2016,7 @@ pub async fn set_person_blocked(
     account: String,
     blocked: bool,
 ) -> Result<Vec<BlockedPerson>, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_block_person(hub_account(account.trim()).as_str(), blocked)
         .await
@@ -2074,9 +2028,7 @@ pub async fn set_person_blocked(
 /// this computer isn't signed in to PekoHub.
 #[tauri::command]
 pub async fn person_groups() -> Result<Vec<PersonGroupSummary>, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_person_groups()
         .await
@@ -2106,9 +2058,7 @@ pub struct GroupHistoryPage {
 /// off). Empty for a conversation kept on this computer alone.
 #[tauri::command]
 pub async fn channel_undelivered(channel_id: String) -> Result<Vec<String>, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_undelivered(&channel_id)
         .await
@@ -2132,9 +2082,7 @@ pub async fn group_history_older(
     channel_id: String,
     before: String,
 ) -> Result<GroupHistoryPage, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_history_older(&channel_id, &before)
         .await
@@ -2231,9 +2179,7 @@ fn group_link_from(value: &serde_json::Value) -> Result<GroupLink, String> {
 /// ADR-092 D5). The group appears once its owner admits you.
 #[tauri::command]
 pub async fn group_join(link: String) -> Result<GroupJoinRequested, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_group_join(&link)
         .await
@@ -2248,9 +2194,7 @@ pub async fn group_register(
     channel_id: String,
     visibility: String,
 ) -> Result<GroupRegistration, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_group_register(&channel_id, &visibility)
         .await
@@ -2266,9 +2210,7 @@ pub async fn group_link(
     days: Option<u32>,
     revoke: bool,
 ) -> Result<GroupLink, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_group_link(&channel_id, days, revoke)
         .await
@@ -2280,9 +2222,7 @@ pub async fn group_link(
 /// home (runtime ADR-133 D11). Their copy keeps what it had.
 #[tauri::command]
 pub async fn group_remove_member(channel_id: String, member: String) -> Result<(), String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_remove(&channel_id, &member)
         .await
@@ -2294,9 +2234,7 @@ pub async fn group_remove_member(channel_id: String, member: String) -> Result<(
 /// ADR-150 D10). Only its owner, and only a group with a signed roster.
 #[tauri::command]
 pub async fn group_transfer(channel_id: String, to: String) -> Result<(), String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_transfer(&channel_id, &to)
         .await
@@ -2308,9 +2246,7 @@ pub async fn group_transfer(channel_id: String, to: String) -> Result<(), String
 /// group with a signed roster.
 #[tauri::command]
 pub async fn group_rename(channel_id: String, name: String) -> Result<(), String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let client = crate::ipc::engine().await?;
     let value = client
         .channel_rename(&channel_id, &name)
         .await

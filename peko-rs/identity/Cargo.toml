@@ -3,7 +3,7 @@ name = "peko-identity"
 version = "0.19.2"
 edition = "2021"
 authors = ["Peko <peko@coneko.ai>"]
-description = "DID identity + key storage + runtime identity (Phase 3 of the post-migration cleanup). Owns the canonical Identity/DIDDocument/KeyPair/KeyStorage/RuntimeIdentity/RuntimeMetadata domain. Trait ports (`RuntimePaths`, `IdentityVault`, `IdentityDataDir`) abstract root-only deps so peko-identity stays a leaf crate."
+description = "DIDs, signing keys and their storage"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/peko-labs/peko"
 
@@ -38,7 +38,6 @@ anyhow = "1.0"
 # Async + paths
 tokio = { version = "1.35", features = ["rt", "fs", "sync", "macros"] }
 hostname = "0.4"
-futures = "0.3"
 
 # Logging
 tracing = "0.1"

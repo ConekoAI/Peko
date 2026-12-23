@@ -35,14 +35,6 @@ pub const EXISTENCE_KEYS: &[&str] = &[
 /// peko's workspace.
 const LOCAL_KEYS: &[&str] = &["quota"];
 
-/// A seed from the text of a `peko.toml`.
-///
-/// # Errors
-/// When the text is not TOML.
-pub fn seed_from_config(principal_toml: &str) -> Result<String> {
-    seed_from_workspace(principal_toml, None, &[], None)
-}
-
 /// The persona a seed gave a peko, read back from its conventions: the
 /// body of the `## Persona` section [`add_persona`] wrote, up to the
 /// next `## ` heading.
@@ -996,6 +988,11 @@ avatar = \"{avatar}\""
         assert!(!seed_from_config(CONFIG).unwrap().contains("persona"));
     }
 
+    /// A seed from the text of a `peko.toml` alone.
+    fn seed_from_config(principal_toml: &str) -> Result<String> {
+        seed_from_workspace(principal_toml, None, &[], None)
+    }
+
     const CONFIG: &str = r#"
 name = "ada"
 id = "p_01"
@@ -1005,6 +1002,10 @@ boot_state = "organized"
 status = "online"
 exposure = "public"
 preferred_model_id = "claude-opus-5-5"
+
+[owner]
+kind = "user"
+id = "hub:seed-author"
 
 [identity]
 display_name = "Ada"
@@ -1033,6 +1034,17 @@ granted_by = { kind = "user", id = "local" }
         let doc: toml::Table = toml::from_str(&seed).unwrap();
         for key in EXISTENCE_KEYS.iter().chain(LOCAL_KEYS) {
             assert!(!doc.contains_key(*key), "{key} survived the export");
+        }
+        // Its identity, owner, grants, and boot state are nowhere in the text.
+        for value in [
+            "p_01",
+            "z6MkAda",
+            "k_ada",
+            "organized",
+            "seed-author",
+            "bob",
+        ] {
+            assert!(!seed.contains(value), "{value} survived the export: {seed}");
         }
         assert_eq!(doc["name"].as_str(), Some("ada"));
         assert_eq!(doc["preferred_model_id"].as_str(), Some("claude-opus-5-5"));

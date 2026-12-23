@@ -84,7 +84,7 @@ it on the widget's script tag.
    ```
 
    Only you set `identity_key`, in the file itself: the `Access` tool and
-   Peko Desktop's Sharing section do not change it. Whoever holds the
+   Peko Chat's Sharing section do not change it. Whoever holds the
    private key can name any customer.
 
 2. When you render a page for a signed-in customer, sign a JWT with that
@@ -187,8 +187,7 @@ shown. Keep customer details out of those:
 | File | Who is shown it |
 |---|---|
 | `contacts/<conversation>/NOTES.md` (`own` in `ACCESS.toml`) | Only that conversation |
-| `kb/people/` | Only you, unless `ACCESS.toml` `read` lists it |
-| `kb/groups/<group>.md` | Everyone in that group |
+| `kb/people/`, `kb/groups/` | Only you, unless `ACCESS.toml` `read` lists it |
 | `kb/roles/conversation.md` | **Every** direct conversation, every customer |
 | `kb/CONVENTIONS.md`, anything in `read` | Every visitor |
 

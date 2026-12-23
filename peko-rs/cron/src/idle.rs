@@ -133,7 +133,10 @@ impl Default for IdleDetector {
 }
 
 fn idle_window(minutes: u64) -> Duration {
-    Duration::minutes(i64::try_from(minutes).unwrap_or(i64::MAX / 60_000))
+    i64::try_from(minutes)
+        .ok()
+        .and_then(Duration::try_minutes)
+        .unwrap_or(Duration::MAX)
 }
 
 /// Atomic write: tmp file beside the target, then rename.
@@ -169,6 +172,10 @@ mod tests {
             .record_activity_at("p", t0 - Duration::minutes(5))
             .await;
         assert_eq!(detector.last_activity("p").await, t0);
+        // A window longer than time itself is never up.
+        for minutes in [u64::MAX, u64::MAX / 60_000] {
+            assert!(!detector.is_idle("p", minutes, t0).await);
+        }
         // Other principals are tracked separately.
         assert_eq!(detector.last_activity("q").await, detector.started_at);
     }

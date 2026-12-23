@@ -29,59 +29,14 @@ pub fn default_inbox_factory() -> peko_session::InboxFactory {
 /// `PrincipalManager`, `AsyncExecutor`, and cron engine so the
 /// per-session run permit lives in a single permit space (splitting
 /// it let two turns run concurrently on one session JSONL — finding
-/// N1, 2026-08-07 field test). Production fallbacks should prefer
-/// [`shared_inbox_registry`], which defers to the daemon-installed
-/// registry once `AppState` installs it.
+/// N1, 2026-08-07 field test).
 #[must_use]
 pub fn standalone_inbox_registry() -> Arc<InboxRegistry> {
     Arc::new(InboxRegistry::new(default_inbox_factory()))
 }
 
-/// Process-global slot for the daemon-shared `InboxRegistry`.
-///
-/// `AppState::new` installs the daemon's registry here
-/// ([`install_shared_inbox_registry`]). Components that are constructed
-/// outside the composition root but still produce completion events —
-/// `BashTool`'s process-global background executor, the CLI daemon
-/// command's pre-installed `ToolingRuntime` — resolve their registry
-/// through [`shared_inbox_registry`] so their completions land in the
-/// same inboxes the agentic loop drains, regardless of construction
-/// order (the daemon's global `ToolingRuntime` can be installed by
-/// `cli/main.rs` before `AppState` exists).
-static SHARED_INBOX_REGISTRY: std::sync::OnceLock<std::sync::RwLock<Option<Arc<InboxRegistry>>>> =
-    std::sync::OnceLock::new();
-
-fn shared_slot() -> &'static std::sync::RwLock<Option<Arc<InboxRegistry>>> {
-    SHARED_INBOX_REGISTRY.get_or_init(|| std::sync::RwLock::new(None))
-}
-
-/// Install the daemon-shared `InboxRegistry` as the process-global
-/// default. Idempotent-safe: a later install replaces the earlier one
-/// (daemon restart in-process, tests). Called by `AppState::new`.
-pub fn install_shared_inbox_registry(registry: Arc<InboxRegistry>) {
-    let mut guard = shared_slot().write().unwrap_or_else(|e| e.into_inner());
-    *guard = Some(registry);
-}
-
-/// Resolve the daemon-shared `InboxRegistry`, falling back to a
-/// process-wide standalone registry when no daemon has installed one
-/// (CLI one-shots, unit tests). The fallback is itself cached so every
-/// fallback caller shares one registry rather than fragmenting per call.
-#[must_use]
-pub fn shared_inbox_registry() -> Arc<InboxRegistry> {
-    if let Some(reg) = shared_slot()
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-    {
-        return reg;
-    }
-    static FALLBACK: std::sync::OnceLock<Arc<InboxRegistry>> = std::sync::OnceLock::new();
-    FALLBACK
-        .get_or_init(|| Arc::new(InboxRegistry::new(default_inbox_factory())))
-        .clone()
-}
 use anyhow::Result;
+use futures::FutureExt;
 use peko_tools_core::ToolResult;
 use serde_json::Value;
 use std::sync::Arc;
@@ -183,6 +138,7 @@ impl AsyncExecutor {
 
     /// Override the concurrent-task bound (default
     /// [`DEFAULT_MAX_CONCURRENT_TASKS_PER_EXECUTOR`]).
+    #[cfg(test)]
     #[must_use]
     pub fn with_max_concurrent(mut self, max: usize) -> Self {
         self.permits = Arc::new(tokio::sync::Semaphore::new(max.max(1)));
@@ -470,10 +426,23 @@ impl AsyncExecutor {
             // A background task (a long build, a test run) keeps its
             // computer awake while it executes.
             let _working = crate::common::keep_awake::working();
+            // Work that crashes has failed: whoever waits for the task
+            // hears of it, and nothing it held stays taken.
+            let body = std::panic::AssertUnwindSafe(async move { execution_fn().await })
+                .catch_unwind()
+                .map(|ended| {
+                    ended.unwrap_or_else(|panic| {
+                        let why = panic
+                            .downcast_ref::<String>()
+                            .map(String::as_str)
+                            .or_else(|| panic.downcast_ref::<&str>().copied())
+                            .unwrap_or("no message");
+                        Err(anyhow::anyhow!("the run crashed: {why}"))
+                    })
+                });
             // Execute the work with optional timeout enforcement.
             let outcome = match timeout_duration {
                 Some(duration) => {
-                    let body = execution_fn();
                     tokio::pin!(body);
                     match tokio::time::timeout(duration, &mut body).await {
                         Ok(Ok(value)) => TaskOutcome::Success(value),
@@ -493,7 +462,7 @@ impl AsyncExecutor {
                         }
                     }
                 }
-                None => match execution_fn().await {
+                None => match body.await {
                     Ok(value) => TaskOutcome::Success(value),
                     Err(e) => TaskOutcome::Failure(e),
                 },
@@ -1657,7 +1626,6 @@ mod dispatch_tool_tests {
     use crate::async_exec::executor::ToolDispatchContext;
     use async_trait::async_trait;
     use peko_tools_core::Tool;
-    use std::sync::atomic::AtomicBool;
 
     /// Minimal stub tool used to register an entry in `ToolingRuntime`'s
     /// tool side-table so `execute_tool_via_hook` can find it.
@@ -1676,23 +1644,8 @@ mod dispatch_tool_tests {
         }
     }
 
-    /// Stub tool that records whether `is_aborted()` flipped true
-    /// during its execute() call. Used to pin the F38 abort-signal
-    /// bridge: `dispatch_tool_with_signal` should cause this tool to
-    /// observe `ctx.is_aborted() == true` when the executor cancels
-    /// the task.
-    ///
-    /// Note: the canonical `Tool::execute` signature does not expose
-    /// `ToolContext` directly, so this stub captures `is_aborted()`
-    /// only indirectly via a global flag set by the closure we hand
-    /// to `dispatch_tool_with_signal`. (The deeper abort path through
-    /// `ToolDispatcher::handle` is exercised by the engine's
-    /// `execute_tool_via_core_with_context` tests; this stub verifies
-    /// the wiring at the `AsyncExecutor` layer.)
-    struct AbortableStubTool {
-        #[allow(dead_code)] // read path covered by direct handle-level tests
-        aborted: Arc<AtomicBool>,
-    }
+    /// Stub tool that runs long enough for the test to cancel it.
+    struct AbortableStubTool;
 
     #[async_trait]
     impl Tool for AbortableStubTool {
@@ -1707,7 +1660,7 @@ mod dispatch_tool_tests {
             tokio::time::sleep(Duration::from_millis(200)).await;
             // We can't see `is_aborted()` from inside `Tool::execute`
             // directly — the signal is plumbed via
-            // `ToolContext::for_hook_run_with_abort` which is set by
+            // `ToolContext::with_abort_signal` which is set by
             // `ToolDispatcher::handle`. Here we just return ok;
             // the wired abort signal at the AsyncExecutor layer is
             // verified by `test_dispatch_tool_with_signal_cancel_*.`
@@ -1831,12 +1784,9 @@ mod dispatch_tool_tests {
     #[tokio::test]
     async fn test_dispatch_tool_with_signal_cancel_flips_registry_status() {
         let core = crate::tools::runtime::ToolingRuntime::standalone();
-        let aborted = Arc::new(AtomicBool::new(false));
         core.catalog()
             .register_system(
-                Arc::new(AbortableStubTool {
-                    aborted: aborted.clone(),
-                }),
+                Arc::new(AbortableStubTool),
                 crate::tools::metadata::ToolSource::BuiltIn,
             )
             .await;

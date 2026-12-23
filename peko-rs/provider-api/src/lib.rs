@@ -57,26 +57,22 @@ pub use peko_message::{ContentBlock, LlmMessage, MessageRole, TokenUsage};
 pub use cache_retention::CacheRetention;
 pub use context_window_error::is_context_window_exceeded;
 pub use credentials::{
-    CredentialError, CredentialMaterial, CredentialProvider, RotationEntry, TokenFuture,
-    TokenSource,
+    CredentialError, CredentialMaterial, CredentialProvider, TokenFuture, TokenSource,
 };
 pub use prompt_cache::clamp_openai_prompt_cache_key;
 pub use quota_reset::quota_reset;
 pub use rate_limit::{
-    format_snapshot, header_value, parse_snapshot_metadata, AnthropicRateLimitParser, HeaderEntry,
-    OpenAiRateLimitParser, RateLimitKind, RateLimitParser, RateLimitSnapshot,
-    StandardRateLimitParser,
+    format_snapshot, header_value, AnthropicRateLimitParser, HeaderEntry, OpenAiRateLimitParser,
+    RateLimitKind, RateLimitParser, RateLimitSnapshot, StandardRateLimitParser,
 };
-pub use retry_after::{extract_body_delay, format_retry_after_token, parse_retry_after_header};
+pub use retry_after::{extract_body_delay, parse_retry_after_header};
 pub use retry_config::ProviderRetryConfig;
 pub use retryable_error::{
-    default_classifier, BodyStringClassifier, Disruption, RetryClassification, RetryClassifier,
-    RetryableError,
+    BodyStringClassifier, Disruption, RetryClassification, RetryClassifier, RetryableError,
 };
 pub use traits::{
-    BlockType, ChatOptions, ChatResponse, ContentBlockId, ContentDelta, DeferredToolsMode,
-    ProviderCompat, ServiceTier, StopReason, StreamEvent, ThinkingEffort, ThinkingFormat,
-    ThinkingKeep, ToolChoice, ToolDefinition,
+    ChatOptions, ChatResponse, DeferredToolsMode, ProviderCompat, ServiceTier, StopReason,
+    StreamEvent, ThinkingEffort, ThinkingFormat, ThinkingKeep, ToolChoice, ToolDefinition,
 };
 
 /// Fallback for `ChatOptions::max_tokens` when neither the caller nor

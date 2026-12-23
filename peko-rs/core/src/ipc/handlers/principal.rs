@@ -220,9 +220,8 @@ pub(crate) trait PrincipalHost: Send + Sync {
     /// matching `VerifyingKey` on inbound proxied requests.
     fn runtime_signing_key(&self) -> Arc<ed25519_dalek::SigningKey>;
 
-    /// PR #11: shared in-memory revocation set. The mint and revoke
-    /// handlers both write to it; the dispatcher reads from it on
-    /// every inbound proxied request.
+    /// The revoked invite tokens, shared with the dispatcher, which reads
+    /// them on every inbound proxied request.
     fn invite_revocation_set(&self) -> Arc<crate::tunnel::InviteRevocationSet>;
 
     /// PR #11: pekohub base URL (e.g. `https://hub.example.com`).
@@ -469,19 +468,22 @@ impl RequestHandler for PrincipalHandler {
                         request_id,
                         message,
                     },
-                    Ok(principal) => ResponsePacket::ApprovalList {
-                        request_id,
-                        name,
-                        approvals: crate::principal::policy_gate::pending_requests_for_owner(
-                            host.principal_manager(),
-                            &principal,
-                            None,
+                    Ok(principal) => {
+                        let manager = host.principal_manager();
+                        let mut approvals = Vec::new();
+                        for record in crate::principal::policy_gate::pending_requests_for_owner(
+                            manager, &principal, None,
                         )
                         .await
-                        .iter()
-                        .map(approval_info)
-                        .collect(),
-                    },
+                        {
+                            approvals.push(approval_info(manager, &record).await);
+                        }
+                        ResponsePacket::ApprovalList {
+                            request_id,
+                            name,
+                            approvals,
+                        }
+                    }
                 };
                 send_response(sink, response).await?;
             }
@@ -1563,7 +1565,7 @@ impl RequestHandler for PrincipalHandler {
                 // lives forever. 30 days is the upper limit — beyond
                 // that, the daemon should refuse and the CLI should
                 // prompt the user to re-mint.
-                let bounded_ttl = ttl_secs.min(30 * 24 * 60 * 60);
+                let bounded_ttl = ttl_secs.min(crate::tunnel::invite_token::MAX_INVITE_TTL_SECS);
 
                 // ADR-078: trust is consent for one named actor. An
                 // invite is redeemable by whoever holds it, so it can
@@ -1677,7 +1679,14 @@ impl RequestHandler for PrincipalHandler {
                     }
                 };
 
-                host.invite_revocation_set().revoke(parsed_jti).await;
+                if let Err(e) = host.invite_revocation_set().revoke(parsed_jti).await {
+                    let response = ResponsePacket::Error {
+                        request_id,
+                        message: format!("The invite was not revoked for good: {e}"),
+                    };
+                    send_response(sink, response).await?;
+                    return Ok(());
+                }
 
                 let response = ResponsePacket::PrincipalInviteRevoked {
                     request_id,
@@ -2765,11 +2774,14 @@ async fn handle_computer_request(
 }
 
 /// An approval request as `approval_list` reports it.
-fn approval_info(record: &crate::principal::policy_gate::ApprovalRecord) -> ApprovalInfo {
+async fn approval_info(
+    manager: &PrincipalManager,
+    record: &crate::principal::policy_gate::ApprovalRecord,
+) -> ApprovalInfo {
     ApprovalInfo {
         id: record.id.clone(),
         actor: record.call.stamp.actor.clone(),
-        actor_name: record.call.stamp.name.clone(),
+        actor_name: crate::principal::policy_gate::request_actor_name(manager, record).await,
         trust: record.call.stamp.trust.as_str().to_string(),
         summary: crate::principal::policy_gate::request_summary(record),
         reason: record.reason.clone(),
@@ -4045,7 +4057,6 @@ async fn run_principal_send(
     let interrupt_acked = Arc::new(tokio::sync::Notify::new());
     let run_handle = StreamingRunHandle {
         principal_name: name.clone(),
-        peer: Some(peer.clone()),
         cancel: cancel.clone(),
         interrupt_acked: Arc::clone(&interrupt_acked),
     };
@@ -4876,7 +4887,6 @@ async fn run_steering_successor(
         let cancel = tokio_util::sync::CancellationToken::new();
         let run_handle = StreamingRunHandle {
             principal_name: principal.name().await,
-            peer: Some(peer.clone()),
             cancel: cancel.clone(),
             interrupt_acked: Arc::new(tokio::sync::Notify::new()),
         };
@@ -7963,7 +7973,8 @@ mod tests {
                     until: Some(chrono::Utc::now() + chrono::Duration::hours(1)),
                 },
                 chrono::Utc::now(),
-            );
+            )
+            .unwrap();
             let notice = manager
                 .stopped_post(&fx.principal, &visitor)
                 .await

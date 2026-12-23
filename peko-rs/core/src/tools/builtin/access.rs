@@ -580,6 +580,7 @@ impl AccessTool {
             .ok_or_else(|| anyhow::anyhow!("Access lift: `{actor}` is not an address"))?;
         let path = stops::path_in_sessions_parent(&self.sessions);
         let lifted = stops::lift(&path, &key, chrono::Utc::now())
+            .map_err(|e| anyhow::anyhow!("Access lift: the stops cannot be saved: {e}"))?
             .ok_or_else(|| anyhow::anyhow!("Access lift: {actor} is not stopped"))?;
         Ok(json!({"lifted": lifted.shown()}))
     }

@@ -294,26 +294,20 @@ fn publishable(path: &str, root: &Path) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn page_list() -> Result<serde_json::Value, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| e.to_string())?;
+    let client = crate::ipc::engine().await?;
     page_result(client.page_list().await)
 }
 
 #[tauri::command]
 pub async fn page_preview(path: String, spa: bool) -> Result<serde_json::Value, String> {
     let path = publishable(&path, &peko_root()?)?;
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| e.to_string())?;
+    let client = crate::ipc::engine().await?;
     page_result(client.page_preview(path, spa).await)
 }
 
 #[tauri::command]
 pub async fn page_history(address: String) -> Result<serde_json::Value, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| e.to_string())?;
+    let client = crate::ipc::engine().await?;
     page_result(client.page_history(address).await)
 }
 
@@ -323,9 +317,7 @@ pub async fn page_restore(
     version: String,
     confirm: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| e.to_string())?;
+    let client = crate::ipc::engine().await?;
     page_result(client.page_restore(address, version, confirm).await)
 }
 
@@ -338,9 +330,7 @@ pub async fn page_publish(
     confirm: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let path = publishable(&path, &peko_root()?)?;
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| e.to_string())?;
+    let client = crate::ipc::engine().await?;
     page_result(
         client
             .page_publish(path, slug, replace, spa.unwrap_or_default(), confirm)
@@ -353,9 +343,7 @@ pub async fn page_remove(
     address: String,
     confirm: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let client = crate::ipc::IpcClient::new()
-        .await
-        .map_err(|e| e.to_string())?;
+    let client = crate::ipc::engine().await?;
     page_result(client.page_remove(address, confirm).await)
 }
 

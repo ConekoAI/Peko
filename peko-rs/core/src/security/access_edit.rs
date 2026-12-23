@@ -1098,36 +1098,53 @@ pub fn local_file(sessions: &Path, file: &str) -> PathBuf {
         .map_or_else(|| sessions.join(file), |local| local.join(file))
 }
 
+/// One lock for every peko's `ACCESS.toml`, its last accepted copy and
+/// its pending cards: `ACCESS.toml` and the copy change together, and
+/// each change to the cards is a small read, edit and write. Not
+/// re-entrant: what runs under it calls the `_locked` functions.
+static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    LOCK.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Pending cards, oldest first.
 #[must_use]
 pub fn pending(path: &Path) -> Vec<Pending> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    let _guard = lock();
+    pending_locked(path).unwrap_or_else(|e| {
+        tracing::error!("{e}");
+        Vec::new()
+    })
+}
+
+fn pending_locked(path: &Path) -> Result<Vec<Pending>, String> {
+    peko_fs_persistence::read_json_or_set_aside(path)
+        .map_err(|e| format!("{} cannot be read: {e}", path.display()))
 }
 
 fn save_pending(path: &Path, items: &[Pending]) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(
-        &tmp,
-        serde_json::to_vec_pretty(items).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    let bytes = serde_json::to_vec_pretty(items).map_err(|e| e.to_string())?;
+    peko_fs_persistence::atomic_write(path, &bytes).map_err(|e| e.to_string())
 }
 
 /// File `item`, unless the same actor already asked for the same changes.
 /// Returns the id of the card that waits.
-pub fn hold(path: &Path, mut item: Pending) -> Result<String, String> {
-    let mut items = pending(path);
-    if let Some(same) = items
-        .iter()
-        .find(|p| p.by == item.by && p.changes == item.changes && p.kind == item.kind)
-    {
+pub fn hold(path: &Path, item: Pending) -> Result<String, String> {
+    let _guard = lock();
+    hold_locked(path, item)
+}
+
+fn hold_locked(path: &Path, mut item: Pending) -> Result<String, String> {
+    let mut items = pending_locked(path)?;
+    if let Some(same) = items.iter().find(|p| {
+        p.by == item.by
+            && p.changes == item.changes
+            && p.kind == item.kind
+            // A hook's card has no changes; `text` says which hook.
+            && (p.kind != PendingKind::Hook || p.text == item.text)
+    }) {
         return Ok(same.id.clone());
     }
     if item.id.is_empty() {
@@ -1144,7 +1161,8 @@ pub fn hold(path: &Path, mut item: Pending) -> Result<String, String> {
 
 /// Take the card `id` out of the pending list.
 pub fn take(path: &Path, id: &str) -> Result<Pending, String> {
-    let mut items = pending(path);
+    let _guard = lock();
+    let mut items = pending_locked(path)?;
     let index = items
         .iter()
         .position(|p| p.id == id)
@@ -1180,13 +1198,11 @@ pub fn write_with(
     words: Option<&str>,
     touched: &[String],
 ) -> Result<String, String> {
-    let file = workspace.join(ACCESS_FILE);
-    let tmp = file.with_extension("toml.tmp");
-    std::fs::write(&tmp, after).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &file).map_err(|e| e.to_string())?;
-    if let Some(local) = log.parent() {
-        let _ = std::fs::write(local.join(LAST_FILE), after);
+    let _guard = lock();
+    if current_text(workspace) != before {
+        return Err("ACCESS.toml changed meanwhile, so nothing was written; try again".into());
     }
+    write_accepted_locked(workspace, Some(log.with_file_name(LAST_FILE)), after)?;
     let entry = Applied {
         id: format!("chg_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]),
         at: Utc::now(),
@@ -1237,6 +1253,7 @@ pub fn history(log: &Path) -> Vec<Applied> {
 /// Undo the change `id` (or the newest one): restore the text before it,
 /// when the file is still what it left. Returns what was undone.
 pub fn undo(workspace: &Path, log: &Path, id: Option<&str>) -> Result<String, String> {
+    let _guard = lock();
     let entries = history(log);
     let entry = match id {
         Some(id) => entries.iter().find(|e| e.id == id),
@@ -1254,10 +1271,11 @@ pub fn undo(workspace: &Path, log: &Path, id: Option<&str>) -> Result<String, St
             entry.id, entry.summary
         ));
     }
-    std::fs::write(&file, &entry.before).map_err(|e| e.to_string())?;
-    if let Some(local) = log.parent() {
-        let _ = std::fs::write(local.join(LAST_FILE), &entry.before);
-    }
+    write_accepted_locked(
+        workspace,
+        Some(log.with_file_name(LAST_FILE)),
+        &entry.before,
+    )?;
     let mut done = entry.clone();
     done.undone = true;
     use std::io::Write;
@@ -1470,10 +1488,18 @@ pub fn guarded_text(workspace: &Path, on_disk: String) -> String {
         return on_disk;
     };
     let last_path = local_file(&sessions, LAST_FILE);
+    if std::fs::read_to_string(&last_path).is_ok_and(|last| last == on_disk) {
+        return on_disk;
+    }
+    // They differ: a hand edit, or the runtime changing both just now.
+    // With the lock held no change is under way, so what is read now
+    // tells the two apart.
+    let _guard = lock();
+    let on_disk = std::fs::read_to_string(workspace.join(ACCESS_FILE)).unwrap_or(on_disk);
     let Ok(last) = std::fs::read_to_string(&last_path) else {
         // First sight: what is there now is what the owner had.
         if Access::parse(&on_disk).is_ok() {
-            let _ = std::fs::write(&last_path, &on_disk);
+            keep_last(&last_path, &on_disk);
         }
         return on_disk;
     };
@@ -1481,7 +1507,7 @@ pub fn guarded_text(workspace: &Path, on_disk: String) -> String {
         return on_disk;
     }
     let held = |summary: String, risks: Vec<String>| {
-        let _ = hold(
+        let filed = hold_locked(
             &local_file(&sessions, PENDING_FILE),
             Pending {
                 id: format!("{REQUEST_ID_PREFIX}{}", short_hash(&on_disk)),
@@ -1498,6 +1524,9 @@ pub fn guarded_text(workspace: &Path, on_disk: String) -> String {
                 words: None,
             },
         );
+        if let Err(e) = filed {
+            tracing::error!("an edit of ACCESS.toml waits for the owner without a card: {e}");
+        }
     };
     let Ok(new) = Access::parse(&on_disk) else {
         let error = Access::parse(&on_disk).err().unwrap_or_default();
@@ -1508,12 +1537,12 @@ pub fn guarded_text(workspace: &Path, on_disk: String) -> String {
         return last;
     };
     let Ok(old) = Access::parse(&last) else {
-        let _ = std::fs::write(&last_path, &on_disk);
+        keep_last(&last_path, &on_disk);
         return on_disk;
     };
     let widened = widenings(&old.matrix, &new.matrix);
     if widened.is_empty() {
-        let _ = std::fs::write(&last_path, &on_disk);
+        keep_last(&last_path, &on_disk);
         return on_disk;
     }
     let risks = widened
@@ -1525,18 +1554,72 @@ pub fn guarded_text(workspace: &Path, on_disk: String) -> String {
     last
 }
 
-/// The runtime itself wrote `text` to `workspace`'s file (the owner's
-/// *Always*, a sharing screen, the seed): it is the accepted copy.
-pub fn accepted(workspace: &Path, text: &str) {
-    if let Some(sessions) = sessions_for(workspace) {
-        let _ = std::fs::write(local_file(&sessions, LAST_FILE), text);
+/// Write `text` to `workspace`'s file as the runtime's own change (the
+/// owner's *Always*, a sharing screen, the seed, an edit they refused):
+/// it is the accepted copy too.
+pub fn write_accepted(workspace: &Path, text: &str) -> Result<(), String> {
+    let last = sessions_for(workspace).map(|sessions| local_file(&sessions, LAST_FILE));
+    let _guard = lock();
+    write_accepted_locked(workspace, last, text)
+}
+
+fn write_accepted_locked(
+    workspace: &Path,
+    last: Option<PathBuf>,
+    text: &str,
+) -> Result<(), String> {
+    peko_fs_persistence::atomic_write(&workspace.join(ACCESS_FILE), text.as_bytes())
+        .map_err(|e| e.to_string())?;
+    if let Some(last) = last {
+        keep_last(&last, text);
     }
+    Ok(())
+}
+
+/// Keep `text` as the last accepted copy. When it cannot be kept, the
+/// change reads as one made outside Peko and the owner is asked about it.
+fn keep_last(last: &Path, text: &str) {
+    if let Err(e) = peko_fs_persistence::atomic_write(last, text.as_bytes()) {
+        tracing::warn!(path = %last.display(), "the accepted access matrix was not kept: {e}");
+        return;
+    }
+    // The file is accepted, so no edit of it waits any more.
+    let cards = last.with_file_name(PENDING_FILE);
+    if let Ok(mut items) = pending_locked(&cards) {
+        let filed = items.len();
+        items.retain(|p| p.kind != PendingKind::HandEdit);
+        if items.len() < filed {
+            if let Err(e) = save_pending(&cards, &items) {
+                tracing::warn!("the card of an old ACCESS.toml edit was not removed: {e}");
+            }
+        }
+    }
+}
+
+/// Undo a hand edit the owner refused: put back the copy in force now,
+/// which may be newer than the one on the card. An edit since then that
+/// gives no one more stays.
+pub fn refuse_hand_edit(sessions: &Path, workspace: &Path) -> Result<(), String> {
+    let _guard = lock();
+    let last = std::fs::read_to_string(local_file(sessions, LAST_FILE))
+        .map_err(|e| format!("the accepted ACCESS.toml cannot be read: {e}"))?;
+    let file = workspace.join(ACCESS_FILE);
+    let narrower = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|text| Access::parse(&text).ok())
+        .zip(Access::parse(&last).ok())
+        .is_some_and(|(new, old)| widenings(&old.matrix, &new.matrix).is_empty());
+    if narrower {
+        return Ok(());
+    }
+    peko_fs_persistence::atomic_write(&file, last.as_bytes()).map_err(|e| e.to_string())
 }
 
 /// Accept the file as it is now (the owner confirmed a hand edit).
 pub fn accept_hand_edit(sessions: &Path, workspace: &Path) {
+    let _guard = lock();
     if let Ok(text) = std::fs::read_to_string(workspace.join(ACCESS_FILE)) {
-        let _ = std::fs::write(local_file(sessions, LAST_FILE), text);
+        keep_last(&local_file(sessions, LAST_FILE), &text);
     }
 }
 
@@ -2092,5 +2175,108 @@ tags = ["team"]
         assert_eq!(visitors.budget_all.unwrap().to_string(), "3.00/day");
         assert_eq!(visitors.new_visitors, Some(50));
         assert_eq!(visitors.greeting.as_deref(), Some("Hi!"));
+    }
+
+    fn waiting_card(by: &str) -> Pending {
+        Pending {
+            id: String::new(),
+            kind: PendingKind::Request,
+            at: Utc::now(),
+            by: by.into(),
+            by_name: None,
+            conversation: None,
+            changes: vec![],
+            summary: "s".into(),
+            risks: vec![],
+            why: "w".into(),
+            text: None,
+            words: None,
+        }
+    }
+
+    #[test]
+    fn a_broken_file_of_cards_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(PENDING_FILE);
+        crate::security::assert_a_broken_file_is_kept(&path, || {
+            let _ = hold(&path, waiting_card("user:hub:ana"));
+        });
+    }
+
+    #[test]
+    fn cards_filed_at_the_same_time_all_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(PENDING_FILE);
+        std::thread::scope(|s| {
+            for n in 0..8 {
+                let path = &path;
+                s.spawn(move || hold(path, waiting_card(&format!("user:hub:{n}"))).unwrap());
+            }
+        });
+        assert_eq!(pending(&path).len(), 8);
+    }
+
+    /// `ACCESS.toml` and its accepted copy are two files. A turn that
+    /// reads while the runtime changes them takes the change for the
+    /// runtime's own, and a real hand edit still files a card.
+    // On Windows a rename onto a file a reader holds open can be refused.
+    #[cfg(unix)]
+    #[test]
+    fn the_runtimes_own_change_is_never_taken_for_a_hand_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        let sessions = dir.path().join("local").join("sessions");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&sessions).unwrap();
+        register(&ws, &sessions);
+        let narrow = "[visitors]\ntools = [\"Read\"]\n";
+        let wide = "[visitors]\ntools = [\"Read\", \"Fetch\"]\n";
+        write_accepted(&ws, narrow).unwrap();
+        let log = local_file(&sessions, LOG_FILE);
+        let cards = local_file(&sessions, PENDING_FILE);
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                        let _ = Access::load(&ws);
+                    }
+                });
+            }
+            for _ in 0..20 {
+                write(&ws, &log, "owner", "wider", narrow, wide).unwrap();
+                undo(&ws, &log, None).unwrap();
+            }
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        assert!(pending(&cards).is_empty(), "{:?}", pending(&cards));
+
+        std::fs::write(ws.join(ACCESS_FILE), wide).unwrap();
+        let _ = Access::load(&ws);
+        assert_eq!(pending(&cards).len(), 1);
+    }
+
+    #[test]
+    fn a_change_from_an_old_text_does_not_erase_a_later_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        let sessions = dir.path().join("local/sessions");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&sessions).unwrap();
+        register(&ws, &sessions);
+        let log = local_file(&sessions, LOG_FILE);
+        let bob = |tools: &str| {
+            format!(
+                "[visitors]\ntools = [\"Read\"]\n[contact.\"user:hub:bob\"]\ntools = [{tools}]\n"
+            )
+        };
+        write_accepted(&ws, &bob("\"Fetch\"")).unwrap();
+        let before = current_text(&ws);
+        // Meanwhile Bob loses Fetch.
+        write(&ws, &log, "owner", "bob", &before, &bob("")).unwrap();
+        // The other change, worked out from `before`.
+        let after = before.replace("[\"Read\"]", "[\"Read\", \"Glob\"]");
+        assert!(write(&ws, &log, "owner", "visitors", &before, &after).is_err());
+        assert!(!current_text(&ws).contains("Fetch"));
     }
 }

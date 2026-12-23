@@ -59,8 +59,7 @@
     "downloadingPercent": "正在下载… {{percent}}%",
     "installing": "正在安装…",
     "failed": "更新没有完成。请从下载页面获取新版本。",
-    "downloadPage": "打开下载页面",
-    "label": "Peko Chat {{version}} 已可用"
+    "downloadPage": "打开下载页面"
   },
   "whatsNew": {
     "button": "新功能",

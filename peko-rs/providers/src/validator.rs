@@ -518,7 +518,7 @@ fn tail_after(msg: &str, code: u16) -> String {
     };
     let trimmed = rest.trim();
     if trimmed.len() > 120 {
-        format!("{}…", &trimmed[..120])
+        format!("{}…", &trimmed[..trimmed.floor_char_boundary(120)])
     } else {
         trimmed.to_string()
     }
@@ -528,7 +528,12 @@ fn tail_after(msg: &str, code: u16) -> String {
 mod tests {
     use super::*;
 
-    use std::sync::Arc;
+    #[test]
+    fn a_long_error_is_cut_at_a_character() {
+        let msg = format!("HTTP error 400: a{}", "错".repeat(60));
+        assert_eq!(tail_after(&msg, 400), format!("a{}…", "错".repeat(39)));
+    }
+
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tokio::sync::oneshot;
@@ -975,13 +980,5 @@ mod tests {
         assert_eq!(extract_http_status("HTTP error 429: too many"), Some(429));
         assert_eq!(extract_http_status("connection refused"), None);
         assert_eq!(extract_http_status("HTTP error abc: bad"), None);
-    }
-
-    // Silence the unused-import lint for items only used in
-    // feature-gated paths (the `oneshot`/`Arc` imports are kept
-    // available for future tests).
-    #[allow(dead_code)]
-    fn _unused_witness() -> (Arc<()>, oneshot::Sender<()>) {
-        (Arc::new(()), oneshot::channel().0)
     }
 }

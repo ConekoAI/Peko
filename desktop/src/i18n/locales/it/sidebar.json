@@ -28,8 +28,7 @@
     "blockTitle": "Bloccare {{name}}?",
     "blockBody": "{{name}} non potrà più scriverti. Puoi sbloccarlo nelle Impostazioni.",
     "invite": "Invita persone",
-    "groupProfile": "Profilo del gruppo",
-    "copyGroupId": "Copia ID gruppo"
+    "groupProfile": "Profilo del gruppo"
   },
   "menu": {
     "create": "Crea un peko",

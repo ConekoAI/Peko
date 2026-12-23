@@ -177,18 +177,9 @@ fn digit_run_isolated(prefix: &str, numeric_start: usize, _numeric_end: usize) -
         .is_none_or(|c: char| !c.is_ascii_digit())
 }
 
-/// Format a `Duration` as the canonical `(retry_after=Ns)` token that
-/// `RetryableError::retry_after` parses. Used by `HttpClient::classify_http_error`
-/// when embedding the upstream hint into the error message.
-#[must_use]
-pub fn format_retry_after_token(d: Duration) -> String {
-    format!("retry_after={}s", d.as_secs())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::retryable_error::RetryableError;
     use std::time::{Duration, UNIX_EPOCH};
 
     fn now() -> SystemTime {
@@ -313,18 +304,5 @@ mod tests {
     fn extract_body_delay_isolates_digits() {
         // "5" embedded inside "tokens5" must NOT match.
         assert!(extract_body_delay("5 tokens per second").is_none());
-    }
-
-    // ---------------- format token ----------------
-
-    #[test]
-    fn format_retry_after_token_round_trip() {
-        let d = Duration::from_secs(42);
-        let s = format_retry_after_token(d);
-        assert_eq!(s, "retry_after=42s");
-        // parser-side: ensure it round-trips through the
-        // existing `(retry_after=Ns)` extractor.
-        let e = anyhow::anyhow!("HTTP error 503 ({s}): temp");
-        assert_eq!(e.retry_after(), Some(d));
     }
 }

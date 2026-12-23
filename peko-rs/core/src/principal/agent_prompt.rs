@@ -37,7 +37,7 @@ pub fn load_agent_prompt(path: &PathBuf) -> anyhow::Result<AgentPrompt> {
 ///
 /// Two on-disk shapes are supported, matching the Agent tool's lookup
 /// order (`SubagentExecutorRuntime::resolve_principal_agent`):
-/// - directory layout: `<roles_dir>/<name>/AGENT.md`
+/// - directory layout: `<roles_dir>/<name>/ROLE.md`
 /// - flat layout: `<roles_dir>/<name>.md`
 ///
 /// Errors if neither exists.

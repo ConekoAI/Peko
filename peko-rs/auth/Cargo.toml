@@ -3,7 +3,7 @@ name = "peko-auth"
 version = "0.19.2"
 edition = "2021"
 authors = ["Peko <peko@coneko.ai>"]
-description = "Authentication and authorization (Phase 4 of the post-migration cleanup). Owns the canonical auth domain: ApiKey/ApiKeyStore, CallerContext, JwtValidator, RateLimiter, Permission, Resource, Action, AuthError, plus the Exposure enum lifted from principal/config. Trait ports (RuntimePaths, PrincipalResourceView) abstract root-only deps so peko-auth stays a leaf crate. Re-exports Subject from peko-subject for ergonomic access."
+description = "API keys, JWT validation, callers, permissions and rate limits"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/peko-labs/peko"
 
@@ -11,6 +11,8 @@ repository = "https://github.com/peko-labs/peko"
 # ADR-121 D6: the IPC JSON Schema, only with `--features schema`.
 schemars = { version = "1", optional = true, features = ["chrono04"] }
 peko-subject = { path = "../subject" }
+# `atomic_write_private` for api_keys.toml.
+peko-fs-persistence = { path = "../fs-persistence" }
 
 # Crypto / JWT
 ed25519-dalek = "3"
