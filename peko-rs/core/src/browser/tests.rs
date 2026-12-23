@@ -592,6 +592,26 @@ async fn window_state(browser: &Browser, tab: &str) -> String {
     info["bounds"]["windowState"].as_str().unwrap().to_string()
 }
 
+/// Also once the browser has put the helper to sleep, which it does after
+/// half a minute without work.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pekos_tabs_are_in_a_group_with_its_name() {
+    let Some(Shared { browser, site, .. }) = shared().await else {
+        return;
+    };
+    let (ada, nova) = (who("ada"), who("nova"));
+    browser.open(&site, None, &ada).await.unwrap();
+    browser.open(&site, None, &nova).await.unwrap();
+    browser.stop_helper_for_tests().await;
+    let started = std::time::Instant::now();
+    browser.open(&site, None, &ada).await.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(3), "slow to open");
+    assert_eq!(
+        browser.groups_for_tests().await,
+        json!([["Ada", 2], ["Nova", 1]])
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn two_pekos_work_out_of_sight_and_open_nothing_in_front() {
     let Some(Shared { browser, site, .. }) = shared().await else {

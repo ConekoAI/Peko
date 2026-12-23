@@ -28,7 +28,10 @@ pub fn write(browser_dir: &Path) -> Result<PathBuf> {
         ("manifest.json", MANIFEST),
         (
             SCRIPT,
-            "// The engine speaks to this extension over its own connection.\n",
+            // The browser puts an idle extension to sleep and wakes it only
+            // for something it listens for: a new tab, here.
+            "// The engine speaks to this extension over its own connection.\n\
+             chrome.tabs.onCreated.addListener(() => {});\n",
         ),
     ] {
         let path = dir.join(name);

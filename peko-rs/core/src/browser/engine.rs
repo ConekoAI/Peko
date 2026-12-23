@@ -1410,6 +1410,36 @@ impl Browser {
             .unwrap()
     }
 
+    /// Put the helper to sleep, as the browser does with an idle one.
+    #[cfg(test)]
+    pub(crate) async fn stop_helper_for_tests(&self) {
+        let page = self.tab("t1").await.unwrap().session;
+        for method in ["ServiceWorker.enable", "ServiceWorker.stopAllWorkers"] {
+            self.cdp.call(Some(&page), method, json!({})).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+
+    /// The named groups, each with its number of tabs.
+    #[cfg(test)]
+    pub(crate) async fn groups_for_tests(&self) -> Value {
+        const GROUPS: &str = "(async () => { const all = []; \
+            for (const g of await chrome.tabGroups.query({})) \
+            all.push([g.title, (await chrome.tabs.query({ groupId: g.id })).length]); \
+            return all.sort(); })()";
+        let helper = self.helper.lock().await.clone().expect("a helper");
+        let said = self
+            .cdp
+            .call(
+                Some(&helper),
+                "Runtime.evaluate",
+                json!({"expression": GROUPS, "awaitPromise": true, "returnByValue": true}),
+            )
+            .await
+            .unwrap();
+        said["result"]["value"].clone()
+    }
+
     /// Wait for the page to finish loading (or [`LOAD_WAIT`]).
     async fn settle(&self, id: &str) {
         tokio::time::sleep(Duration::from_millis(250)).await;
