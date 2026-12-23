@@ -556,7 +556,9 @@ impl Browser {
             return;
         };
         if let Some(id) = self.tab_of_frame(frame).await {
-            if !self.pekos_doing(&id).await {
+            // The tab may be closed by now: `open` closes one that only
+            // downloads.
+            if !self.pekos_doing(&id).await && !lock(&self.closed).contains(frame) {
                 return;
             }
             lock(&self.happened)
@@ -948,7 +950,8 @@ impl Browser {
     async fn group(&self, address: &str, who: &Who) -> Result<()> {
         let script = helper::group_js(address, &who.id, &who.name);
         let mut helper = self.helper.lock().await;
-        for _ in 0..2 {
+        let mut said = Value::Null;
+        for _ in 0..20 {
             let session = match helper.clone() {
                 Some(session) => session,
                 None => self.find_helper().await?,
@@ -963,13 +966,19 @@ impl Browser {
                 .await;
             if let Ok(done) = done {
                 *helper = Some(session);
-                anyhow::ensure!(done["result"]["value"] == true, "the helper said {done}");
-                return Ok(());
+                if done["result"]["value"] == true {
+                    return Ok(());
+                }
+                // Just woken, it answers before it can reach the tabs.
+                said = done;
+            } else {
+                // The browser stops a helper it thinks idle, and starts it
+                // again.
+                *helper = None;
             }
-            // The browser stops a helper it thinks idle, and starts it again.
-            *helper = None;
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        bail!("the helper does not answer")
+        bail!("the helper does not answer, or said {said}")
     }
 
     async fn find_helper(&self) -> Result<String> {
@@ -995,10 +1004,17 @@ impl Browser {
                         json!({"targetId": worker, "flatten": true}),
                     )
                     .await?;
-                return attached["sessionId"]
+                let session = attached["sessionId"]
                     .as_str()
-                    .map(str::to_string)
-                    .ok_or_else(|| anyhow!("the helper gave no session"));
+                    .ok_or_else(|| anyhow!("the helper gave no session"))?;
+                // One that is just starting waits for this, and is ended
+                // when it does not come. One already gone is looked for
+                // again.
+                let _ = self
+                    .cdp
+                    .call(Some(session), "Runtime.runIfWaitingForDebugger", json!({}))
+                    .await;
+                return Ok(session.to_string());
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -1011,7 +1027,9 @@ impl Browser {
         // A fresh hidden browser starts with one empty tab: use it.
         let blank = tabs.by_id.iter_mut().find(|(_, tab)| {
             !self.windows
-                && (tab.url == "about:blank" || tab.url.starts_with("chrome://newtab"))
+                && (tab.url == "about:blank"
+                    || tab.url.starts_with("chrome://newtab")
+                    || tab.url.starts_with("edge://newtab"))
                 && (tab.opened_by.is_none() || by_them(tab))
         });
         if let Some((id, tab)) = blank {
@@ -1220,12 +1238,20 @@ impl Browser {
             }
         };
         if let Some((window, state)) = self.window_of(&target).await {
-            if state == "minimized" {
+            // Windows lets no program put a window that is open behind
+            // others in front of them, except by restoring it.
+            let behind = cfg!(windows) && matches!(state.as_str(), "normal" | "maximized");
+            let steps: &[&str] = match state.as_str() {
+                "minimized" => &["normal"],
+                _ if behind => &["minimized", "normal"],
+                _ => &[],
+            };
+            for step in steps {
                 self.cdp
                     .call(
                         None,
                         "Browser.setWindowBounds",
-                        json!({"windowId": window, "bounds": {"windowState": "normal"}}),
+                        json!({"windowId": window, "bounds": {"windowState": step}}),
                     )
                     .await?;
             }
@@ -1504,8 +1530,9 @@ impl Browser {
         if !self.windows {
             return None;
         }
-        // A click in a page that has not been drawn yet is lost.
-        let drawn = "Promise.race([new Promise(r => requestAnimationFrame(() => \
+        // A click in a page that has not been drawn yet is lost. Once is
+        // enough: a page nobody sees is soon drawn only once a second.
+        let drawn = "globalThis.__pekoDrawn ??= Promise.race([new Promise(r => requestAnimationFrame(() => \
                      requestAnimationFrame(r))), new Promise(r => setTimeout(r, 500))]).then(() => 1)";
         let _ = self.eval(id, drawn).await;
         let _ = self
@@ -1823,9 +1850,13 @@ impl Browser {
 
     async fn mouse_click(&self, tab: &Attached, x: f64, y: f64) -> Result<()> {
         let button = json!({"button": "left", "clickCount": 1});
-        self.mouse(tab, "mouseMoved", (x, y), json!({})).await?;
-        self.mouse(tab, "mousePressed", (x, y), button.clone())
-            .await?;
+        // A page nobody sees answers a move only when it next draws, up to a
+        // second later; the press right behind it hurries it along.
+        let (moved, pressed) = futures::join!(
+            self.mouse(tab, "mouseMoved", (x, y), json!({})),
+            self.mouse(tab, "mousePressed", (x, y), button.clone()),
+        );
+        moved.and(pressed)?;
         self.mouse(tab, "mouseReleased", (x, y), button).await
     }
 

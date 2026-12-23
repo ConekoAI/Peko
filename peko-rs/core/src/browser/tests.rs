@@ -273,6 +273,9 @@ async fn a_viewer_gets_pictures_and_its_input_reaches_the_page() {
         .await
         .unwrap();
 
+    // On Windows the window's borders are taken off the usual size.
+    let usual = browser.eval_for_tests(&tab, "innerWidth").await;
+
     // A phone-sized view: a picture arrives, within the size limit.
     let frame = browser
         .frame(&tab, 390, 700, 0, Duration::from_secs(10))
@@ -331,10 +334,7 @@ async fn a_viewer_gets_pictures_and_its_input_reaches_the_page() {
 
     // Ending the watch lays the tab out at its usual size again.
     browser.end_watch().await;
-    assert_eq!(
-        browser.eval_for_tests(&tab, "innerWidth").await,
-        json!(engine::DEFAULT_WIDTH)
-    );
+    assert_eq!(browser.eval_for_tests(&tab, "innerWidth").await, usual);
 }
 
 fn desk() -> BrowserDesk {
@@ -547,7 +547,8 @@ struct Shared {
     _profile: tempfile::TempDir,
 }
 
-/// A browser with windows, on a site of its own.
+/// A browser with windows, on a site of its own. Its folder goes when
+/// `_profile` does: take that by name, `..` drops it at once.
 async fn shared() -> Option<Shared> {
     let Some(executable) = test_browser() else {
         eprintln!("skipped: PEKO_TEST_BROWSER is not set");
@@ -596,7 +597,12 @@ async fn window_state(browser: &Browser, tab: &str) -> String {
 /// half a minute without work.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pekos_tabs_are_in_a_group_with_its_name() {
-    let Some(Shared { browser, site, .. }) = shared().await else {
+    let Some(Shared {
+        browser,
+        site,
+        _profile,
+    }) = shared().await
+    else {
         return;
     };
     let (ada, nova) = (who("ada"), who("nova"));
@@ -614,7 +620,12 @@ async fn a_pekos_tabs_are_in_a_group_with_its_name() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn two_pekos_work_out_of_sight_and_open_nothing_in_front() {
-    let Some(Shared { browser, site, .. }) = shared().await else {
+    let Some(Shared {
+        browser,
+        site,
+        _profile,
+    }) = shared().await
+    else {
         return;
     };
     let (ada, nova) = (who("ada"), who("nova"));
@@ -673,7 +684,12 @@ async fn two_pekos_work_out_of_sight_and_open_nothing_in_front() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_peko_waits_for_the_persons_hand_and_gives_the_cursor_back() {
-    let Some(Shared { browser, site, .. }) = shared().await else {
+    let Some(Shared {
+        browser,
+        site,
+        _profile,
+    }) = shared().await
+    else {
         return;
     };
     let ada = who("ada");
@@ -787,13 +803,21 @@ async fn a_pekos_download_is_refused_and_the_persons_is_saved() {
             json!({"url": format!("{site}/file"), "background": true}),
         )
         .await;
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    let until = Instant::now() + Duration::from_secs(10);
+    while files() == 0 && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert_eq!(files(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_shown_page_is_the_same_one_and_comes_back_after_its_window_closes() {
-    let Some(Shared { browser, site, .. }) = shared().await else {
+    let Some(Shared {
+        browser,
+        site,
+        _profile,
+    }) = shared().await
+    else {
         return;
     };
     let ada = who("ada");
