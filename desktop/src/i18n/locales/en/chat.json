@@ -135,7 +135,19 @@
     "waiting": "Waiting for the page…",
     "typeHere": "Type or paste text to send to the page",
     "send": "Send",
-    "hint": "What you click and type goes straight to the page on the computer that runs {{peko}}. It isn't kept in the chat, and {{peko}} never sees it."
+    "hint": "What you click and type goes straight to the page on the computer that runs {{peko}}. It isn't kept in the chat, and {{peko}} never sees it.",
+    "show": "Show page",
+    "signIn": "Sign in without pekos",
+    "signInTitle": "Opens the browser with no peko connected. Your pekos wait until you press Done.",
+    "refused": "This site won't sign anyone in while a peko is connected. Sign in without pekos, and they can go on after.",
+    "signingIn": "You're signing in, with no peko connected",
+    "signingInHint": "Press Done when you've signed in. Don't quit the browser yourself: a sign-in made a moment ago would be lost.",
+    "done": "Done",
+    "holding": "You have {{peko}}'s page. It waits until you hand it back.",
+    "careful": "Your pekos can use the sites you sign in to here, as you, and a page can try to trick them. Keep a site to yourself in Settings, under Computer use.",
+    "gotIt": "Got it",
+    "stop": "Stop",
+    "stopTitle": "Close what {{peko}} has open"
   },
   "changes": {
     "title": "Recent file changes",

@@ -310,14 +310,37 @@ export interface UndoResult {
  * A secret a peko asked its owner for (runtime ADR-116). Names only: the
  * value is typed into the card and goes to the engine's vault.
  */
-/** A peko's browser as a viewer sees it (runtime ADR-119). */
+/** The browser you share with your pekos on this computer (runtime ADR-163). */
+export interface SharedBrowser {
+  /** Whether this computer has a browser to start. */
+  available: boolean;
+  /** Your pekos, and whether each shares it (else it has a hidden one). */
+  pekos: { name: string; shared: boolean }[];
+  /** Sites no peko may open, read or use. */
+  kept_sites: string[];
+  /** Whether there is a screen to show it on. */
+  windows: boolean;
+  open: boolean;
+  signing_in: boolean;
+  /** Downloading one, when this computer has none. */
+  install?: { running: boolean; done_bytes?: number; total_bytes?: number; error?: string | null };
+}
+
+/** A peko's browser as a viewer sees it (runtime ADR-119, ADR-163). */
 export interface BrowserState {
   running: boolean;
   /** Whether the peko's computer has a browser to start. */
   available: boolean;
-  tabs: { tab: string; url: string; title: string }[];
-  /** Who holds control: `local`, `device:<id>` or `computer:<id>`. */
-  controller: { viewer: string; since: string } | null;
+  /** `refuses_sign_in`: the site turns sign-ins away while a peko is connected. */
+  tabs: { tab: string; url: string; title: string; refuses_sign_in?: boolean }[];
+  /** It is the one you share with your pekos (an engine from 0.20). */
+  shared?: boolean;
+  /** It can be shown in a window on the computer it runs on. */
+  windows?: boolean;
+  /** You are signing in, with no peko connected. */
+  signing_in?: boolean;
+  /** Who holds control: `local`, `device:<id>` or `computer:<id>`; of one tab, or of all. */
+  controller: { viewer: string; since: string; tab?: string | null } | null;
   /** The peko waits for you to step in. */
   handoff: { why: string; tab: string; url: string; at: string } | null;
 }

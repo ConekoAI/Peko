@@ -571,10 +571,8 @@ stop the engine and run `peko vault migrate --to passphrase` (or
 
 Every peko has the same 30 built-in tools: files and shell (`Read`, `Write`,
 `Edit`, `Glob`, `Grep`, `Bash`), reading a public web page by its address
-(`Fetch`), a browser of its own for pages that need one (`Browser`: it keeps
-its sign-ins, and when a page needs you, to sign in or pass a check, the
-peko asks and you step into the same browser from the Peko app on your
-computer, your phone or another of your computers), delegation (`Agent`, `RoleCatalog`,
+(`Fetch`), a browser you share with your pekos for pages that need one
+(`Browser`; see [below](#the-browser-you-share-with-your-pekos)), delegation (`Agent`, `RoleCatalog`,
 `Skill`), its own sessions, channels and contacts, sending you files
 (`Attach`), suggesting replies you can send with a tap (`Suggest`), asking
 you questions on one card you answer together (`Ask`), asking you for a
@@ -587,6 +585,35 @@ scheduling (`Cron`), background work (`Async`), models (`ModelList`,
 `ModelCall`), workflows, MCP and its tool ledger (`ToolLog`). See
 [Built-in tools](../reference/BUILTIN_TOOLS.md) for each tool's
 contract.
+
+### The browser you share with your pekos
+
+You and your pekos share one Chrome window, apart from the browser you use
+every day. Pekos work in tabs of their own there, out of sight, and nothing
+opens in front of you by itself. **Show page** above the message box in Peko
+Chat, or `peko browser show`, opens the window; you can look on, or click and
+type in the same page. A peko waits while you do.
+
+- **Sign-ins.** Where you sign in there, all your pekos that share it are
+  signed in, as you. When a page needs you, the peko asks, and you step in at
+  the computer, or from your phone or another of your computers.
+- **Google** and some other sites refuse a sign-in while a peko is connected.
+  **Sign in without pekos** opens the browser with nothing connected; press
+  **Done** when you are signed in. Do not quit that browser yourself: a
+  sign-in made a moment ago would be lost.
+- **Sites you keep to yourself.** No peko can open, read or use a site on the
+  list in Settings, under Computer use (`peko browser keep mybank.com`). It
+  covers the browser only: a peko that uses your computer or its shell acts as
+  you there.
+- **A peko with a browser of its own.** Leave a peko out in the same place
+  (`peko browser share mochi --off`): it gets a hidden browser without your
+  sign-ins. Pekos that had a browser before this version keep it, and the
+  sign-ins in it, until you have them share yours.
+- **Downloads** a peko starts are refused; yours work as usual.
+
+It uses the Chrome, Edge, Brave or Chromium on your computer. With none, Peko
+downloads one when you ask (about 190 MB). On a Mac, any program that can read
+your files can read the sign-ins in the downloaded one.
 
 `Fetch` is a plain web request, not a browser. It reads documentation,
 wikis, blogs, code hosts and text files. It cannot read pages that need

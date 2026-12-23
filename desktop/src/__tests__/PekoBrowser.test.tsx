@@ -100,4 +100,61 @@ describe("PekoBrowser", () => {
     await waitFor(() => expect(screen.getByTestId("browser-take")).toBeDisabled());
     expect(screen.getByTestId("browser-status")).toHaveTextContent("Another of your devices");
   });
+
+  describe("on the computer it runs on", () => {
+    const HERE: BrowserState = { ...WAITING, shared: true, windows: true, signing_in: false };
+    const verbs = () => principalBrowser.mock.calls.map((c) => [c[2], c[3]]);
+
+    it("opens the page in the window, and it is yours until you hand it back", async () => {
+      const onChanged = vi.fn();
+      const { rerender } = render(<PekoBrowser peko="mochi" runtimeId="local" state={HERE} onChanged={onChanged} />);
+      fireEvent.click(screen.getByTestId("browser-show"));
+      await waitFor(() => expect(onChanged).toHaveBeenCalled());
+      expect(verbs()).toEqual([
+        ["control", { take: true, tab: "t1" }],
+        ["show", { tab: "t1" }],
+      ]);
+      expect(screen.queryByTestId("browser-viewer")).toBeNull();
+
+      const held = { ...HERE, controller: { viewer: "local", since: "2026-12-22T10:00:00Z", tab: "t1" } };
+      rerender(<PekoBrowser peko="mochi" runtimeId="local" state={held} onChanged={onChanged} />);
+      fireEvent.click(screen.getByTestId("browser-hand-back"));
+      await waitFor(() => expect(verbs()).toContainEqual(["control", { take: false }]));
+    });
+
+    it("only shows a page the peko did not ask about", async () => {
+      render(<PekoBrowser peko="mochi" runtimeId="local" state={{ ...HERE, handoff: null }} onChanged={() => {}} />);
+      expect(screen.queryByTestId("browser-sign-in")).toBeNull();
+      expect(screen.getByTestId("browser-careful")).toHaveTextContent("Your pekos can use the sites you sign in to");
+      fireEvent.click(screen.getByRole("button", { name: "Got it" }));
+      expect(screen.queryByTestId("browser-careful")).toBeNull();
+      fireEvent.click(screen.getByTestId("browser-show"));
+      await waitFor(() => expect(verbs()).toEqual([["show", { tab: "t1" }]]));
+      await waitFor(() => expect(screen.getByTestId("browser-stop")).toBeEnabled());
+      fireEvent.click(screen.getByTestId("browser-stop"));
+      await waitFor(() => expect(verbs()).toContainEqual(["stop", undefined]));
+    });
+
+    it("offers a sign-in without pekos where the site refuses one", async () => {
+      const refused = { ...HERE, tabs: [{ ...HERE.tabs[0], refuses_sign_in: true }] };
+      const { rerender } = render(<PekoBrowser peko="mochi" runtimeId="local" state={refused} onChanged={() => {}} />);
+      expect(screen.getByTestId("browser-strip")).toHaveTextContent("won't sign anyone in while a peko is connected");
+      fireEvent.click(screen.getByTestId("browser-sign-in"));
+      await waitFor(() => expect(verbs()).toEqual([["sign_in", { tab: "t1" }]]));
+
+      const signingIn = { ...HERE, running: false, tabs: [], signing_in: true };
+      rerender(<PekoBrowser peko="mochi" runtimeId="local" state={signingIn} onChanged={() => {}} />);
+      await waitFor(() => expect(screen.getByTestId("browser-sign-in-done")).toBeEnabled());
+      fireEvent.click(screen.getByTestId("browser-sign-in-done"));
+      await waitFor(() => expect(verbs()).toContainEqual(["sign_in_done", undefined]));
+    });
+
+    it("says why something did not work", async () => {
+      principalBrowser.mockRejectedValue(new Error("another of your devices has control"));
+      render(<PekoBrowser peko="mochi" runtimeId="local" state={HERE} onChanged={() => {}} />);
+      fireEvent.click(screen.getByTestId("browser-show"));
+      expect(await screen.findByRole("alert")).toHaveTextContent("another of your devices has control");
+      expect(verbs().map(([verb]) => verb)).toEqual(["control"]);
+    });
+  });
 });

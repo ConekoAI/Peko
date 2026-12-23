@@ -1086,10 +1086,13 @@ pub enum RequestPacket {
     },
 
     /// One thing a viewer asks of a peko's browser (ADR-119 D4–D6):
-    /// `state`, `frame`, `control`, `input`, `open`, `stop` for peko
-    /// `name`; or, with no peko, `status` (is there a browser to start)
-    /// and `install` (download the runtime's own). Owner only, local
-    /// callers only. Answered with `BrowserResult`.
+    /// `state`, `frame`, `control`, `input`, `open`, `stop`, `show`,
+    /// `sign_in`, `sign_in_done`, `share` for peko `name`; or, with no
+    /// peko, `status` (is there a browser to start, and how it is
+    /// shared), `install` (download the runtime's own), and `show`,
+    /// `sign_in`, `sign_in_done`, `keep_site` for the shared one
+    /// (ADR-163). Owner only, local callers only. Answered with
+    /// `BrowserResult`.
     #[serde(rename = "browser")]
     Browser {
         request_id: u64,

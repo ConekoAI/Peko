@@ -120,5 +120,21 @@
     "lentToMine": "Den Pekos hier geliehen",
     "toMineLine": "{{computer}} leiht {{peko}} {{tools}}",
     "offline": "(offline)"
+  },
+  "browser": {
+    "title": "Der Browser, den du mit deinen Pekos teilst",
+    "hint": "Ein eigenes Browserfenster, getrennt von dem, das du täglich benutzt. Wo du dich dort anmeldest, sind auch deine Pekos angemeldet. Sie arbeiten in eigenen Tabs und stören dich nicht.",
+    "none": "Auf diesem Computer gibt es weder Chrome, Edge, Brave noch Chromium. Installiere einen davon oder lass Peko einen eigenen herunterladen.",
+    "show": "Browser öffnen",
+    "kept": "Websites, die du für dich behältst",
+    "keptHint": "Kein Peko kann diese Websites öffnen, lesen oder benutzen, auch wenn du dort angemeldet bist.",
+    "add": "Hinzufügen",
+    "remove": "Entfernen",
+    "pekos": "Pekos, die ihn mitbenutzen",
+    "pekosHint": "Ein Peko, der ihn nicht mitbenutzt, hat einen eigenen unsichtbaren Browser ohne deine Anmeldungen.",
+    "sitePlaceholder": "meinebank.de",
+    "download": "Browser herunterladen",
+    "downloading": "Wird heruntergeladen: {{percent}} %",
+    "downloadHint": "Etwa 190 MB, von Google. Auf einem Mac kann jedes Programm, das deine Dateien lesen kann, auch die Anmeldungen darin lesen."
   }
 }

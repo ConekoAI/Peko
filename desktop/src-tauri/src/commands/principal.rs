@@ -2147,7 +2147,9 @@ fn browser_body(value: serde_json::Value) -> Result<serde_json::Value, String> {
 }
 
 /// One thing you ask of your peko's browser (runtime ADR-119): `state`,
-/// `frame`, `control`, `input`, `open`. A peko on another of your
+/// `frame`, `control`, `input`, `open`; and for a peko on this computer
+/// `show`, `sign_in`, `sign_in_done`, `share` and `stop` (ADR-163), which
+/// put a window on this screen or change what it may reach. A peko on another of your
 /// computers (`runtime_id = hub:…`) is asked through its host. A `frame`
 /// resolves to `{ seq, tab, width, height, data, controller }` with the
 /// picture as base64 JPEG, or `{ seq: null }` when nothing changed.
@@ -2159,10 +2161,16 @@ pub async fn principal_browser(
     verb: String,
     args: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
-    if !matches!(
+    let here_only = matches!(
         verb.as_str(),
-        "state" | "frame" | "control" | "input" | "open"
-    ) {
+        "show" | "sign_in" | "sign_in_done" | "share" | "stop"
+    );
+    if !here_only
+        && !matches!(
+            verb.as_str(),
+            "state" | "frame" | "control" | "input" | "open"
+        )
+    {
         return Err(format!("unknown browser request: {verb}"));
     }
     let args = args.unwrap_or_else(|| serde_json::json!({}));
@@ -2170,6 +2178,9 @@ pub async fn principal_browser(
         .resolve_peko_runtime(runtime_id.as_deref(), &name)
         .await
     {
+        if here_only {
+            return Err("that is done on the computer the browser is on".to_string());
+        }
         return browser_body(client.browser(&verb, &args).await?);
     }
     let client = crate::ipc::IpcClient::new()
@@ -2181,6 +2192,44 @@ pub async fn principal_browser(
             .await
             .map_err(|e| format!("browser failed: {e}"))?,
     )
+}
+
+/// The browser you share with your pekos on this computer (runtime
+/// ADR-163): `status`, `install`, `show`, `sign_in`, `sign_in_done`,
+/// `keep_site`. Resolves to `{ available, pekos: [{ name, shared }],
+/// kept_sites, windows, open, signing_in, install? }`.
+#[tauri::command]
+pub async fn shared_browser(
+    verb: String,
+    args: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    if !matches!(
+        verb.as_str(),
+        "status" | "install" | "show" | "sign_in" | "sign_in_done" | "keep_site"
+    ) {
+        return Err(format!("unknown browser request: {verb}"));
+    }
+    let client = crate::ipc::IpcClient::new()
+        .await
+        .map_err(|e| format!("IpcClient::new failed: {e}"))?;
+    let args = args.unwrap_or_else(|| serde_json::json!({}));
+    let answer = client
+        .browser("", &verb, &args)
+        .await
+        .map_err(|e| format!("browser failed: {e}"))?;
+    let mut body = browser_body(answer)?;
+    // Every answer in one shape, however the engine nests it.
+    let available = body.get("available").cloned();
+    let install = body.get("install").cloned();
+    let mut shared = match body.get_mut("shared") {
+        Some(shared) => shared.take(),
+        None => body,
+    };
+    shared["available"] = available.unwrap_or(serde_json::Value::Bool(true));
+    if let Some(install) = install {
+        shared["install"] = install;
+    }
+    Ok(shared)
 }
 
 /// The secret requests waiting for you, the owner of a peko on this

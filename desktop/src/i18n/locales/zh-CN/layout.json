@@ -119,5 +119,21 @@
     "lentToMine": "借给这里 peko 的",
     "toMineLine": "{{computer}} 借给 {{peko}}：{{tools}}",
     "offline": "（离线）"
+  },
+  "browser": {
+    "title": "你和 peko 共用的浏览器",
+    "hint": "一个独立的浏览器窗口，与你平时用的分开。你在其中登录的网站，你的 peko 也处于登录状态。它们在自己的标签页里工作，不会打扰你。",
+    "none": "这台电脑没有 Chrome、Edge、Brave 或 Chromium。请安装其中一个，或让 Peko 下载它自己的浏览器。",
+    "show": "打开浏览器",
+    "kept": "只留给自己的网站",
+    "keptHint": "即使你已登录，peko 也不能打开、读取或使用这些网站。",
+    "add": "添加",
+    "remove": "移除",
+    "pekos": "共用它的 peko",
+    "pekosHint": "不共用的 peko 有自己的隐藏浏览器，其中没有你的登录状态。",
+    "sitePlaceholder": "mybank.com.cn",
+    "download": "下载浏览器",
+    "downloading": "正在下载：{{percent}}%",
+    "downloadHint": "约 190 MB，来自 Google。在 Mac 上，任何能读取你文件的程序都能读取其中的登录信息。"
   }
 }

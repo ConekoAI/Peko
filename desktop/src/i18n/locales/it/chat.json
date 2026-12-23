@@ -135,7 +135,19 @@
     "waiting": "In attesa della pagina…",
     "typeHere": "Scrivi o incolla il testo da inviare alla pagina",
     "send": "Invia",
-    "hint": "Ciò che clicchi e scrivi va direttamente alla pagina sul computer dove gira {{peko}}. Non resta nella chat e {{peko}} non lo vede mai."
+    "hint": "Ciò che clicchi e scrivi va direttamente alla pagina sul computer dove gira {{peko}}. Non resta nella chat e {{peko}} non lo vede mai.",
+    "show": "Mostra pagina",
+    "signIn": "Accedi senza peko",
+    "signInTitle": "Apre il browser senza alcun peko collegato. I tuoi peko aspettano finché non premi Fatto.",
+    "refused": "Questo sito non consente l'accesso mentre un peko è collegato. Accedi senza peko, poi potranno continuare.",
+    "signingIn": "Stai effettuando l'accesso, senza alcun peko collegato",
+    "signingInHint": "Premi Fatto quando hai effettuato l'accesso. Non chiudere tu il browser: un accesso appena fatto andrebbe perso.",
+    "done": "Fatto",
+    "holding": "Hai la pagina di {{peko}}. Aspetta finché non la restituisci.",
+    "careful": "I tuoi peko possono usare a tuo nome i siti a cui accedi qui, e una pagina può cercare di ingannarli. Nelle impostazioni, alla voce «Uso del computer», puoi tenere un sito per te.",
+    "gotIt": "Ho capito",
+    "stop": "Interrompi",
+    "stopTitle": "Chiudi ciò che {{peko}} ha aperto"
   },
   "changes": {
     "title": "Modifiche recenti ai file",

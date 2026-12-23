@@ -2973,7 +2973,7 @@
           "type": "object"
         },
         {
-          "description": "One thing a viewer asks of a peko's browser (ADR-119 D4–D6):\n`state`, `frame`, `control`, `input`, `open`, `stop` for peko\n`name`; or, with no peko, `status` (is there a browser to start)\nand `install` (download the runtime's own). Owner only, local\ncallers only. Answered with `BrowserResult`.",
+          "description": "One thing a viewer asks of a peko's browser (ADR-119 D4–D6):\n`state`, `frame`, `control`, `input`, `open`, `stop`, `show`,\n`sign_in`, `sign_in_done`, `share` for peko `name`; or, with no\npeko, `status` (is there a browser to start, and how it is\nshared), `install` (download the runtime's own), and `show`,\n`sign_in`, `sign_in_done`, `keep_site` for the shared one\n(ADR-163). Owner only, local callers only. Answered with\n`BrowserResult`.",
           "properties": {
             "args": {
               "default": null
@@ -11476,7 +11476,7 @@
           "x-stability": "stable"
         },
         {
-          "description": "One thing a viewer asks of a peko's browser (ADR-119 D4–D6):\n`state`, `frame`, `control`, `input`, `open`, `stop` for peko\n`name`; or, with no peko, `status` (is there a browser to start)\nand `install` (download the runtime's own). Owner only, local\ncallers only. Answered with `BrowserResult`.",
+          "description": "One thing a viewer asks of a peko's browser (ADR-119 D4–D6):\n`state`, `frame`, `control`, `input`, `open`, `stop`, `show`,\n`sign_in`, `sign_in_done`, `share` for peko `name`; or, with no\npeko, `status` (is there a browser to start, and how it is\nshared), `install` (download the runtime's own), and `show`,\n`sign_in`, `sign_in_done`, `keep_site` for the shared one\n(ADR-163). Owner only, local callers only. Answered with\n`BrowserResult`.",
           "properties": {
             "args": {
               "default": null

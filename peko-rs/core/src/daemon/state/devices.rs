@@ -1789,8 +1789,8 @@ impl AppState {
         };
         let mut rows = Vec::new();
         for (name, principal) in self.owned_pekos().await {
-            let peko = desk.peko(&principal);
-            let running = peko.running().await.is_some();
+            let peko = desk.peko(&principal).await;
+            let running = peko.is_open().await;
             let handoff = peko.handoff();
             if !running && handoff.is_none() {
                 continue;

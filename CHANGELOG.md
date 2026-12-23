@@ -6,6 +6,21 @@ All notable changes to Peko.
 
 ### Added
 
+- **You and your pekos share a browser window** (ADR-163). It is one
+  Chrome, apart from the one you use every day: sign in there once, and
+  every peko that shares it is signed in. Pekos work in tabs of their own,
+  grouped under their name, out of sight; nothing opens in front of you by
+  itself. **Show page** in the chat, or `peko browser show`, opens the
+  window on the page a peko is on, and you can click and type in it while
+  the peko waits its turn.
+- **Sign in without pekos**, for Google and other sites that refuse a
+  sign-in while a peko is connected. Peko Chat offers it when a site does.
+- **Sites you keep to yourself**: no peko can open, read or use them.
+  Settings, under Computer use, or `peko browser keep mybank.com`.
+- Peko Chat can download a browser when this computer has none.
+- A peko can have a hidden browser of its own instead (Settings, or `peko
+  browser share mochi --off`). Pekos that have one now keep it, and the
+  sign-ins in it, until you have them share yours.
 - Invited accounts can put an HTML or ZIP attachment online from Peko Chat,
   copy a link or take it offline from **Hub → My pages**, and publish a
   finished folder with `peko page`. The owner-only `Page` tool asks once
@@ -18,8 +33,17 @@ All notable changes to Peko.
   WebAssembly and dedicated workers. Use **History** to restore a retained
   version at the same address.
 
+### Changed
+
+- On Windows a peko's browser is driven over a private pipe. Before, it was
+  a local port, which any program on the computer could reach.
+- When a peko's click opens a new tab, the peko gets that tab too, behind
+  yours. It is told which downloads were refused.
+
 ### Fixed
 
+- A sign-in made less than half a minute before a peko's browser stopped is
+  kept. Before, Chrome had not written it down yet and it was lost.
 - A file you just sent shows its name until Peko has its copy. Before, a
   page showed "only files a peko keeps can be opened here" while the peko
   answered, and the buttons to open or play a file did not work.

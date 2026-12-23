@@ -29,6 +29,9 @@ pub struct Downloaded {
     pub executable: String,
 }
 
+/// The source of a browser that was on the computer already.
+pub const INSTALLED: &str = "installed";
+
 /// A browser this runtime can start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
@@ -57,7 +60,7 @@ pub fn find(browser_dir: &Path) -> Option<Found> {
     if let Some(executable) = installed() {
         return Some(Found {
             executable,
-            source: "installed",
+            source: INSTALLED,
         });
     }
     downloaded(browser_dir).map(|executable| Found {

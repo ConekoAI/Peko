@@ -476,7 +476,11 @@ export function usePekoBrowser(name: string | undefined, runtimeId: string, enab
     queryKey: ["peko-browser", name, runtimeId],
     queryFn: async () => (await principalBrowser(name!, runtimeId, "state")) as BrowserState,
     enabled: !!name && enabled,
-    refetchInterval: 30_000,
+    // You may finish in the browser's own window, so look often then.
+    refetchInterval: (query) => {
+      const now = query.state.data;
+      return now?.signing_in || now?.controller?.tab ? 3_000 : 30_000;
+    },
     retry: false,
   });
 }
