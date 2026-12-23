@@ -16,14 +16,15 @@ name: Build and Release
 # app's update files would leave every app with no update to find. If a
 # build fails, the draft stays a draft; "Run workflow" retries into it.
 #
-# Desktop signing (each is optional; the app builds without it):
+# Desktop signing:
 #   in-app updates  TAURI_SIGNING_PRIVATE_KEY (+ _PASSWORD); the public key is
 #                   plugins.updater.pubkey in desktop/src-tauri/tauri.conf.json.
 #                   Without it the release has no update files, and installed
 #                   apps find no update.
-#   macOS           APPLE_CERTIFICATE (base64 .p12), APPLE_CERTIFICATE_PASSWORD,
-#                   APPLE_SIGNING_IDENTITY; to notarize also APPLE_ID,
-#                   APPLE_PASSWORD (app-specific), APPLE_TEAM_ID.
+#   macOS           macos-release environment on master and release tags:
+#                   APPLE_CERTIFICATE (base64 .p12), APPLE_CERTIFICATE_PASSWORD,
+#                   APPLE_API_KEY (key ID), APPLE_API_ISSUER, APPLE_API_PRIVATE_KEY
+#                   (the .p8 contents). Tauri infers the identity from the .p12.
 #   Windows         not code-signed yet, so SmartScreen warns on first run.
 # Variables (not secrets; they ship inside the app): DESKTOP_SENTRY_DSN,
 # DESKTOP_POSTHOG_KEY.
@@ -384,7 +385,7 @@ jobs:
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
           
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           
           cat > RELEASE_NOTES.md << EOF
           ## Peko v${VERSION}
@@ -440,6 +441,9 @@ jobs:
 
           ### Peko Chat
 
+          Both Mac downloads contain a Developer ID signed and notarized app.
+          See the [release changes](https://github.com/${{ github.repository }}/blob/${{ needs.prepare.outputs.tag }}/CHANGELOG.md).
+
           The desktop app, with this release's engine inside, updates itself
           from its Settings.
 
@@ -454,7 +458,7 @@ jobs:
           EOF
           
           for file in artifacts/*.tar.gz artifacts/*.zip; do
-            echo "\`$(basename $file)\`: \`$(sha256sum $file | cut -d' ' -f1)\`" >> RELEASE_NOTES.md
+            echo "\`$(basename "$file")\`: \`$(sha256sum "$file" | cut -d' ' -f1)\`" >> RELEASE_NOTES.md
           done
           
           cat RELEASE_NOTES.md
@@ -491,14 +495,17 @@ jobs:
           # is the target triple.
           - platform: macos-aarch64
             os: macos-latest
+            mac_arch: aarch64
           - platform: macos-x86_64
             os: macos-15-intel
+            mac_arch: x64
           # Static CRT: the sidecar must not need the Visual C++ runtime
           # DLLs, which a clean Windows install may not have.
           - platform: windows-x86_64
             os: windows-latest
             sidecar_rustflags: -C target-feature=+crt-static
     runs-on: ${{ matrix.os }}
+    environment: ${{ matrix.mac_arch && 'macos-release' || 'desktop-release' }}
     timeout-minutes: 90
     defaults:
       run:
@@ -545,39 +552,6 @@ jobs:
           cargo build --release -p peko-daemon
           bash desktop/scripts/fetch-peko-sidecar.sh
 
-      # Only hand Tauri the Apple variables that are actually set: an empty
-      # APPLE_CERTIFICATE makes the bundler import an empty certificate and
-      # fail. With no certificate, sign ad hoc ("-").
-      - name: Configure macOS signing
-        if: runner.os == 'macOS'
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          if [ -n "$APPLE_CERTIFICATE" ]; then
-            {
-              echo "APPLE_CERTIFICATE=$APPLE_CERTIFICATE"
-              echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_CERTIFICATE_PASSWORD"
-              echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY"
-            } >> "$GITHUB_ENV"
-            echo "Signing with $APPLE_SIGNING_IDENTITY"
-            if [ -n "$APPLE_ID" ]; then
-              {
-                echo "APPLE_ID=$APPLE_ID"
-                echo "APPLE_PASSWORD=$APPLE_PASSWORD"
-                echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"
-              } >> "$GITHUB_ENV"
-              echo "Notarizing as $APPLE_ID"
-            fi
-          else
-            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
-            echo "::warning::No APPLE_CERTIFICATE secret: the macOS app is ad-hoc signed and not notarized."
-          fi
-
       # Update files are signed only when the key is set. The config asks for
       # them (`bundle.createUpdaterArtifacts`), and the bundler fails without
       # a key, so with no key that setting is turned off for this build
@@ -606,10 +580,34 @@ jobs:
             echo "Signing update files"
           fi
 
+      - name: Prepare the notarization key
+        if: runner.os == 'macOS'
+        env:
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          set -eu
+          : "${APPLE_CERTIFICATE:?Missing Developer ID Application certificate}"
+          : "${APPLE_CERTIFICATE_PASSWORD:?Missing certificate password}"
+          : "${APPLE_API_KEY:?Missing API key ID}"
+          : "${APPLE_API_ISSUER:?Missing issuer ID}"
+          : "${APPLE_API_PRIVATE_KEY:?Missing notarization key}"
+          umask 077
+          key="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY.p8"
+          printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$key"
+          echo "APPLE_API_KEY_PATH=$key" >> "$GITHUB_ENV"
+
       - name: Build the app and upload it to the draft
         uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           # Where crash reports go (pekohub ADR-014; desktop/src-tauri/src/telemetry.rs).
           # Unset, the app is built without crash reporting.
           PEKO_DESKTOP_SENTRY_DSN: ${{ vars.DESKTOP_SENTRY_DSN }}
@@ -623,6 +621,26 @@ jobs:
           tauriScript: npx tauri
           releaseId: ${{ needs.prepare.outputs.release_id }}
 
+      - name: Remove the temporary notarization key
+        if: always() && runner.os == 'macOS'
+        run: |
+          if [[ -n "${APPLE_API_KEY_PATH:-}" ]]; then
+            rm "$APPLE_API_KEY_PATH"
+          fi
+
+      - name: Check the Mac installer and updater from the draft
+        if: runner.os == 'macOS'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ARCH: ${{ matrix.mac_arch }}
+        run: |
+          version="$(python3 scripts/bump_version.py --print)"
+          dest="$RUNNER_TEMP/verify-mac"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$dest" \
+            --pattern "Peko.Desktop_${version}_${ARCH}.*"
+          bash desktop/scripts/verify-macos-release.sh "$version" "$ARCH" "$dest"
+
   # Everything is in the draft: publish it, and make it the latest release
   # (installed apps and `peko update` read that one) unless it is a prerelease.
   publish:
@@ -631,6 +649,18 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check both macOS update entries
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json
+          jq -e --arg version "${TAG#v}" '
+            (.version == ($version | split("-")[0])) and
+            ([.platforms["darwin-aarch64"], .platforms["darwin-x86_64"]] |
+              all((.url | length) > 0 and (.signature | length) > 0) and
+              (.[0].url != .[1].url))' latest.json >/dev/null
+
       - name: Publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
