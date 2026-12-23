@@ -326,8 +326,8 @@ jobs:
         with:
           workspaces: .
           shared-key: peko-runtime-native
-      - name: Run daemon shutdown tests
-        run: cargo test -p peko-daemon --test shutdown
+      - name: Run daemon process tests
+        run: cargo test -p peko-daemon --test shutdown --test log_reader_gone
       - name: Run native integration tests
         run: make test-native
 
@@ -399,6 +399,9 @@ jobs:
         run: |
           cargo build -p peko-cli -p peko-daemon --bins
           cargo test -p peko --test cli_basics --test packaging_integration --test cli_principal_import --test s6_principal_grant_revoke_roundtrip --test s7_scheduled_messages --test cli_send_streaming --test provider_stream_terminates --test tunnel_security -- --include-ignored
+      # Its own step: PowerShell reports only a step's last exit code.
+      - name: Run daemon process tests
+        run: cargo test -p peko-daemon --test log_reader_gone
 
   # ── Tier 1: PR gate — Docker + PekoHub + mock LLM ─────────────────────
   # Path-aware gate: mock/Hub tests, shared fixtures, built-in tools, Docker

@@ -157,6 +157,12 @@ fn init_tracing() {
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .with_ansi(ansi)
+        // Stderr may be a pipe to Peko Chat, and the engine outlives a
+        // killed app. By default a failed write is itself reported with
+        // `eprintln!`, which panics on that same broken pipe and takes
+        // down whatever task was logging: the message it was handling is
+        // lost. Lose the log line instead.
+        .log_internal_errors(false)
         .try_init();
 }
 

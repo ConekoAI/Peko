@@ -44,6 +44,10 @@ All notable changes to Peko.
 - A message someone sends a peko through PekoHub while it is still answering
   their last one is answered too, also when the connection is lost
   meanwhile. Before, it stayed unanswered until they wrote again.
+- Messages are answered after Peko Chat crashes or is force-quit while the
+  engine keeps running. Before, the engine could no longer write its log, so
+  what it was doing failed: messages were neither kept nor answered, even
+  after you opened Peko Chat again.
 
 ## [0.19.1] - 2026-12-21
 
