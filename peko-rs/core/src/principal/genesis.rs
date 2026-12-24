@@ -473,6 +473,16 @@ pub fn welcome_brief() -> String {
     )
 }
 
+/// The welcome turn's brief when the owner wrote before it ran and the peko
+/// had setup steps: no hello, only a failed step they have not heard of.
+#[must_use]
+pub fn late_welcome_brief() -> String {
+    use crate::principal::seed::SETUP_REPORT_PATH;
+    format!(
+        "[welcome] You have finished setting yourself up. Your owner wrote to you before you could say hello, so do not introduce yourself. If `{SETUP_REPORT_PATH}` says a setup step failed and you have not told them in this conversation, say in one or two plain sentences what failed and what they need to do. Otherwise reply with exactly `NO_REPLY`. This turn is for that only."
+    )
+}
+
 /// Build the one-shot welcome job. Fires a few seconds after `now` and
 /// deletes itself after running; the cron engine runs it in the owner's
 /// direct conversation.
@@ -948,7 +958,7 @@ pub fn seed_default_roles(workspace: &std::path::Path) -> Result<Vec<&'static st
 const CURRENT_ROOT_SEED: &str = "c988954afb2709ba8c0962d4beba1ec86f9deb62d35a81290d2d0c0b8f184ade";
 #[cfg(test)]
 const CURRENT_CONVERSATION_SEED: &str =
-    "486d092e9668886ea9fd652971d48d42a5c8241a611f893c95dcb5dfde6dfc22";
+    "464bc4df20b10fa43ac6cfe448b74c22ed275532fc0dba77f7c99bb0e0d98f95";
 #[cfg(test)]
 const CURRENT_GROUP_SEED: &str = "2905dc0b3314ff1163959a898cbca18aed66ad4ec7b192ea03f3e4d79e1978a2";
 /// Earlier `group` seeds (see [`PREVIOUS_ROOT_SEEDS`]).
@@ -1006,6 +1016,7 @@ const PREVIOUS_ROOT_SEEDS: &[&str] = &[
     "f9521c330b366a6346d1bb7f7dbcd5a1dc0fdd4fd532800d796553ab9cd89f1e",
 ];
 const PREVIOUS_CONVERSATION_SEEDS: &[&str] = &[
+    "486d092e9668886ea9fd652971d48d42a5c8241a611f893c95dcb5dfde6dfc22",
     "87def5951f9cc4dcc69f1f958a3fac7ce6c0ece28a4a91ba77a0dea812c4230e",
     "d36890f967c90c7727b87483cb7657f7f0be6e2c2f889df019e98b57a9d69c98",
     "8dc8c8625c55dd29f77de11548d0ef9d1d150357781afc35d8421c52f983dfbb",

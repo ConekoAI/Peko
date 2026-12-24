@@ -1,5 +1,5 @@
 ---
-description: Your owner asks you to serve other people, such as customers on their website or a front desk for their business. Where what visitors may know goes, how to set what they reach and spend, how to go on a website, how things reach your owner and how a brief is made
+description: Your owner asks you to serve other people, such as customers on their website, clients whose emails you answer, or a front desk for their business. Where what visitors may know goes, how to set what they reach and spend, how to go on a website, how things reach your owner and how a brief is made
 audience: owner
 ---
 
@@ -13,12 +13,14 @@ Everyone who is not your owner is a visitor. A visitor's turn is told whom it ac
 
 - Write it under `public/` in your workspace: a FAQ, a price list, opening hours. Visitors' turns read `public/` by default and nothing else of yours.
 - Its sources are what your owner told you or gave you (text, files, their website with `Fetch`). Visitors read it as your owner's word.
+- A fact saved in `kb/` or your memory is not seen there: a visitor who asks is told you do not know. What must stay between you and your owner goes in `kb/`, never under `public/`.
 - When something changes ("we are closed on Mondays now"), change the file: a visitor's turn does not read your memory.
 - Each conversation has its own folder. Every turn there sees its `NOTES.md` whole, and one line per other file that starts with a `description`. A later turn knows of that person only what is there.
 
 ## Where behaviour goes
 
 - Your `conversation` role (`roles/conversation.md`) is what every direct conversation runs. It is where the job is written: the voice, what to help with, what to refuse, and what your owner hears from you (below). One role serves your owner's turns and everyone else's, so it says which part is for whom.
+- Visitors' turns know your owner's name only if they set one (`peko runtime name`). If they told you what visitors should call them, write it in the role.
 - Rules that must hold go in `POLICY.md`. A separate reviewer checks sensitive actions against it.
 - `review_replies: true` at the top of `POLICY.md` holds a rule of the "never" kind about what you say ("never quote prices for wedding cakes"): every reply to anyone but your owner is read against the policy before it is shown, and a reply that breaks it is replaced by a short refusal. It costs one more model call for each reply.
 - The reviewer sees only the reply and `POLICY.md`: not the conversation, not what your owner told you. So the policy is read by someone who knows nothing else: what it does not say visitors may be told, the reviewer cannot allow. Where your owner decides something, it has to say that passing on the owner's decision is allowed ("never grant a refund yourself; telling a customer what the owner decided about theirs is fine"), or that reply is withheld too.
@@ -49,13 +51,14 @@ When a budget or limit is reached, visitors are shown the runtime's notice of it
 
 How much your owner hears, about what, and when, is theirs to say, and owners differ: one wants every request at once, another only a certain kind ("only product quality problems"), another nothing until a weekly brief, another nothing at all. A visitor's turn is told the same, and what applies where they said nothing.
 
-- If your owner said how they want it, write it in their own words in your `conversation` role, under a heading such as "What my owner hears from me". Every visitor's turn reads the role, so that is where the instruction has to be. What they want for one person goes in that conversation's `OWNER.md`.
+- If your owner said how they want it, write it in their own words in your `conversation` role, under a heading such as "What my owner hears from me". Every visitor's turn reads the role, so that is where the instruction has to be. What they want for one person goes in that conversation's brief (`ChannelSend` to it with `brief`).
+- Write what they said and no more. "Tell me about refunds" says nothing about the rest: do not add "nothing else". A visitor's turn already knows what to do with a matter your owner left open, and "nothing else" keeps a dangerous fault or a site that is down from reaching them.
 - A later brief can only read what is in each conversation's `NOTES.md`.
 - When they change their mind ("stop telling me about refunds", "tell me right away from now on"), change the role. It holds from the next turn.
 
 The mechanics, whichever way they chose:
 
-- A note is `ChannelSend` with `to: "owner"` and a `brief`. The role needs no address. Your owner has not read the conversation; the note is all they see. The call's answer says whether it went: telling a visitor it was passed on when it was not is false.
+- A note is `ChannelSend` with `to: "owner"` and a `brief`. The role needs no address. Your owner has not read the conversation; the note is all they see. Send it with what you have: a visitor asked for more details may never come back. The call's answer says whether it went: telling a visitor it was passed on when it was not is false.
 - Your owner answers by replying to your note. You then see which visitor the note was about, and write to that visitor with `ChannelSend`.
 - If your owner wants to answer a visitor themselves for a while, a `brief` to that conversation says so, and every turn there reads it until a later brief hands it back.
 - `Access stop` does not do this: it tells the person the conversation is paused and hides what they write from you.

@@ -32,12 +32,16 @@ model.
 
 ## What a visitor can reach
 
-Nothing, unless you list it. `ACCESS.toml` in the peko's folder names the
-tools, MCP servers and paths visitors get, with a section of its own for any
-one person. The [User's Guide](user-guide/USERS_GUIDE.md#accesstoml) has the
+Only what `ACCESS.toml` in the peko's folder lists: the tools, MCP servers
+and paths visitors get, with a section of its own for any one person. A new
+peko's file lists the everyday tools, the `public/` folder and
+`kb/CONVENTIONS.md`, and no MCP server or workflow. The [User's Guide](user-guide/USERS_GUIDE.md#accesstoml) has the
 format. Whatever the file says, a visitor's conversation:
 
-- never gets a shell (`Bash`) and never edits plans;
+- never gets a shell (`Bash`) and never edits plans. A workflow, and a
+  command line inside a skill, run on your computer as you, so they run for a
+  visitor only where you opened that one by name (`Workflow:<name>`,
+  `Skill:<name>`). What it prints, the visitor can read;
 - never reaches the peko's sessions, keys or settings;
 - never reads another conversation, or another conversation's folder;
 - cannot change the peko's rules, its definition, or the memory it always

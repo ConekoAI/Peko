@@ -94,7 +94,7 @@
     "title": "Sign in to chat with people",
     "body": "A PekoHub account is how other people find you. You can skip this and sign in later.",
     "people": "Chat with other people, and join their groups.",
-    "computers": "Reach your pekos from your phone and your other computers.",
+    "computers": "Reach your pekos from your other computers.",
     "stays": "Your pekos, their conversations and your keys stay on this computer.",
     "signIn": "Sign in or create an account",
     "opens": "PekoHub opens in your browser.",
@@ -106,7 +106,7 @@
     "title": "Who's using Peko?",
     "body": "Each person on this computer has their own pekos, conversations and keys.",
     "local": "Use without an account",
-    "localHint": "Pekos stay on this computer: no phone, no other people.",
+    "localHint": "Pekos stay on this computer: no other computers, no other people.",
     "because": {
       "not_on_list": "You were signed out: this computer isn't on your account's devices. Sign in to add it.",
       "forgotten": "You were signed out: this computer was removed from your account on PekoHub. Sign in to add it again.",

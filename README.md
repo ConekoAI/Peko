@@ -88,10 +88,12 @@ then share it. People talk to the peko, and you step in only when it asks.
   survive restarts. It follows up on its own instead of waiting to be asked.
 - **It costs nothing while idle.** When nothing is waiting, its background
   check calls no model at all.
-- **It's safe to share.** Each conversation is kept apart, so what one person
-  says never leaks into another's. Other people reach only the tools and
-  files you list, can't change the peko's rules, and can't decide anything
-  for you by claiming to be you. See the [security model](docs/SECURITY_MODEL.md).
+- **It's built to be shared.** Each conversation is kept apart: the engine
+  doesn't let a conversation with one person open another's messages or
+  notes. Other people reach only the tools and files you list, can't change
+  the peko's rules, and can't decide anything for you by claiming to be you.
+  What you tell the peko yourself, it can repeat, so give it only what the
+  people it talks with may hear. See the [security model](docs/SECURITY_MODEL.md).
 - **Everything it did is on record.** Every tool call goes into a
   tamper-evident log per peko: `peko audit ledger` reads it and
   `peko audit verify` checks it.

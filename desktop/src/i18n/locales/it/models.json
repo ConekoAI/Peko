@@ -33,7 +33,7 @@
     "apiFormat": "Formato dell'API",
     "apiKey": "Chiave API",
     "keyPlaceholder": "Incolla la tua chiave",
-    "keyHint": "Conservata nel portachiavi di sistema, non in un file.",
+    "keyHint": "Conservata cifrata su questo computer, protetta dal portachiavi di sistema.",
     "modelId": "ID del modello",
     "modelIdPlaceholderPick": "Scegline uno qui sotto, oppure digita un ID",
     "modelIdPlaceholder": "Il nome del modello presso il fornitore, ad es. gpt-5 o mimo-v2.6-flash",

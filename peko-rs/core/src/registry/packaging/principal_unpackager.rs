@@ -2539,6 +2539,7 @@ principal_id = "prin_old"
         let tool = SkillTool::new(Arc::new(runtime));
         let mut ctx = ToolContext::default_for_tool("Skill");
         ctx.workspace = Some(dest.display().to_string());
+        ctx.skill_commands = true;
         let actual = tool
             .execute_with_context(serde_json::json!({"name":"check"}), &ctx)
             .await

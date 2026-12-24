@@ -95,7 +95,7 @@
     "title": "Entre para conversar com pessoas",
     "body": "Com uma conta PekoHub, outras pessoas conseguem encontrar você. Você pode pular esta etapa e entrar depois.",
     "people": "Converse com outras pessoas e entre nos grupos delas.",
-    "computers": "Acesse seus pekos pelo celular e pelos seus outros computadores.",
+    "computers": "Acesse seus pekos pelos seus outros computadores.",
     "stays": "Seus pekos, as conversas deles e suas chaves ficam neste computador.",
     "signIn": "Entrar ou criar uma conta",
     "opens": "O PekoHub abre no seu navegador.",
@@ -107,7 +107,7 @@
     "title": "Quem está usando o Peko?",
     "body": "Cada pessoa neste computador tem seus próprios pekos, conversas e chaves.",
     "local": "Usar sem conta",
-    "localHint": "Os pekos ficam neste computador: sem celular, sem outras pessoas.",
+    "localHint": "Os pekos ficam neste computador: sem outros computadores, sem outras pessoas.",
     "because": {
       "not_on_list": "Você foi desconectado: este computador não está entre os dispositivos da sua conta. Entre para adicioná-lo.",
       "forgotten": "Você foi desconectado: este computador foi removido da sua conta no PekoHub. Entre para adicioná-lo de novo.",

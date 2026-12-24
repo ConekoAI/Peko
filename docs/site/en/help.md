@@ -37,7 +37,7 @@ Peko is open source and free. PekoHub is free while in beta. Model usage is bill
 
 ## Where is everything kept?
 
-In a folder named `.peko` in your home folder. Each peko has its own folder of plain text files there. Model keys are in your system keychain.
+In the folder you chose during setup: `.peko` in your home folder, unless you picked another. Each peko has its own folder of plain text files there. Model keys are there too, in an encrypted file locked with your system keychain.
 
 ## I lost the connection while publishing. Is my page online?
 

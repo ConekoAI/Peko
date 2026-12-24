@@ -9,7 +9,7 @@ A peko is an AI of your own. It lives on your computer, remembers what you tell 
 
 ## 1. Install Peko Chat
 
-Get it from the [download page](/download) and open it. The first time, it shows **Welcome to Peko** and three steps.
+Get it from the [download page](/download) and open it. The first time, it shows **Welcome to Peko** and walks you through a short setup of eight screens: where Peko keeps its files, what it may report to us, whether to sign in (you can skip that), a model, and your first peko.
 
 ## 2. Connect a model
 
@@ -23,7 +23,9 @@ Enter the **Base URL** and **API key** from your provider, and pick the **API fo
 
 Peko asks the provider which models it offers and lets you choose one. If it cannot list them, type the model's name as the provider writes it.
 
-Your key is stored in your system keychain, not in a file. For a model on your own computer that needs no key, tick **No key needed**.
+If you have a ChatGPT plan, you can pick it and sign in instead of entering a key.
+
+Your key is kept in an encrypted file on your computer, locked with your system keychain. For a model on your own computer that needs no key, tick **No key needed**.
 
 ## 3. Name your peko
 

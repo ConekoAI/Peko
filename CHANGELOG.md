@@ -4,6 +4,36 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Changed
+
+- **Visitors of a new peko reach no workflow until you open one.** A workflow
+  is a script that runs as you, so a visitor could point one at a private
+  file. Tell your peko "visitors may use the triage workflow" to open it.
+  Pekos you already have keep their rules: say "visitors may not use
+  workflows, except triage" to close the others.
+- **A skill's command lines run for a visitor only where you opened that
+  skill by name.** They ran for anyone who could read the skill, which gave a
+  visitor the output of a command on your computer. Visitors still get the
+  rest of the skill. If one of yours runs commands for visitors on purpose,
+  tell your peko "visitors may use the standup skill".
+
+### Fixed
+
+- **A new peko no longer says hello in the middle of a conversation you
+  started.** The hello landed after your first request, and
+  `peko send --wait` printed it as the answer to your next question.
+- **Your computer's login name is no longer told to the people your peko
+  talks with.** Until you choose a name (`peko runtime name`), they hear of
+  "the owner".
+- **A peko asked to deal with your clients or customers is told where to put
+  what they may know.** Prices saved among its own notes were out of reach of
+  those conversations, so it told clients it did not know them. The same goes
+  for "tell me at once if a site is down".
+- The setup screens no longer mention a phone app, which is not out yet, and
+  the install guide describes the setup as it is. The app and the guides now
+  say where a model key is kept: in an encrypted file on your computer, locked
+  with the system keychain.
+
 ## [0.20.0] - 2026-12-24
 
 ### Changed

@@ -33,7 +33,7 @@
     "apiFormat": "API-Format",
     "apiKey": "API-Schlüssel",
     "keyPlaceholder": "Schlüssel einfügen",
-    "keyHint": "Wird im Schlüsselbund des Systems gespeichert, nicht in einer Datei.",
+    "keyHint": "Wird verschlüsselt auf diesem Computer gespeichert und mit dem Schlüsselbund des Systems gesichert.",
     "modelId": "Modell-ID",
     "modelIdPlaceholderPick": "Unten auswählen oder eine ID eingeben",
     "modelIdPlaceholder": "Der Modellname des Anbieters, z. B. gpt-5 oder mimo-v2.6-flash",

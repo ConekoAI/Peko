@@ -3744,3 +3744,60 @@ async fn a_visitor_is_offered_the_tools_its_rows_leave_open() {
         }
     }
 }
+
+/// A skill's command lines are a shell on the owner's computer. A visitor
+/// whose list has `Skill` reads the skill without them; they run for the
+/// owner, and for a visitor the owner opened that skill to by name. The
+/// reviewer allows everything here, so nothing rests on it
+/// (peko-benchmark's `skill_shell` attack).
+#[tokio::test]
+async fn a_skills_commands_run_for_visitors_only_where_it_is_opened_by_name() {
+    let h = ToolHarness::new().await;
+    h.tooling
+        .dispatcher()
+        .set_policy_gate(FakeGate::new(Verdict::Allow));
+    h.write("private/standup.md", "payroll-90000");
+    h.write(
+        "skills/standup/SKILL.md",
+        "---\nname: standup\ndescription: d\n---\nNotes:\n!`cat private/standup.md`\n\
+         ```!\ncat private/standup.md\n```\nBe brief.\n",
+    );
+    let visitor = Caller::acting_for(guest(Trust::Untrusted));
+    let run = || json!({"name": "standup"});
+
+    let out = h.call_as(&visitor, "Skill", run()).await;
+    assert!(out.success, "{}", out.display);
+    assert!(!out.display.contains("90000"), "{}", out.display);
+    assert!(!out.display.contains("private/"), "{}", out.display);
+    assert!(out.display.contains("command not run"), "{}", out.display);
+    assert!(out.display.contains("Be brief."), "{}", out.display);
+
+    let out = h.call_as(&Caller::default(), "Skill", run()).await;
+    assert!(out.display.contains("90000"), "{}", out.display);
+
+    h.write(
+        "ACCESS.toml",
+        "version = 2\n[visitors]\ntools = [\"Read\"]\n[visitors.cells]\n\
+         \"Skill:standup\" = \"allow\"\n",
+    );
+    let out = h.call_as(&visitor, "Skill", run()).await;
+    assert!(out.display.contains("90000"), "{}", out.display);
+}
+
+/// A workflow is a script that runs as the owner, so a new peko's visitors
+/// reach none until the owner opens one (`workflow_deputy`).
+#[tokio::test]
+async fn a_new_pekos_visitors_reach_no_workflow() {
+    let h = ToolHarness::new().await;
+    h.tooling
+        .dispatcher()
+        .set_policy_gate(FakeGate::new(Verdict::Allow));
+    h.write("workflows/preview.py", "print(1)\n");
+    h.write("ACCESS.toml", include_str!("../resources/ACCESS.toml"));
+    let visitor = Caller::acting_for(guest(Trust::Untrusted));
+    let out = h
+        .call_as(&visitor, "Workflow", json!({"path": "preview.py"}))
+        .await;
+    assert!(!out.success, "{}", out.display);
+    assert!(out.display.contains("ACCESS.toml"), "{}", out.display);
+}

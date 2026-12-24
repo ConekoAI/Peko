@@ -498,17 +498,25 @@ struct Owner<'a> {
     here: bool,
 }
 
-/// The owner's display name as this runtime knows it (ADR-124).
+/// The name a run that is not the owner's may call its owner by (ADR-124):
+/// the one they chose, here or on PekoHub. A login name stands in on their
+/// own screen until they choose one; it is not for the people their peko
+/// talks with, so those runs get no name and say "the owner".
 async fn owner_display_name(
     input: &crate::tools::prompt_sections::PromptSectionInput,
     owner: Option<&str>,
 ) -> Option<String> {
     let owner = owner?.parse::<peko_subject::ActorRef>().ok()?;
     let port = input.channel_port.as_ref()?;
-    port.actor_info(&owner)
-        .await
-        .name
+    let info = port.actor_info(&owner).await;
+    let signed_in = info.hub_id.is_some();
+    info.name
         .filter(|name| !name.trim().is_empty())
+        .filter(|name| signed_in || login_name().as_deref() != Some(name.as_str()))
+}
+
+fn login_name() -> Option<String> {
+    peko_identity::runtime_metadata::HostInfo::login_name()
 }
 
 /// What a visitor's run is told about its files, and the notes this
@@ -1066,6 +1074,30 @@ mod tests {
             Some("Maya")
         );
         crate::security::owners::forget(principal);
+    }
+
+    /// The login name stands in on the owner's own screen until they choose
+    /// a name. A visitor's run is not told it: clients were told to "ask
+    /// rlsn" (2026-12-24 live runs).
+    #[tokio::test]
+    async fn a_visitors_run_is_not_told_the_owners_login_name() {
+        use peko_channel::{ChannelPort, ChannelStore};
+        use std::sync::Arc;
+        let login = login_name().expect("a test runs as someone");
+        let tmp = tempfile::tempdir().unwrap();
+        let store = ChannelStore::new(peko_channel::ChannelConfig {
+            runtime_dir: tmp.path().to_path_buf(),
+            shared_dir: None,
+        });
+        store.ensure_local_user("did:key:zRuntime").await.unwrap();
+        store.name_local_user(&login).await.unwrap();
+        let port: Arc<dyn ChannelPort> = Arc::new(store);
+        let mut visitor = input(tmp.path(), stamp(Trust::Untrusted));
+        visitor.channel_port = Some(port);
+        assert_eq!(
+            owner_display_name(&visitor, Some("user:local:local")).await,
+            None
+        );
     }
 
     fn input(

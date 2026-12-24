@@ -135,6 +135,11 @@ pub struct ToolContext {
     /// nowhere: another peko started it, so the group sees only what it
     /// sends with `ChannelSend`.
     pub final_text_unposted: bool,
+    /// Whether the command lines in a skill's body may run for this call;
+    /// set by the dispatcher. They are a shell on the owner's computer, so
+    /// they run for the owner, and for anyone else only where the owner
+    /// opened that skill to them by name.
+    pub skill_commands: bool,
 }
 
 impl ToolContext {
@@ -181,6 +186,7 @@ impl ToolContext {
             background: Default::default(),
             file_changes: None,
             final_text_unposted: false,
+            skill_commands: false,
         }
     }
 
@@ -213,6 +219,7 @@ impl ToolContext {
             background: Default::default(),
             file_changes: None,
             final_text_unposted: false,
+            skill_commands: false,
         }
     }
 
@@ -247,6 +254,7 @@ impl ToolContext {
             background: Default::default(),
             file_changes: None,
             final_text_unposted: false,
+            skill_commands: false,
         }
     }
 
@@ -279,6 +287,7 @@ impl ToolContext {
             background: Default::default(),
             file_changes: None,
             final_text_unposted: false,
+            skill_commands: false,
         }
     }
 

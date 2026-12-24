@@ -1344,6 +1344,32 @@ impl CronEngine {
             .tooling
             .upgrade()
             .and_then(|core| core.services().channel_port());
+        // An owner who wrote first is already talking with the peko: a
+        // hello then lands in the middle of their conversation, and reads as
+        // the answer to whatever they asked last.
+        if job.id == crate::principal::genesis::WELCOME_JOB_ID {
+            let (owner, setup) = {
+                let config = principal.config.read().await;
+                (
+                    config.owner.clone(),
+                    !crate::principal::genesis::first_turns_end_with_genesis(&config),
+                )
+            };
+            let talking = match &channels {
+                Some(port) => has_written(port, &principal.id, &owner).await,
+                None => false,
+            };
+            if talking && !setup {
+                return Ok((
+                    "success".to_string(),
+                    Some("The owner had already written; no welcome was needed.".to_string()),
+                ));
+            }
+            if talking {
+                // A failed setup step may still be news to them.
+                message = crate::principal::genesis::late_welcome_brief();
+            }
+        }
         // The nightly pass: when the last one ran, and `kb/MEMORY.md` as
         // this one starts (ADR-136 D2 marks what the pass adds).
         let memory_pass = if crate::principal::genesis::carries_memory_brief(job) {
@@ -2427,6 +2453,26 @@ fn conversation_fire_message(job: &peko_cron::CronJob, message: &str) -> String 
          Unless your role says otherwise, reply with only what the people here should read: \
          for a reminder, the reminder itself.\n\n{message}"
     )
+}
+
+/// Whether `person` has posted in their direct conversation with `peko`.
+async fn has_written(
+    port: &Arc<dyn peko_channel::ChannelPort>,
+    peko: &peko_subject::PrincipalId,
+    person: &peko_subject::ActorRef,
+) -> bool {
+    let me = port.actor_info(&peko_subject::ActorRef::from(peko)).await;
+    let them = port.actor_info(person).await;
+    let dm = peko_channel::dm_channel_id(&me.dm_key(), &them.dm_key());
+    let theirs = port.key_of(person);
+    port.peek_with_ids(&dm, &peko_channel::Checkpoint::default())
+        .await
+        .unwrap_or_default()
+        .iter()
+        .any(|(_, event)| {
+            matches!(event, peko_channel::ChannelEvent::Posted { author, react: None, .. }
+                if author.parse::<peko_subject::ActorRef>().is_ok_and(|a| port.key_of(&a) == theirs))
+        })
 }
 
 /// Whether any of the posts `waiting` (line ids in `channel`) came from a
@@ -3738,6 +3784,52 @@ pub(crate) mod tests {
         done(t.write("Good night!")).await.unwrap();
         t.until_posted(7).await;
         assert_eq!(t.posts().await.last().unwrap(), "Good night.");
+    }
+
+    /// An owner who writes before the welcome fires gets no hello in the
+    /// middle of their conversation: `peko send --wait` took it for the
+    /// answer to their next question (2026-12-24, three of four live runs).
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn an_owner_who_wrote_first_gets_no_welcome() {
+        use crate::principal::genesis::WELCOME_JOB_ID;
+        let t = Talking::new().await;
+        let config = t.principal.config.read().await.clone();
+        t.engine.seed_welcome("ada", &config);
+        let welcome = t.scheduler.get_job(WELCOME_JOB_ID).unwrap().unwrap();
+
+        t.adapter.queue_text("Your desk is set up.");
+        done(t.write("Set up my desk.")).await.unwrap();
+        t.until_posted(2).await;
+        done(t.fire(welcome)).await;
+
+        assert_eq!(t.posts().await, ["Set up my desk.", "Your desk is set up."]);
+        assert_eq!(t.adapter.recorded_requests().len(), 1, "no model call");
+        let runs = t.scheduler.get_run_history(WELCOME_JOB_ID, 1).unwrap();
+        assert_eq!(runs[0].status, "success", "{runs:?}");
+        assert!(t.scheduler.get_job(WELCOME_JOB_ID).unwrap().is_none());
+    }
+
+    /// With setup steps, a failed one may still be news to that owner: the
+    /// turn runs, for that alone, and says nothing when there is none.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn an_owner_who_wrote_first_still_hears_of_a_failed_setup_step() {
+        use crate::principal::genesis::WELCOME_JOB_ID;
+        let t = Talking::new().await;
+        t.principal.config.write().await.intent.setup = vec!["Install jq".into()];
+        let config = t.principal.config.read().await.clone();
+        t.engine.seed_welcome("ada", &config);
+        let welcome = t.scheduler.get_job(WELCOME_JOB_ID).unwrap().unwrap();
+
+        t.adapter.queue_text("Hello to you.");
+        done(t.write("Hello.")).await.unwrap();
+        t.until_posted(2).await;
+        t.adapter.queue_text("NO_REPLY");
+        done(t.fire(welcome)).await;
+
+        assert!(t.asked(1).contains("do not introduce yourself"));
+        assert_eq!(t.posts().await, ["Hello.", "Hello to you."]);
     }
 
     /// A message sent while any cron turn in the conversation still works

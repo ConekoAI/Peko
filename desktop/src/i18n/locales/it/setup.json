@@ -95,7 +95,7 @@
     "title": "Accedi per chattare con le persone",
     "body": "Con un account PekoHub le altre persone possono trovarti. Puoi saltare questo passaggio e accedere più tardi.",
     "people": "Chatta con altre persone e unisciti ai loro gruppi.",
-    "computers": "Raggiungi i tuoi peko dal telefono e dagli altri tuoi computer.",
+    "computers": "Raggiungi i tuoi peko dagli altri tuoi computer.",
     "stays": "I tuoi peko, le loro conversazioni e le tue chiavi restano su questo computer.",
     "signIn": "Accedi o crea un account",
     "opens": "PekoHub si apre nel browser.",
@@ -107,7 +107,7 @@
     "title": "Chi usa Peko?",
     "body": "Ogni persona su questo computer ha i propri peko, conversazioni e chiavi.",
     "local": "Usa senza account",
-    "localHint": "I peko restano su questo computer: niente telefono, niente altre persone.",
+    "localHint": "I peko restano su questo computer: niente altri computer, niente altre persone.",
     "because": {
       "not_on_list": "Sei stato disconnesso: questo computer non è tra i dispositivi del tuo account. Accedi per aggiungerlo.",
       "forgotten": "Sei stato disconnesso: questo computer è stato rimosso dal tuo account su PekoHub. Accedi per aggiungerlo di nuovo.",

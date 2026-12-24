@@ -94,7 +94,7 @@
     "title": "Melde dich an, um mit Personen zu chatten",
     "body": "Über ein PekoHub-Konto finden dich andere Personen. Du kannst diesen Schritt überspringen und dich später anmelden.",
     "people": "Mit anderen Personen chatten und ihren Gruppen beitreten.",
-    "computers": "Deine Pekos vom Telefon und von deinen anderen Computern aus erreichen.",
+    "computers": "Deine Pekos von deinen anderen Computern aus erreichen.",
     "stays": "Deine Pekos, ihre Unterhaltungen und deine Schlüssel bleiben auf diesem Computer.",
     "signIn": "Anmelden oder Konto erstellen",
     "opens": "PekoHub öffnet sich in deinem Browser.",
@@ -106,7 +106,7 @@
     "title": "Wer nutzt Peko?",
     "body": "Jede Person auf diesem Computer hat eigene Pekos, Gespräche und Schlüssel.",
     "local": "Ohne Konto verwenden",
-    "localHint": "Pekos bleiben auf diesem Computer: kein Handy, keine anderen Personen.",
+    "localHint": "Pekos bleiben auf diesem Computer: keine anderen Computer, keine anderen Personen.",
     "because": {
       "not_on_list": "Du wurdest abgemeldet: Dieser Computer gehört nicht zu den Geräten deines Kontos. Melde dich an, um ihn hinzuzufügen.",
       "forgotten": "Du wurdest abgemeldet: Dieser Computer wurde auf PekoHub aus deinem Konto entfernt. Melde dich an, um ihn wieder hinzuzufügen.",
