@@ -2786,7 +2786,7 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
 name = "peko"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -2883,7 +2883,7 @@ dependencies = [
 
 [[package]]
 name = "peko-auth"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2909,7 +2909,7 @@ dependencies = [
 
 [[package]]
 name = "peko-channel"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2931,7 +2931,7 @@ dependencies = [
 
 [[package]]
 name = "peko-cli"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2968,7 +2968,7 @@ dependencies = [
 
 [[package]]
 name = "peko-cron"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2988,7 +2988,7 @@ dependencies = [
 
 [[package]]
 name = "peko-daemon"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "peko",
@@ -2999,7 +2999,7 @@ dependencies = [
 
 [[package]]
 name = "peko-engine"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3026,14 +3026,14 @@ dependencies = [
 
 [[package]]
 name = "peko-events"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "peko-fs-persistence"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3050,7 +3050,7 @@ dependencies = [
 
 [[package]]
 name = "peko-identity"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3076,7 +3076,7 @@ dependencies = [
 
 [[package]]
 name = "peko-message"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "chrono",
  "serde",
@@ -3085,7 +3085,7 @@ dependencies = [
 
 [[package]]
 name = "peko-observability"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3100,7 +3100,7 @@ dependencies = [
 
 [[package]]
 name = "peko-plan"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3115,7 +3115,7 @@ dependencies = [
 
 [[package]]
 name = "peko-protocol"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "schemars",
  "serde",
@@ -3124,7 +3124,7 @@ dependencies = [
 
 [[package]]
 name = "peko-provider-api"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3139,7 +3139,7 @@ dependencies = [
 
 [[package]]
 name = "peko-providers"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3169,7 +3169,7 @@ dependencies = [
 
 [[package]]
 name = "peko-quota"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "chrono",
  "peko-message",
@@ -3185,7 +3185,7 @@ dependencies = [
 
 [[package]]
 name = "peko-session"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3209,7 +3209,7 @@ dependencies = [
 
 [[package]]
 name = "peko-subject"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "schemars",
  "serde",
@@ -3219,7 +3219,7 @@ dependencies = [
 
 [[package]]
 name = "peko-tools-core"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "async-trait",
