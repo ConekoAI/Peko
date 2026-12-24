@@ -4,6 +4,8 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-24
+
 ### Changed
 
 - **A peko's tools take 15% less room in every model call, and say what

@@ -1,6 +1,6 @@
 [package]
 name = "peko-provider-api"
-version = "0.19.2"
+version = "0.20.0"
 edition = "2021"
 authors = ["Peko <peko@coneko.ai>"]
 description = "Provider contract types: requests, responses, stream events and options"
