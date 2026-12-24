@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -29,16 +29,27 @@ function access(overrides: Partial<PekoAccess> = {}): PekoAccess {
     known: [{ address: "visitor:local:+15550100", display_name: "Ada" }],
     servers: ["orders"],
     workspace: "/home/me/.peko/pekos/desk",
+    revision: "r1",
     ...overrides,
   };
 }
 
-function wrap(node: React.ReactNode) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
+function wrap(node: React.ReactNode, staleTime = 0) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } });
+  const tree = (shown: React.ReactNode) => (
+    <QueryClientProvider client={client}>{shown}</QueryClientProvider>
+  );
+  const view = render(tree(node));
+  return { client, show: (next: React.ReactNode) => view.rerender(tree(next)) };
 }
 
 describe("SharingPanel", () => {
+  beforeEach(() => {
+    api.principalAccess.mockReset();
+    api.principalSetAccess.mockReset();
+    api.pickSharedPath.mockReset();
+  });
+
   it("shows what everyone reaches", async () => {
     api.principalAccess.mockResolvedValue(access());
     wrap(<SharingPanel name="desk" />);
@@ -118,6 +129,128 @@ describe("SharingPanel", () => {
     fireEvent.click(await screen.findByTestId("sharing-save"));
     expect(await screen.findByTestId("sharing-save-error")).toHaveTextContent("would not be valid");
     expect(screen.getByText("contacts/")).toBeInTheDocument();
+  });
+
+  // The rules as they are once the peko changed them, asked in its chat.
+  const elsewhere = () =>
+    access({
+      visitors: { ...everyone, tools: ["Read", "Glob"] },
+      people: [{ address: "visitor:local:+15550100", display_name: "Ada", rule: everyone }],
+      revision: "r2",
+    });
+  const web = () => screen.findByTestId("sharing-everyone-web");
+
+  it("shows the current rules when it opens again, with nothing to save", async () => {
+    api.principalAccess.mockResolvedValueOnce(access()).mockResolvedValue(elsewhere());
+    // Even when the app keeps answers a while.
+    const { show } = wrap(<SharingPanel name="desk" />, 60_000);
+    expect(await web()).toBeChecked();
+    show(null);
+    show(<SharingPanel name="desk" />);
+    await waitFor(() => expect(screen.getByTestId("sharing-everyone-web")).not.toBeChecked());
+    expect(screen.getByTestId("sharing-person")).toBeInTheDocument();
+    expect(screen.getByTestId("sharing-save")).toBeDisabled();
+    expect(screen.queryByText("Discard changes")).not.toBeInTheDocument();
+  });
+
+  it("follows the rules while it is open and nothing is edited", async () => {
+    api.principalAccess.mockResolvedValueOnce(access()).mockResolvedValue(elsewhere());
+    const { client } = wrap(<SharingPanel name="desk" />);
+    expect(await web()).toBeChecked();
+    await client.invalidateQueries();
+    await waitFor(() => expect(screen.getByTestId("sharing-everyone-web")).not.toBeChecked());
+    expect(screen.getByTestId("sharing-save")).toBeDisabled();
+  });
+
+  it("does not save an edit onto rules that changed meanwhile", async () => {
+    api.principalAccess.mockResolvedValueOnce(access()).mockResolvedValue(elsewhere());
+    api.principalSetAccess.mockRejectedValue("[access_changed] these rules changed");
+    wrap(<SharingPanel name="desk" />);
+    fireEvent.click(await screen.findByTestId("sharing-everyone-service-orders"));
+    fireEvent.click(screen.getByTestId("sharing-save"));
+    expect(await screen.findByTestId("sharing-save-error")).toHaveTextContent(
+      "These rules changed after you started",
+    );
+    expect(api.principalSetAccess.mock.calls[0][3]).toBe("r1");
+    // The edit is still there to look at, but cannot be saved.
+    await waitFor(() => expect(screen.getByTestId("sharing-save")).toBeDisabled());
+    expect(screen.getByTestId("sharing-everyone-service-orders")).toBeChecked();
+    expect(screen.getByTestId("sharing-everyone-web")).toBeChecked();
+
+    fireEvent.click(screen.getByText("Discard changes"));
+    expect(screen.queryByTestId("sharing-save-error")).not.toBeInTheDocument();
+    expect(screen.getByTestId("sharing-everyone-web")).not.toBeChecked();
+    expect(screen.getByTestId("sharing-everyone-service-orders")).not.toBeChecked();
+
+    // Made again on the current rules, it is saved with their revision.
+    api.principalSetAccess.mockImplementation(async (_n, visitors, people) =>
+      access({ visitors, people, revision: "r3" }),
+    );
+    fireEvent.click(screen.getByTestId("sharing-everyone-service-orders"));
+    fireEvent.click(screen.getByTestId("sharing-save"));
+    expect(await screen.findByTestId("sharing-saved")).toBeInTheDocument();
+    const [, visitors, people, revision] = api.principalSetAccess.mock.calls[1];
+    expect(revision).toBe("r2");
+    expect(visitors.tools).not.toContain("Fetch");
+    expect(people).toHaveLength(1);
+  });
+
+  it("says so as soon as the rules change under an edit", async () => {
+    api.principalAccess.mockResolvedValueOnce(access()).mockResolvedValue(elsewhere());
+    const { client } = wrap(<SharingPanel name="desk" />);
+    fireEvent.click(await screen.findByTestId("sharing-everyone-service-orders"));
+    await client.invalidateQueries();
+    expect(await screen.findByTestId("sharing-save-error")).toHaveTextContent("changed after you");
+    expect(screen.getByTestId("sharing-save")).toBeDisabled();
+    expect(api.principalSetAccess).not.toHaveBeenCalled();
+  });
+
+  it("keeps the form and the edit while the engine does not answer", async () => {
+    api.principalAccess.mockResolvedValueOnce(access()).mockRejectedValue(new Error("no engine"));
+    api.principalSetAccess.mockRejectedValue(new Error("no engine"));
+    wrap(<SharingPanel name="desk" />);
+    fireEvent.click(await screen.findByTestId("sharing-everyone-service-orders"));
+    fireEvent.click(screen.getByTestId("sharing-save"));
+    expect(await screen.findByTestId("sharing-save-error")).toHaveTextContent("no engine");
+    await waitFor(() => expect(api.principalAccess).toHaveBeenCalledTimes(2));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(screen.queryByTestId("sharing-error")).not.toBeInTheDocument();
+    expect(screen.getByTestId("sharing-everyone-service-orders")).toBeChecked();
+    expect(screen.getByTestId("sharing-save")).toBeEnabled();
+
+    // Taken back by hand, the edit leaves no refusal behind.
+    fireEvent.click(screen.getByTestId("sharing-everyone-service-orders"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("sharing-save-error")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("sharing-save")).toBeDisabled();
+  });
+
+  it("takes no edit while a save is on its way", async () => {
+    let answer: (a: PekoAccess) => void = () => {};
+    api.principalAccess.mockResolvedValue(access());
+    api.principalSetAccess.mockReturnValue(new Promise((done) => (answer = done)));
+    wrap(<SharingPanel name="desk" />);
+    fireEvent.click(await screen.findByTestId("sharing-everyone-service-orders"));
+    fireEvent.click(screen.getByTestId("sharing-save"));
+    await waitFor(() => expect(api.principalSetAccess).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId("sharing-everyone-web"));
+    expect(screen.getByTestId("sharing-everyone-web")).toBeChecked();
+    answer(access({ visitors: { ...everyone, mcp: ["orders"] }, revision: "r2" }));
+    expect(await screen.findByTestId("sharing-saved")).toBeInTheDocument();
+    expect(screen.getByTestId("sharing-everyone-web")).toBeChecked();
+  });
+
+  it("starts anew for another peko", async () => {
+    api.principalAccess.mockImplementation(async (name: string) =>
+      name === "desk" ? access() : elsewhere(),
+    );
+    const { show } = wrap(<SharingPanel name="desk" />);
+    fireEvent.click(await screen.findByTestId("sharing-everyone-service-orders"));
+    show(<SharingPanel name="shop" />);
+    await waitFor(() => expect(screen.getByTestId("sharing-everyone-web")).not.toBeChecked());
+    expect(screen.getByTestId("sharing-everyone-service-orders")).not.toBeChecked();
+    expect(screen.getByTestId("sharing-save")).toBeDisabled();
   });
 
   it("names the people whose rules it does not show", async () => {

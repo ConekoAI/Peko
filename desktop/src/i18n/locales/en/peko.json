@@ -240,7 +240,8 @@
     "unshown": "These people also have rules that this page doesn't show: {{people}}. Ask {{name}} about them.",
     "own": "Each conversation also keeps its own notes, which only that conversation reaches.",
     "saved": "Saved",
-    "discard": "Discard changes"
+    "discard": "Discard changes",
+    "changed": "These rules changed after you started, so your changes can't be saved. Discard them to see the current rules, then make them again."
   },
   "avatar": {
     "upload": "Upload a picture",

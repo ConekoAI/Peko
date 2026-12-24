@@ -241,7 +241,8 @@
     "unshown": "Ces personnes ont aussi des règles que cette page n'affiche pas : {{people}}. Interrogez {{name}} à leur sujet.",
     "own": "Chaque conversation garde aussi ses propres notes, accessibles à elle seule.",
     "saved": "Enregistré",
-    "discard": "Annuler les modifications"
+    "discard": "Annuler les modifications",
+    "changed": "Ces règles ont changé depuis que vous avez commencé : vos modifications ne peuvent pas être enregistrées. Annulez-les pour voir les règles actuelles, puis refaites-les."
   },
   "avatar": {
     "upload": "Importer une image",

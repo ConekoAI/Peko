@@ -3278,7 +3278,7 @@
           "type": "object"
         },
         {
-          "description": "Replace what visitors reach: `visitors` for everyone, and\n`people` as everyone with rules of their own (one left out goes\nback to `visitors`). The file keeps its comments and what these\nrules cannot say (`unshown` in the answer); nothing is written\nunless the result is valid. Owner only. Answered with\n`PrincipalAccess` as the file now is.",
+          "description": "Replace what visitors reach: `visitors` for everyone, and\n`people` as everyone with rules of their own (one left out goes\nback to `visitors`). The file keeps its comments and what these\nrules cannot say (`unshown` in the answer); nothing is written\nunless the result is valid. With the `revision` of the answer\nthese rules were changed from, a save on rules that are no longer\nin force is refused (`[access_changed]`) and nothing is written;\nwithout it, the save replaces whatever is there. Owner only.\nAnswered with `PrincipalAccess` as the file now is.",
           "properties": {
             "name": {
               "type": "string"
@@ -3294,6 +3294,12 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "revision": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "type": {
               "const": "principal_access_set",
@@ -11790,7 +11796,7 @@
           "x-stability": "internal"
         },
         {
-          "description": "Replace what visitors reach: `visitors` for everyone, and\n`people` as everyone with rules of their own (one left out goes\nback to `visitors`). The file keeps its comments and what these\nrules cannot say (`unshown` in the answer); nothing is written\nunless the result is valid. Owner only. Answered with\n`PrincipalAccess` as the file now is.",
+          "description": "Replace what visitors reach: `visitors` for everyone, and\n`people` as everyone with rules of their own (one left out goes\nback to `visitors`). The file keeps its comments and what these\nrules cannot say (`unshown` in the answer); nothing is written\nunless the result is valid. With the `revision` of the answer\nthese rules were changed from, a save on rules that are no longer\nin force is refused (`[access_changed]`) and nothing is written;\nwithout it, the save replaces whatever is there. Owner only.\nAnswered with `PrincipalAccess` as the file now is.",
           "properties": {
             "name": {
               "type": "string"
@@ -11806,6 +11812,12 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "revision": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "type": {
               "const": "principal_access_set",
@@ -18849,6 +18861,13 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "revision": {
+              "description": "Names what everyone, and each person with a rule about them,\nreaches as of this answer, for `principal_access_set` to say\nwhich rules it changes. Opaque. Absent\nwith a `problem`, and from older runtimes.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "servers": {
               "description": "The MCP servers in its workspace, by id.",

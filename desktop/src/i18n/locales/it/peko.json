@@ -241,7 +241,8 @@
     "unshown": "Queste persone hanno anche regole che questa pagina non mostra: {{people}}. Chiedi informazioni a {{name}}.",
     "own": "Ogni conversazione conserva anche le proprie note, a cui accede solo quella conversazione.",
     "saved": "Salvato",
-    "discard": "Annulla le modifiche"
+    "discard": "Annulla le modifiche",
+    "changed": "Queste regole sono cambiate dopo che hai iniziato, quindi le tue modifiche non si possono salvare. Annullale per vedere le regole attuali, poi rifalle."
   },
   "avatar": {
     "upload": "Carica un'immagine",

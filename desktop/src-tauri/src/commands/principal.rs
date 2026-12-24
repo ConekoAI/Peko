@@ -2386,6 +2386,7 @@ fn access_envelope(value: serde_json::Value) -> Result<serde_json::Value, String
                 "unshown": field("unshown"),
                 "servers": field("servers"),
                 "workspace": field("workspace"),
+                "revision": field("revision"),
                 "problem": field("problem"),
             }))
         }
@@ -2410,17 +2411,20 @@ pub async fn principal_access(name: String) -> Result<serde_json::Value, String>
     access_envelope(value)
 }
 
-/// Replace what a local peko's visitors reach. Returns the rules now in
-/// force, or why the change was refused.
+/// Replace what a local peko's visitors reach. `revision` is that of the
+/// rules the change was made on: when others are in force by now, it is
+/// refused (`[access_changed]`). Returns the rules now in force, or why
+/// the change was refused.
 #[tauri::command]
 pub async fn principal_set_access(
     name: String,
     visitors: serde_json::Value,
     people: serde_json::Value,
+    revision: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let client = crate::ipc::engine().await?;
     let value = client
-        .principal_access_set(&name, visitors, people)
+        .principal_access_set(&name, visitors, people, revision)
         .await
         .map_err(|e| format!("principal_access_set failed: {e}"))?;
     access_envelope(value)
@@ -2442,6 +2446,7 @@ mod access_tests {
             "unshown": [{"address": "user:hub:x", "cleared": true}],
             "servers": ["orders"],
             "workspace": "/w/desk",
+            "revision": "1f",
         });
         let out = access_envelope(value).unwrap();
         assert_eq!(out["visitors"]["read"][0], "public/");
@@ -2449,6 +2454,7 @@ mod access_tests {
         assert_eq!(out["unshown"][0]["cleared"], true);
         assert_eq!(out["servers"][0], "orders");
         assert_eq!(out["workspace"], "/w/desk");
+        assert_eq!(out["revision"], "1f");
         assert!(out["problem"].is_null());
         let err = access_envelope(serde_json::json!({"type": "error", "message": "nope"}));
         assert_eq!(err.unwrap_err(), "nope");

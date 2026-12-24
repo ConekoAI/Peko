@@ -81,6 +81,14 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **The Sharing page in Peko Chat no longer brings back old rules.** Opened
+  again after the rules had changed elsewhere, for example because you told
+  the peko to change them, it could show the ones from before, and *Save*
+  put them back: access you had taken away was given again, and a person's
+  own rules were deleted. It now shows the rules in force each time it
+  opens, and does not save an edit onto rules that changed meanwhile. A
+  script that uses `principal_access_set` gets the same check by sending
+  the `revision` it was given with the rules.
 - **A peko answering a visitor or another peko can react to their message.**
   Its 👍 used to go to the policy reviewer, which is not shown the message and
   so could refuse it. In the conversation it is answering in, a reaction now

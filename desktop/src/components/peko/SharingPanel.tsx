@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FilePlus, FolderPlus, Loader2, Users, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -10,13 +10,18 @@ import PekoHubListing from "./HubListing";
 /** The built-in tool that reads public web pages. */
 const WEB_TOOL = "Fetch";
 
+/** How the runtime's refusal starts when the rules changed meanwhile. */
+const CHANGED_PREFIX = "[access_changed]";
+
+/** What the form holds: the rules, and the `revision` they were read at. */
 interface Draft {
   visitors: AccessRule;
   people: AccessPerson[];
+  revision?: string | null;
 }
 
-function draftOf(access: PekoAccess): Draft {
-  return { visitors: access.visitors, people: access.people };
+function draftOf({ visitors, people, revision }: PekoAccess): Draft {
+  return { visitors, people, revision };
 }
 
 /** How a person shows: their name, else the address without its kind. */
@@ -34,7 +39,7 @@ export default function SharingPanel({ name }: { name: string }) {
   return (
     <>
       <PekoHubListing name={name} />
-      <AccessRules name={name} />
+      <AccessRules key={name} name={name} />
     </>
   );
 }
@@ -45,6 +50,11 @@ export default function SharingPanel({ name }: { name: string }) {
  * pages, connected services, and whether their requests for more come
  * to the owner. Everyone shares one set of rules; a person given their
  * own rules gets those instead.
+ *
+ * The rules change elsewhere too: the peko changes them when its owner
+ * says so. So they are read anew each time this opens, the form follows
+ * them until the owner edits it, and an edit is saved only onto the rules
+ * it was made on. Saving older ones would undo the other change.
  */
 function AccessRules({ name }: { name: string }) {
   const { t } = useTranslation();
@@ -52,29 +62,23 @@ function AccessRules({ name }: { name: string }) {
   const access = useQuery({
     queryKey: ["principal-access", name],
     queryFn: () => principalAccess(name),
+    staleTime: 0,
+    gcTime: 0,
   });
-  const [draft, setDraft] = useState<Draft | null>(null);
+  /** The owner's edit; null while there is none. */
+  const [edit, setEdit] = useState<Draft | null>(null);
   const [savedOnce, setSavedOnce] = useState(false);
   const save = useMutation({
-    mutationFn: (d: Draft) => principalSetAccess(name, d.visitors, d.people),
+    mutationFn: (d: Draft) => principalSetAccess(name, d.visitors, d.people, d.revision),
+    // An answer already on its way may be from before the save.
+    onMutate: () => queryClient.cancelQueries({ queryKey: ["principal-access", name] }),
     onSuccess: (next) => {
       queryClient.setQueryData(["principal-access", name], next);
-      setDraft(draftOf(next));
+      setEdit(null);
       setSavedOnce(true);
     },
+    onError: () => queryClient.invalidateQueries({ queryKey: ["principal-access", name] }),
   });
-
-  useEffect(() => {
-    if (access.data && draft === null) setDraft(draftOf(access.data));
-  }, [access.data]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const changed = useMemo(
-    () =>
-      !!access.data &&
-      !!draft &&
-      JSON.stringify(draft) !== JSON.stringify(draftOf(access.data)),
-    [access.data, draft],
-  );
 
   if (access.isLoading) {
     return (
@@ -83,19 +87,35 @@ function AccessRules({ name }: { name: string }) {
       </div>
     );
   }
-  if (access.error) {
+  // Rules read before stay, with the edit on them: a save checks them anyway.
+  if (access.error && !access.data) {
     return (
       <p className="text-2xs text-danger" data-testid="sharing-error">
         {access.error instanceof Error ? access.error.message : String(access.error)}
       </p>
     );
   }
-  if (!access.data || !draft) return null;
+  if (!access.data) return null;
   const data = access.data;
+  const current = draftOf(data);
+  const draft = edit ?? current;
+  // Other rules are in force than the ones this edit was made on.
+  const outdated = draft.revision !== current.revision;
+  const changed = edit !== null;
+  const refusal = save.error instanceof Error ? save.error.message : save.error && String(save.error);
 
   const update = (next: Draft) => {
+    // The answer to a save replaces the form, and would drop this unseen.
+    if (save.isPending) return;
+    if (save.isError) save.reset();
     setSavedOnce(false);
-    setDraft(next);
+    // An edit taken back is none.
+    setEdit(JSON.stringify(next) === JSON.stringify(current) ? null : next);
+  };
+  const discard = () => {
+    save.reset();
+    setSavedOnce(false);
+    setEdit(null);
   };
   const unshown = (cleared: boolean) =>
     (data.unshown ?? [])
@@ -214,14 +234,14 @@ function AccessRules({ name }: { name: string }) {
             <button
               type="button"
               className="btn-primary btn-sm"
-              disabled={!changed || save.isPending}
+              disabled={!changed || outdated || save.isPending}
               onClick={() => save.mutate(draft)}
               data-testid="sharing-save"
             >
               {save.isPending ? t("common.saving") : t("common.save")}
             </button>
             {changed && (
-              <button type="button" className="btn-ghost btn-sm" onClick={() => update(draftOf(data))}>
+              <button type="button" className="btn-ghost btn-sm" onClick={discard}>
                 {t("peko.sharing.discard")}
               </button>
             )}
@@ -231,9 +251,9 @@ function AccessRules({ name }: { name: string }) {
               </span>
             )}
           </div>
-          {save.error && (
-            <p className="mt-1 text-2xs text-danger" data-testid="sharing-save-error">
-              {save.error instanceof Error ? save.error.message : String(save.error)}
+          {(outdated || refusal) && (
+            <p className="mt-1 text-2xs text-danger" role="alert" data-testid="sharing-save-error">
+              {outdated || refusal?.startsWith(CHANGED_PREFIX) ? t("peko.sharing.changed") : refusal}
             </p>
           )}
         </>
