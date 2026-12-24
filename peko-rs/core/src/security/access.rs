@@ -16,7 +16,7 @@
 //! [`Access::minimum`] until the owner fixes it, and
 //! [`Access::error`] says why.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -203,6 +203,10 @@ const CONVERSATION: &str = "{conversation}";
 
 const SEED: &str = include_str!("../resources/ACCESS.toml");
 
+/// What 0.20.0 seeded, with `Workflow` for visitors: a file that still says
+/// this was not changed by its owner ([`for_seed`]).
+const SEED_0_20_0: &str = include_str!("access_0_20_0.toml");
+
 /// Tools a broken file leaves a visitor: the conversation itself and its
 /// own folder.
 const MINIMUM_TOOLS: &[&str] = &[
@@ -278,6 +282,10 @@ pub struct Rule {
     /// Cells on parts of tools (ADR-134 D4): `Workflow:triage`,
     /// `Channel:remove`, `mcp:orders/refund`, `post:<channel>`, …
     pub parts: BTreeMap<String, Cell>,
+    /// The [`Self::parts`] that a row of their own opens here and now
+    /// ([`super::matrix::Meets::opens_by_name`]). The others follow the row
+    /// of the tool they are a part of.
+    pub opened: BTreeSet<String>,
     /// Tools and MCP servers (`mcp:<server>`) whose cell is `ask`: the owner
     /// decides each call.
     pub ask_tools: Vec<String>,
@@ -327,6 +335,7 @@ impl Rule {
             ask_owner: meets.setting(|c| c.unlisted) == Some(Cell::Ask),
             unclear_asks: meets.setting(|c| c.unclear) == Some(Cell::Ask),
             parts: BTreeMap::new(),
+            opened: BTreeSet::new(),
             ask_tools: Vec::new(),
             denied_tools: Vec::new(),
             paths: meets.paths.clone(),
@@ -343,6 +352,9 @@ impl Rule {
             }
             if kind.is_some() || key.starts_with("post:") {
                 rule.parts.insert(key.clone(), cell);
+                if meets.opens_by_name(key) {
+                    rule.opened.insert(key.clone());
+                }
             } else if cell == Cell::Ask {
                 rule.ask_tools.push(key.clone());
             } else if !cell.runs() {
@@ -580,6 +592,7 @@ impl Access {
                 ask_owner: false,
                 unclear_asks: false,
                 parts: BTreeMap::new(),
+                opened: BTreeSet::new(),
                 ask_tools: Vec::new(),
                 denied_tools: Vec::new(),
                 paths: Vec::new(),
@@ -2159,15 +2172,17 @@ pub fn legacy_visitor_servers(workspace: &Path) -> Vec<String> {
 
 /// `text` as a seed carries it (ADR-113 D11): without its `[contact]`
 /// sections, which name actors that mean nothing to whoever grows the
-/// seed. `None` when the file is what every peko starts with, or is not
-/// valid (a seed with a broken file would be refused).
+/// seed. `None` when the file is what every peko starts with, or started
+/// with in 0.20.0, or is not valid (a seed with a broken file would be
+/// refused).
 #[must_use]
 pub fn for_seed(text: &str) -> Option<String> {
     let mut doc: toml_edit::DocumentMut = text.parse().ok()?;
     doc.remove("contact");
     let exported = doc.to_string();
     let parsed = Access::parse(&exported).ok()?;
-    (parsed != Access::seeded()).then_some(exported)
+    let defaults = [SEED, SEED_0_20_0].map(Access::parse);
+    (!defaults.contains(&Ok(parsed))).then_some(exported)
 }
 
 /// The seeded file's text for `workspace` (its legacy visitor servers
@@ -2227,6 +2242,23 @@ mod tests {
             origin: Origin::Ingress { channel: None },
             owner_request: false,
         }
+    }
+
+    /// A seed leaves out the rules a peko started with, those of 0.20.0
+    /// too, and carries the ones its owner changed.
+    #[test]
+    fn a_seed_leaves_out_the_rules_a_peko_started_with() {
+        for started in [SEED, SEED_0_20_0] {
+            let person = "\n[contact.\"user:hub:ana\"]\ntools = [\"Read\"]\n";
+            assert_eq!(for_seed(started), None);
+            assert_eq!(for_seed(&format!("{started}{person}")), None);
+            let changed = started.replace("ask_owner = false\n", "ask_owner = true\n");
+            assert_ne!(changed, started);
+            assert_eq!(for_seed(&changed), Some(changed));
+        }
+        let visitors = |text| Access::parse(text).unwrap().visitors;
+        assert!(visitors(SEED_0_20_0).allows_tool("Workflow"));
+        assert!(!visitors(SEED).allows_tool("Workflow"));
     }
 
     const SAMPLE: &str = r#"

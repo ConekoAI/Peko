@@ -1127,6 +1127,22 @@ impl<'a> Meets<'a> {
             })
     }
 
+    /// Whether the row for `key` itself, a part of a tool, is the one that
+    /// decides it here and now, and lets it run. Not when a higher column's
+    /// row for the whole tool decides instead, nor by a row that lapsed or
+    /// is for another conversation.
+    #[must_use]
+    pub fn opens_by_name(&self, key: &str) -> bool {
+        let kind = kind_of(key);
+        let decides = self.layers.iter().find_map(|(_, column)| {
+            std::iter::once(key)
+                .chain(kind)
+                .filter_map(|name| Some((name, column.cells.get(name)?)))
+                .find(|(_, rule)| rule.holds(self.now, self.conversation))
+        });
+        decides.is_some_and(|(name, rule)| name == key && rule.cell.runs())
+    }
+
     /// What a call no row names meets.
     #[must_use]
     pub fn unlisted(&self) -> Cell {

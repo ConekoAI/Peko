@@ -1273,16 +1273,20 @@ impl ToolDispatcher {
             .as_deref()
             .is_some_and(crate::agents::unposted_turns::is_unposted);
         // `Skill` in a visitor's list gives them a skill's instructions. Its
-        // command lines run on the owner's computer, so those need a row of
-        // the skill's own (`Skill:standup`); one that denies or asks was
-        // settled above.
+        // command lines run on the owner's computer, so those need more: the
+        // skill's own row (`Skill:standup`), in force here and now and the
+        // one that decides the call, or the owner's yes to this very call.
         base_ctx.skill_commands = tool_name == "Skill"
             && (stamp.is_owner()
                 || reach.as_ref().is_some_and(|reach| {
                     resources
                         .iter()
-                        .any(|(resource, _)| reach.rule.parts.contains_key(resource))
-                }));
+                        .any(|(resource, _)| reach.rule.opened.contains(resource))
+                })
+                || match self.policy_gate() {
+                    Some(gate) => gate.is_approved_replay(&gated).await,
+                    None => false,
+                });
         let (task_abort, task_cancel) = call_abort_channel(call);
         let tool_ctx = match task_abort {
             Some(rx) => base_ctx.with_abort_signal(rx),

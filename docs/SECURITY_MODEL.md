@@ -35,13 +35,21 @@ model.
 Only what `ACCESS.toml` in the peko's folder lists: the tools, MCP servers
 and paths visitors get, with a section of its own for any one person. A new
 peko's file lists the everyday tools, the `public/` folder and
-`kb/CONVENTIONS.md`, and no MCP server or workflow. The [User's Guide](user-guide/USERS_GUIDE.md#accesstoml) has the
-format. Whatever the file says, a visitor's conversation:
+`kb/CONVENTIONS.md`, and no MCP server or workflow. The
+[User's Guide](user-guide/USERS_GUIDE.md#accesstoml) has the format.
 
-- never gets a shell (`Bash`) and never edits plans. A workflow, and a
-  command line inside a skill, run on your computer as you, so they run for a
-  visitor only where you opened that one by name (`Workflow:<name>`,
-  `Skill:<name>`). What it prints, the visitor can read;
+A workflow is a script that runs on your computer as you, so it can read
+files the path rules keep back. `Workflow:<name>` opens one. A file that
+lists `Workflow`, as those made before 0.20.1 do, opens all of them until
+you take it out.
+
+Whatever the file says, a visitor's conversation:
+
+- never gets a shell (`Bash`) and never edits plans;
+- never runs the command lines inside a skill, which run on your computer as
+  you, unless you opened that skill by name (`Skill:<name>`; `Skill` alone is
+  not enough) or approved that one call. What they print, the visitor can
+  read;
 - never reaches the peko's sessions, keys or settings;
 - never reads another conversation, or another conversation's folder;
 - cannot change the peko's rules, its definition, or the memory it always
@@ -49,7 +57,8 @@ format. Whatever the file says, a visitor's conversation:
 
 A tool that is not listed is not shown to the model in that conversation. A
 file it may not read is left out of its prompt. If `ACCESS.toml` does not
-parse, or lists something from the list above, the whole file is refused and
+parse, or gives visitors `Bash`, another tool that is only yours, or a folder
+that holds other conversations' folders, the whole file is refused and
 visitors get only their own conversation.
 
 ## Your rules, and asking you

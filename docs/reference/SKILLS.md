@@ -126,7 +126,12 @@ git status --short
 ```
 ````
 
-…are executed in source order and replaced by their stdout. Commands run via `bash -c`
+…are executed in source order and replaced by their stdout. They run on
+the owner's computer, so they run for owner runs, and for anyone else only
+where a row of `ACCESS.toml` naming that skill (`Skill:<name>`) is in force
+for them, or for one call the owner approved. A plain `Skill` row is not
+enough: each placeholder is then replaced by `[command not run: …]`, and the
+rest of the body is returned. Commands run via `bash -c`
 with the working directory set to the **workspace root** — not the
 skill directory — so reference sibling files as
 `skills/<name>/scripts/foo.sh`, never `./scripts/foo.sh`. Limits: 5 s
@@ -302,7 +307,9 @@ has never seen it before.
 - **Dynamic context is shell access.** `` !`cmd` `` blocks run real
   commands as the daemon user with the workspace as cwd. Treat
   `allowed-tools` as the skill author's self-imposed leash, and
-  remember the default (absent/empty) is *allow all*.
+  remember the default (absent/empty) is *allow all*. For a visitor they run
+  only where the owner opened that skill by name (`Skill:<name>` in
+  `ACCESS.toml`) or approved the call. The visitor can read the output.
 
 ## Snapshot portability
 

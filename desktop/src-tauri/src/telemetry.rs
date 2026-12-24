@@ -95,6 +95,12 @@ fn apply(choices: &PrivacyChoices) {
     CRASH_REPORTS_ON.store(choices.sends_crash_reports(), Ordering::Relaxed);
 }
 
+/// Another person's place was opened: crash reports follow their choice
+/// from now on, not that of the person before.
+pub fn follow_place(place: &Path) {
+    apply(&load_from(&place.join("desktop").join("privacy.json")));
+}
+
 /// The Sentry address this build was made with, if any.
 fn dsn() -> Option<&'static str> {
     usable_dsn(option_env!("PEKO_DESKTOP_SENTRY_DSN"))
@@ -139,10 +145,14 @@ pub fn init() -> Option<sentry::ClientInitGuard> {
 }
 
 /// `text` with the home folder replaced by `~`, so a path does not carry
-/// the account name on this computer.
+/// the account name on this computer. A Windows path is also found with its
+/// backslashes doubled, as `{:?}` writes it, or as forward slashes.
 fn without_home(text: &str, home: Option<&Path>) -> String {
     match home.map(|h| h.display().to_string()) {
-        Some(home) if home.len() > 1 => text.replace(&home, "~"),
+        Some(home) if home.len() > 1 => text
+            .replace(&home, "~")
+            .replace(&home.replace('\\', "\\\\"), "~")
+            .replace(&home.replace('\\', "/"), "~"),
         _ => text.to_string(),
     }
 }
@@ -312,6 +322,23 @@ mod tests {
     }
 
     #[test]
+    fn crash_reports_follow_the_person_whose_place_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let ana = dir.path().join("ana");
+        let ben = dir.path().join("ben");
+        let passed = PrivacyChoices {
+            acknowledged: true,
+            ..Default::default()
+        };
+        save_to(&ana.join("desktop").join("privacy.json"), &passed).unwrap();
+        follow_place(&ana);
+        assert!(CRASH_REPORTS_ON.load(Ordering::Relaxed));
+        // Ben was never asked.
+        follow_place(&ben);
+        assert!(!CRASH_REPORTS_ON.load(Ordering::Relaxed));
+    }
+
+    #[test]
     fn a_build_with_no_address_or_a_mistyped_one_reports_nothing() {
         assert_eq!(usable_dsn(None), None);
         assert_eq!(usable_dsn(Some("")), None);
@@ -356,6 +383,21 @@ mod tests {
         assert!(!text.contains("quinn"), "{text}");
         assert!(text.contains("~/.peko/config.toml"));
         assert!(sent.breadcrumbs.values.is_empty() && sent.extra.is_empty());
+    }
+
+    #[test]
+    fn a_windows_home_folder_is_cut_however_its_slashes_are_written() {
+        let home = Some(Path::new(r"C:\Users\quinn"));
+        for (text, sent) in [
+            (r"no file C:\Users\quinn\plan.md", r"no file ~\plan.md"),
+            (
+                r#"no file "C:\\Users\\quinn\\plan.md""#,
+                r#"no file "~\\plan.md""#,
+            ),
+            ("no file C:/Users/quinn/plan.md", "no file ~/plan.md"),
+        ] {
+            assert_eq!(without_home(text, home), sent);
+        }
     }
 
     #[test]

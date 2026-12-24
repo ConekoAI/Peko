@@ -1786,6 +1786,41 @@ mod tests {
         assert!(a.widening && a.risks.is_empty(), "{a:?}");
     }
 
+    /// A skill's own row opens its command lines: more than reading the
+    /// skill, which a row for every skill gives.
+    #[test]
+    fn opening_a_skills_commands_widens_and_is_a_risk() {
+        let base = "version = 2\n[visitors]\ntools = [\"Skill\"]\n";
+        let with = |rows: &str| parsed(&format!("{base}{rows}"));
+        let opened = "[visitors.cells]\n\"Skill:standup\" = \"review\"\n";
+        let shadowed = format!("{opened}[mine.cells]\nSkill = \"review\"\n");
+        let own = "[mine.cells]\nSkill = \"allow\"\n\"Skill:standup\" = \"allow\"\n";
+        let elsewhere = "[visitors.cells]\n\
+                         \"Skill:standup\" = { cell = \"review\", in = [\"dm_ana\"] }\n";
+        let denied = "[visitors.cells]\n\"Skill:standup\" = \"deny\"\n";
+        for (before, after, widens) in [
+            ("", opened, true),
+            ("", elsewhere, true),
+            (denied, opened, true),
+            // The row that spoke over it goes.
+            (shadowed.as_str(), opened, true),
+            ("[mine.cells]\nSkill = \"allow\"\n", own, true),
+            (opened, "", false),
+            (opened, shadowed.as_str(), false),
+        ] {
+            let (before, after) = (with(before), with(after));
+            let judged = judge(&before, &after, &[], &name, &exact);
+            assert_eq!(judged.widening, widens, "{judged:?}");
+            assert_eq!(judged.risks.len(), usize::from(widens), "{judged:?}");
+            assert!(judged.risks.iter().all(|r| r.contains("commands")));
+            let edit = widenings(&before, &after, &exact);
+            assert_eq!(!edit.is_empty(), widens, "{edit:?}");
+        }
+        // Read again, without its commands.
+        let judged = judge(&with(denied), &with(""), &[], &name, &exact);
+        assert!(judged.widening && judged.risks.is_empty(), "{judged:?}");
+    }
+
     #[test]
     fn bad_changes_are_refused() {
         for bad in [

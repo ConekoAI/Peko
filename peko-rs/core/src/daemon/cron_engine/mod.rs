@@ -1347,6 +1347,7 @@ impl CronEngine {
         // An owner who wrote first is already talking with the peko: a
         // hello then lands in the middle of their conversation, and reads as
         // the answer to whatever they asked last.
+        let mut hello_to = None;
         if job.id == crate::principal::genesis::WELCOME_JOB_ID {
             let (owner, setup) = {
                 let config = principal.config.read().await;
@@ -1356,18 +1357,32 @@ impl CronEngine {
                 )
             };
             let talking = match &channels {
-                Some(port) => has_written(port, &principal.id, &owner).await,
+                Some(port) => messages_from(port, &principal.id, &owner).await > 0,
                 None => false,
             };
             if talking && !setup {
-                return Ok((
-                    "success".to_string(),
-                    Some("The owner had already written; no welcome was needed.".to_string()),
-                ));
+                // What they wrote while the session was held is queued
+                // behind it, with nobody else left to look.
+                if let (Some(SessionClaim::Permit(permit)), Some(port), Ok(turns)) =
+                    (claim, channels, pm.peer_child_turns_for(&principal).await)
+                {
+                    super::session_leftovers::settle_in_background(
+                        turns,
+                        pm.shared_inbox_registry(),
+                        port,
+                        principal.id.clone(),
+                        origin,
+                        permit,
+                    )
+                    .await;
+                }
+                return Ok(("success".to_string(), Some(NO_WELCOME.to_string())));
             }
             if talking {
                 // A failed setup step may still be news to them.
                 message = crate::principal::genesis::late_welcome_brief();
+            } else if !setup {
+                hello_to = Some(owner);
             }
         }
         // The nightly pass: when the last one ran, and `kb/MEMORY.md` as
@@ -1439,6 +1454,7 @@ impl CronEngine {
                     conversation_message,
                     model.clone(),
                     acting_for.clone(),
+                    hello_to.as_ref(),
                 )
                 .await
             {
@@ -1523,6 +1539,9 @@ impl CronEngine {
     /// is queued for it instead of starting a turn of its own, which would
     /// be refused. What the turn did not take in is answered right after
     /// it, in the background, before the claim is let go.
+    ///
+    /// `hello_to` says the turn only greets that person: when they wrote
+    /// meanwhile, its reply is not posted.
     #[allow(clippy::too_many_arguments)]
     async fn drive_session_turn(
         &self,
@@ -1534,6 +1553,7 @@ impl CronEngine {
         conversation_message: String,
         model: Option<String>,
         acting_for: peko_tools_core::ActingFor,
+        hello_to: Option<&peko_subject::ActorRef>,
     ) -> std::result::Result<std::result::Result<String, String>, String> {
         let Some(resolver) = pm.llm_resolver() else {
             return Ok(Err(
@@ -1582,7 +1602,7 @@ impl CronEngine {
         let watched = port.as_ref().zip(id.as_ref());
         let sink: crate::agents::subagent_executor::AgenticEventSink = Arc::new(|_| {});
         let reply_owner = acting_for.writes_for_owner();
-        let outcome = turns
+        let mut outcome = turns
             .drive_conversation_turn(
                 watched,
                 session,
@@ -1594,7 +1614,23 @@ impl CronEngine {
                 acting_for,
             )
             .await;
-        if let (Ok(outcome), Some(surface), Some(channel)) = (&outcome, &surface, &channel) {
+        // A message the turn took in is answered by its reply, so the hello
+        // is dropped only while all the person wrote still waits: the
+        // settling below answers that. Counted in this order, one that
+        // arrives in between keeps the reply.
+        let unread = match (hello_to, &port) {
+            (Some(person), Some(port)) => {
+                let waiting = match pm.shared_inbox_registry().peek_inbox(session).await {
+                    Some(inbox) => inbox.peer_messages_waiting().await,
+                    None => 0,
+                };
+                waiting > 0 && waiting >= messages_from(port, &principal.id, person).await
+            }
+            _ => false,
+        };
+        if let (true, Ok(outcome)) = (unread, &mut outcome) {
+            outcome.final_text = NO_WELCOME.to_string();
+        } else if let (Ok(outcome), Some(surface), Some(channel)) = (&outcome, &surface, &channel) {
             // ADR-134 D9: the reply says whom this turn acted for.
             let acted_for = Some(if reply_owner { "owner" } else { "visitor" }.to_string());
             crate::principal::peer_dm::REPLY_ACTED_FOR
@@ -1818,6 +1854,7 @@ impl CronEngine {
             message,
             model,
             stamp,
+            None,
         )
         .await??;
         if let Some(port) = &channels {
@@ -2455,12 +2492,16 @@ fn conversation_fire_message(job: &peko_cron::CronJob, message: &str) -> String 
     )
 }
 
-/// Whether `person` has posted in their direct conversation with `peko`.
-async fn has_written(
+/// What a welcome that says no hello records.
+const NO_WELCOME: &str = "The owner had already written; no welcome was needed.";
+
+/// How many messages `person` has posted in their direct conversation with
+/// `peko`.
+async fn messages_from(
     port: &Arc<dyn peko_channel::ChannelPort>,
     peko: &peko_subject::PrincipalId,
     person: &peko_subject::ActorRef,
-) -> bool {
+) -> usize {
     let me = port.actor_info(&peko_subject::ActorRef::from(peko)).await;
     let them = port.actor_info(person).await;
     let dm = peko_channel::dm_channel_id(&me.dm_key(), &them.dm_key());
@@ -2469,10 +2510,11 @@ async fn has_written(
         .await
         .unwrap_or_default()
         .iter()
-        .any(|(_, event)| {
+        .filter(|(_, event)| {
             matches!(event, peko_channel::ChannelEvent::Posted { author, react: None, .. }
                 if author.parse::<peko_subject::ActorRef>().is_ok_and(|a| port.key_of(&a) == theirs))
         })
+        .count()
 }
 
 /// Whether any of the posts `waiting` (line ids in `channel`) came from a
@@ -3731,7 +3773,8 @@ pub(crate) mod tests {
     /// refused ("has an active run in flight") and never answered: the
     /// welcome turn held no permit, so the message started a turn of its
     /// own. The turn had asked its model already, so the message is
-    /// answered right after it, in a turn for the owner.
+    /// answered right after it, in a turn for the owner, and the hello,
+    /// which would read as the answer, is not posted.
     #[tokio::test(flavor = "multi_thread")]
     #[serial_test::serial]
     async fn a_message_sent_during_the_welcome_is_answered_after_it() {
@@ -3760,14 +3803,13 @@ pub(crate) mod tests {
         }
         release.notify_one();
         done(welcoming).await;
-        t.until_posted(5).await;
+        t.until_posted(4).await;
 
         assert_eq!(
             t.posts().await,
             [
                 "Can you read PDFs?",
                 "And spreadsheets?",
-                "Hi! I'm ada.",
                 "Yes, I can read PDFs.",
                 "And spreadsheets."
             ]
@@ -3776,14 +3818,110 @@ pub(crate) mod tests {
         assert!(!t.asked(1).contains("And spreadsheets?"));
         let runs = t.scheduler.get_run_history(WELCOME_JOB_ID, 1).unwrap();
         assert_eq!(runs[0].status, "success", "{runs:?}");
-        assert_eq!(runs[0].output.as_deref(), Some("Hi! I'm ada."));
+        assert_eq!(runs[0].output.as_deref(), Some(NO_WELCOME));
 
         // The conversation goes on, whether the last turn is just ending
         // or has ended.
         t.adapter.queue_text("Good night.");
         done(t.write("Good night!")).await.unwrap();
-        t.until_posted(7).await;
+        t.until_posted(6).await;
         assert_eq!(t.posts().await.last().unwrap(), "Good night.");
+    }
+
+    /// The welcome took the owner's message in while it worked: what it
+    /// ends with is their answer, and is posted.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_welcome_that_took_a_message_in_posts_its_reply() {
+        use crate::principal::genesis::WELCOME_JOB_ID;
+        let t = Talking::new().await;
+        let config = t.principal.config.read().await.clone();
+        t.engine.seed_welcome("ada", &config);
+        let welcome = t.scheduler.get_job(WELCOME_JOB_ID).unwrap().unwrap();
+
+        t.adapter
+            .queue_tool_call("t1", "Nothing", serde_json::json!({}));
+        let release = t.adapter.hold_last();
+        t.adapter.queue_text("I'm ada, and yes, I read PDFs.");
+        let welcoming = t.fire(welcome);
+        t.until_asked(1).await;
+        done(t.write("Can you read PDFs?")).await.unwrap();
+        release.notify_one();
+        done(welcoming).await;
+
+        let asked = t.asked(1);
+        let told = asked
+            .find(
+                "If a message from them follows this one, answer it instead of only saying hello.",
+            )
+            .expect("the welcome does not say to answer a message");
+        let message = asked.find("Can you read PDFs?").expect("no message");
+        assert!(told < message, "{asked}");
+        assert_eq!(
+            t.posts().await,
+            ["Can you read PDFs?", "I'm ada, and yes, I read PDFs."]
+        );
+    }
+
+    /// With setup steps the hello may report a failed one, so it is posted
+    /// though the owner wrote meanwhile.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_welcome_after_setup_steps_is_posted_all_the_same() {
+        use crate::principal::genesis::WELCOME_JOB_ID;
+        let t = Talking::new().await;
+        t.principal.config.write().await.intent.setup = vec!["Install jq".into()];
+        let config = t.principal.config.read().await.clone();
+        t.engine.seed_welcome("ada", &config);
+        let welcome = t.scheduler.get_job(WELCOME_JOB_ID).unwrap().unwrap();
+
+        t.adapter.queue_text("Hi! jq did not install.");
+        let release = t.adapter.hold_last();
+        t.adapter.queue_text("Yes.");
+        let welcoming = t.fire(welcome);
+        t.until_asked(1).await;
+        done(t.write("Can you read PDFs?")).await.unwrap();
+        release.notify_one();
+        done(welcoming).await;
+        t.until_posted(3).await;
+
+        assert_eq!(
+            t.posts().await,
+            ["Can you read PDFs?", "Hi! jq did not install.", "Yes."]
+        );
+    }
+
+    /// A message queued while the welcome holds the session, only to find
+    /// that no hello is needed, is answered: its sender could not take the
+    /// session, and nobody else looks.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_message_queued_behind_a_skipped_welcome_is_answered() {
+        use crate::principal::genesis::WELCOME_JOB_ID;
+        let t = Talking::new().await;
+        let config = t.principal.config.read().await.clone();
+        t.engine.seed_welcome("ada", &config);
+        let welcome = t.scheduler.get_job(WELCOME_JOB_ID).unwrap().unwrap();
+        let ingress = t
+            .manager
+            .ensure_peer_child_ingress(&t.principal, &t.owner)
+            .await
+            .unwrap();
+        let inboxes = t.manager.shared_inbox_registry();
+        let held = inboxes.try_acquire_run(&ingress.child_id).await.unwrap();
+
+        t.adapter.queue_text("Your desk is set up.");
+        let taken = done(t.write("Set up my desk.")).await.unwrap();
+        assert_eq!(taken, crate::principal::manager::QUEUED_NOTICE);
+        // The welcome is the next to hold the session.
+        let welcoming = t.fire(welcome);
+        drop(held);
+        done(welcoming).await;
+        t.until_posted(2).await;
+
+        assert_eq!(t.posts().await, ["Set up my desk.", "Your desk is set up."]);
+        let runs = t.scheduler.get_run_history(WELCOME_JOB_ID, 1).unwrap();
+        assert_eq!(runs[0].output.as_deref(), Some(NO_WELCOME));
     }
 
     /// An owner who writes before the welcome fires gets no hello in the
@@ -3830,6 +3968,42 @@ pub(crate) mod tests {
 
         assert!(t.asked(1).contains("do not introduce yourself"));
         assert_eq!(t.posts().await, ["Hello.", "Hello to you."]);
+    }
+
+    /// That turn takes in a message queued behind it, and nobody else will
+    /// answer it, so its brief says to.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_message_queued_behind_a_late_welcome_is_answered_by_it() {
+        use crate::principal::genesis::WELCOME_JOB_ID;
+        let t = Talking::new().await;
+        t.principal.config.write().await.intent.setup = vec!["Install jq".into()];
+        let config = t.principal.config.read().await.clone();
+        t.engine.seed_welcome("ada", &config);
+        let welcome = t.scheduler.get_job(WELCOME_JOB_ID).unwrap().unwrap();
+        let ingress = t
+            .manager
+            .ensure_peer_child_ingress(&t.principal, &t.owner)
+            .await
+            .unwrap();
+        let inboxes = t.manager.shared_inbox_registry();
+        let held = inboxes.try_acquire_run(&ingress.child_id).await.unwrap();
+
+        t.adapter.queue_text("Your desk is set up.");
+        let taken = done(t.write("Set up my desk.")).await.unwrap();
+        assert_eq!(taken, crate::principal::manager::QUEUED_NOTICE);
+        let welcoming = t.fire(welcome);
+        drop(held);
+        done(welcoming).await;
+        t.until_posted(2).await;
+
+        let asked = t.asked(0);
+        let brief = asked
+            .find("If a message from your owner follows this one, answer it.")
+            .expect("the brief says to answer");
+        assert!(asked[brief..].contains("Set up my desk."), "{asked}");
+        assert_eq!(t.adapter.recorded_requests().len(), 1);
+        assert_eq!(t.posts().await, ["Set up my desk.", "Your desk is set up."]);
     }
 
     /// A message sent while any cron turn in the conversation still works

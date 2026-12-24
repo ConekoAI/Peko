@@ -116,6 +116,19 @@ is refused; the widget does not fall back to anonymous.
 
 ## 2. Tools that serve one customer
 
+A new peko's visitors reach no MCP server and no workflow until you open it
+by name. Tell your peko "visitors may use the billing server" or "visitors
+may use the bills workflow", or do it yourself:
+
+```bash
+peko access desk set visitors mcp:billing allow
+peko access desk set visitors Workflow:bills allow
+```
+
+`allow` runs the calls without the `POLICY.md` reviewer; `review` keeps it.
+A peko made before 0.20.1 has all its workflows open to visitors, unless you
+changed that. Tell it "visitors may not use workflows, except bills".
+
 ### MCP servers: a reserved parameter
 
 Declare the caller as a reserved parameter in the server's manifest:
@@ -206,6 +219,8 @@ role's note or in a file `read` lists.
 - [ ] Every tool that returns one customer's data takes the customer from
       `acting_for` (MCP) or `PEKO_ACTING_FOR` (workflows), and refuses
       anonymous callers.
+- [ ] Each MCP server and workflow customers need is open to visitors by
+      name, and no other.
 - [ ] No tool argument names a customer, or each one is checked against
       the caller.
 - [ ] `ACCESS.toml` `read` lists nothing that holds customer details.

@@ -7,7 +7,7 @@ Peko runs persistent AI agents ("pekos") on the person's computer. You drive it 
 ## Rules
 
 - Ask the person for anything only they know: the model provider, the API key, the peko's name.
-- Never write an API key to a file, and never echo it back. `peko model add --key` stores it in the OS keychain.
+- Never write an API key to a file, and never echo it back. `peko model add --key` stores it in Peko's encrypted vault, locked with the OS keychain.
 - A seed's setup steps run commands as the person. Show them the steps and get a yes before passing `--yes`.
 - Only the person approves a peko's pending requests. Do not run `peko approve` unless they tell you to, for that request.
 

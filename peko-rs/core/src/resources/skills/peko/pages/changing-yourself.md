@@ -32,7 +32,7 @@ A skill is `skills/<name>/SKILL.md` with frontmatter `name` and `description` (w
 A skill's body can hold places that are filled in when `Skill` loads it:
 
 - A dollar sign followed by `ARGUMENTS` becomes all the `args`, joined by spaces; followed by `0`, `1`, … one of them by position; followed by a name in the frontmatter list `arguments: [issue, branch]`, the one at that name's position. Any other name stays as written, and a backslash before the dollar sign keeps it. A body with none of these gets the `args` added at its end.
-- An exclamation mark right before a command in backticks (at the start of a line or after a space), or a fenced block opened with three backticks and an exclamation mark, becomes the command's output. It runs in your workspace with bash and has 5 seconds; a failure adds a `stderr: …` line. Frontmatter `allowed-tools: ["git *", "pwd"]` limits the commands, each pattern matching a whole command; without it any may run.
+- An exclamation mark right before a command in backticks (at the start of a line or after a space), or a fenced block opened with three backticks and an exclamation mark, becomes the command's output. It runs in your workspace with bash and has 5 seconds; a failure adds a `stderr: …` line. Frontmatter `allowed-tools: ["git *", "pwd"]` limits the commands, each pattern matching a whole command; without it any may run. Commands run in runs for your owner. In anyone else's they run only where your owner opened that skill to them by name (`Skill:<name>`, page `access`) or approved that one call; otherwise a line saying so stands in their place.
 
 ## Connecting an MCP server
 
