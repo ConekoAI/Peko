@@ -993,7 +993,8 @@ fn path_row(workspace: &Path, kind: &str, path: &str) -> Result<String, String> 
              pattern. Name each file, or the folder they are in"
         ));
     }
-    if !Path::new(path).is_absolute() {
+    // `/etc` has a root on Windows too, but is not absolute there.
+    if !Path::new(path).has_root() {
         return Ok(format!("{kind}:{path}"));
     }
     let inside = Path::new(path).strip_prefix(workspace).map_err(|_| {

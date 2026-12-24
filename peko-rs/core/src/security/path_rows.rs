@@ -190,9 +190,11 @@ mod tests {
         let same = |a: &str, b: &str| a == b;
         let who = matrix.who(actor, None, &same);
         let rows = in_force(&matrix.chain(&who), None, Utc::now());
-        let ws = Path::new("/no/such/workspace");
+        // As callers do: on Windows this also names the drive.
+        let ws = floor::resolve(Path::new("/no/such/workspace"));
+        let target = floor::resolve(&ws.join(path));
         [false, true].map(|write| {
-            deciding(&rows, ws, &ws.join(path), write)
+            deciding(&rows, &ws, &target, write)
                 .map(|(row, _)| format!("{} {}", row.resource(), row.cell.as_str()))
         })
     }
