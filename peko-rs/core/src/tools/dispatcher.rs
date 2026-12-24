@@ -1626,20 +1626,22 @@ impl ToolDispatcher {
         // abusive post in an intake check's prompt refused the check.)
         let hook_call = crate::principal::turn_hooks::in_hook();
         // A post in the turn's own conversation is its reply, written early
-        // or in parts. Where the owner has replies reviewed, it is reviewed
-        // as one, with what a reply's reviewer knows; where not, it is not
-        // reviewed at all, as a final reply is not. A refusal comes back as
-        // the call's result, so the turn can say it differently.
+        // or in parts, and so is a reaction there (ADR-126 D5). Where the
+        // owner has replies reviewed, it is reviewed as one, with what a
+        // reply's reviewer knows; where not, it is not reviewed at all, as a
+        // final reply is not. A refusal comes back as the call's result, so
+        // the turn can say it differently.
         if let (false, Some(text)) = (
             hook_call || stamp.is_owner(),
-            crate::security::judge::own_conversation_post(&stamp, &tool_name, &params),
+            crate::security::judge::own_conversation_post(&stamp, &tool_name, &params)
+                .filter(|said| !said.trim().is_empty()),
         ) {
             if let Some(gate) = self.policy_gate() {
                 if let crate::security::judge::Verdict::Deny(reason) =
                     gate.review_reply(&stamp, &principal_id.0, text).await
                 {
                     let reason = format!(
-                        "this message was not sent. The policy reviewer withheld it: {reason}. A new message is reviewed again."
+                        "this was not sent. The policy reviewer withheld it: {reason}. What you send instead is reviewed again."
                     );
                     self.emit_floor_denial(call, &stamp, &reason).await;
                     return Ok(Dispatched::refused(

@@ -443,7 +443,10 @@ blank `to` is the same as none.
   no `text` reacts instead of posting (ADR-126 D5); `remove: true` takes the
   caller's reaction off. Conversation IDs only. The store checks the emoji (one
   grapheme, at most 64 bytes), refuses a reaction to a reaction and a 21st
-  different emoji on one message, and writes the post's readable text itself. A
+  different emoji on one message, and writes the post's readable text itself. In
+  a non-owner run's own conversation it is reviewed as a reply is (only with
+  `review_replies`, and never when taken off); a non-owner run's reaction
+  anywhere else goes to the policy reviewer, as its posts do. A
   reaction is not a message: it wakes no one, nudges no keepalive, spends no
   wake, and is never unread. A conversation turn that reacted still posts its
   final text when it has any; with none (empty or `NO_REPLY`), nothing. Returns `{success, id, channel,

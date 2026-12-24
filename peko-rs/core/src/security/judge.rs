@@ -202,18 +202,20 @@ pub fn needs_review(stamp: &ActingFor, tool_name: &str, params: &serde_json::Val
     own_conversation_post(stamp, tool_name, params).is_none()
 }
 
-/// The text of a `ChannelSend` that posts in the run's own conversation:
-/// `to` left out (the tool's way of saying "here"), or naming that
-/// conversation. Such a post is the turn's reply, written early or in
-/// parts; it is reviewed as replies are ([`PolicyGate::review_reply`]),
-/// not as a call that reaches somewhere else. A reaction is not a reply.
+/// What a `ChannelSend` says in the run's own conversation (`to` left out,
+/// the tool's way of saying "here", or naming that conversation): its text,
+/// or the emoji it reacts with. It is the turn's reply, written early, in
+/// parts or as a reaction (ADR-126 D5); it is reviewed as replies are
+/// ([`PolicyGate::review_reply`]), not as a call that reaches somewhere
+/// else. Taking a reaction off says nothing, so it is empty. The tool looks
+/// for the message reacted to in that conversation only.
 #[must_use]
 pub fn own_conversation_post<'a>(
     stamp: &ActingFor,
     tool_name: &str,
     params: &'a serde_json::Value,
 ) -> Option<&'a str> {
-    if tool_name != "ChannelSend" || !params.get("react").is_none_or(serde_json::Value::is_null) {
+    if tool_name != "ChannelSend" {
         return None;
     }
     let here = stamp.compartment.channel()?;
@@ -223,7 +225,12 @@ pub fn own_conversation_post<'a>(
         Some(to) if to == here => {}
         Some(_) => return None,
     }
-    Some(params.get("text").and_then(|t| t.as_str()).unwrap_or(""))
+    match params.get("react").filter(|react| !react.is_null()) {
+        Some(react) if react.is_string() && params["remove"] == true => Some(""),
+        // Not an emoji at all: the call is judged as any other.
+        Some(react) => react.as_str(),
+        None => Some(params.get("text").and_then(|t| t.as_str()).unwrap_or("")),
+    }
 }
 
 /// The reviewer's system prompt.
@@ -387,9 +394,42 @@ mod tests {
             own_conversation_post(&stamp(Trust::Untrusted), "ChannelSend", &here),
             Some("the answer")
         );
-        // A reaction is not a reply, and a post elsewhere is not here.
-        let react = serde_json::json!({"react": {"emoji": "+1"}, "parent": "msg_1"});
-        assert!(own_conversation_post(&stamp(Trust::Untrusted), "ChannelSend", &react).is_none());
+        // A reaction here is a reply too; one elsewhere, or anything that is
+        // no emoji, is not. Neither is a post elsewhere.
+        for (react, said) in [
+            (
+                serde_json::json!({"react": "👍", "parent": "msg_1"}),
+                Some("👍"),
+            ),
+            (
+                serde_json::json!({"to": "dm_a", "react": "👍", "parent": "msg_1"}),
+                Some("👍"),
+            ),
+            (
+                serde_json::json!({"to": "dm_b", "react": "👍", "parent": "msg_1"}),
+                None,
+            ),
+            (
+                serde_json::json!({"to": "owner", "react": "👍", "parent": "msg_1"}),
+                None,
+            ),
+            (
+                serde_json::json!({"react": {"emoji": "+1"}, "parent": "msg_1"}),
+                None,
+            ),
+        ] {
+            let stamp = stamp(Trust::Untrusted);
+            assert_eq!(
+                own_conversation_post(&stamp, "ChannelSend", &react),
+                said,
+                "{react}"
+            );
+            assert_eq!(
+                needs_review(&stamp, "ChannelSend", &react),
+                said.is_none(),
+                "{react}"
+            );
+        }
         let elsewhere = serde_json::json!({"to": "user:local:someone", "text": "hi"});
         assert!(
             own_conversation_post(&stamp(Trust::Untrusted), "ChannelSend", &elsewhere).is_none()
