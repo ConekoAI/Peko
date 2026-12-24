@@ -4,7 +4,7 @@
 //! pekos".
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 
 use peko_subject::ActorRef;
@@ -25,6 +25,35 @@ pub fn register(principal: &str, owner: &ActorRef) {
 /// Forget a peko that was removed.
 pub fn forget(principal: &str) {
     owners().write().expect("owners").remove(principal);
+    homes()
+        .write()
+        .expect("homes")
+        .retain(|_, id| id != principal);
+}
+
+/// Which peko each workspace is, by its folder as the disk has it.
+fn homes() -> &'static RwLock<HashMap<PathBuf, String>> {
+    static HOMES: OnceLock<RwLock<HashMap<PathBuf, String>>> = OnceLock::new();
+    HOMES.get_or_init(Default::default)
+}
+
+/// Record that `workspace` is the peko `principal`'s, so its `ACCESS.toml`
+/// is read as that peko's.
+pub fn settle(principal: &str, workspace: &Path) {
+    homes()
+        .write()
+        .expect("homes")
+        .insert(super::floor::resolve(workspace), principal.to_string());
+}
+
+/// The peko whose workspace is `workspace`.
+#[must_use]
+pub fn peko_at(workspace: &Path) -> Option<String> {
+    homes()
+        .read()
+        .expect("homes")
+        .get(&super::floor::resolve(workspace))
+        .cloned()
 }
 
 /// The owner of the peko `principal`, as an address.

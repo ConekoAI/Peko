@@ -26,8 +26,7 @@ impl Tool for TaskCreateAction {
     }
 
     fn description(&self) -> String {
-        r"Add a todo. Takes `subject` (short, imperative), `description?`, `activeForm?` (present-continuous, shown while it runs). Returns the todo with its taskId."
-            .to_string()
+        r"Add a todo. Returns it with its `taskId`.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -36,15 +35,15 @@ impl Tool for TaskCreateAction {
             "properties": {
                 "subject": {
                     "type": "string",
-                    "description": "Short imperative title for the todo."
+                    "description": "What is to be done, in a few words"
                 },
                 "description": {
                     "type": "string",
-                    "description": "Optional longer description of the todo."
+                    "description": "Details"
                 },
                 "activeForm": {
                     "type": "string",
-                    "description": "Optional present-continuous form shown in UI spinners."
+                    "description": "Optional; kept with the todo"
                 }
             },
             "required": ["subject"]

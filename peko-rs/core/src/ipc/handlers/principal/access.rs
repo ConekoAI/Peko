@@ -11,7 +11,7 @@ use peko_channel::ChannelPort;
 use peko_protocol::channel::ConversationKind;
 
 use super::{host_keys, PrincipalHost};
-use crate::ipc::packet::{AccessKnown, AccessPerson, ResponsePacket};
+use crate::ipc::packet::{AccessKnown, AccessPerson, AccessUnshown, ResponsePacket};
 use crate::principal::Principal;
 use crate::security::access::{self, Shared};
 
@@ -108,19 +108,35 @@ async fn view(
         Ok((visitors, people)) => (visitors, people, None),
         Err(problem) => (Shared::default(), Vec::new(), Some(problem)),
     };
+    let name_of = |address: String| {
+        let (known, port) = (&known, &port);
+        async move {
+            let name = match known.get(&address) {
+                Some(name) => name.clone(),
+                None => match (port, address.parse::<ActorRef>()) {
+                    (Some(port), Ok(actor)) => port.actor_info(&actor).await.name,
+                    _ => None,
+                },
+            };
+            (address, name)
+        }
+    };
     let mut named = Vec::with_capacity(people.len());
     for (address, rule) in people {
-        let display_name = match known.get(&address) {
-            Some(name) => name.clone(),
-            None => match (&port, address.parse::<ActorRef>()) {
-                (Some(port), Ok(actor)) => port.actor_info(&actor).await.name,
-                _ => None,
-            },
-        };
+        let (address, display_name) = name_of(address).await;
         named.push(AccessPerson {
             address,
             display_name,
             rule,
+        });
+    }
+    let mut unshown = Vec::new();
+    for person in access::unshown(workspace) {
+        let (address, display_name) = name_of(person.address).await;
+        unshown.push(AccessUnshown {
+            address,
+            display_name,
+            cleared: person.cleared,
         });
     }
     ResponsePacket::PrincipalAccess {
@@ -135,6 +151,7 @@ async fn view(
                 display_name,
             })
             .collect(),
+        unshown,
         servers,
         workspace: workspace.display().to_string(),
         problem,

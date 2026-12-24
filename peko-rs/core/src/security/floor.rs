@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use peko_tools_core::ActingFor;
 
 use super::access::{Grant, Reach, Unreached};
+use super::matrix::Cell;
 
 /// Built-in tools only an owner run gets. `Plan` reads and writes every
 /// plan the principal holds, and plans have no compartment, so a run
@@ -264,10 +265,11 @@ pub fn is_runtime_state(workspace: Option<&Path>, path: &Path) -> bool {
 /// `path` must already be [`resolve`]d.
 #[must_use]
 pub fn in_people_only(path: &Path) -> bool {
-    if path.components().any(|c| c.as_os_str() == "dm_requests")
+    let is = |part: &std::ffi::OsStr, name: &str| same_name(&part.to_string_lossy(), name);
+    if path.components().any(|c| is(c.as_os_str(), "dm_requests"))
         || path
             .file_name()
-            .is_some_and(|name| name == "blocked_people.json")
+            .is_some_and(|name| is(name, "blocked_people.json"))
     {
         return true;
     }
@@ -390,8 +392,13 @@ pub fn tool_refusal(
     mcp_server: Option<&str>,
     reach: Option<&Reach>,
 ) -> Option<String> {
+    let resources = super::matrix::resource_keys(
+        tool_name,
+        mcp_server.map(|server| (server, tool_name)),
+        &serde_json::Value::Null,
+    );
     floor_tool_refusal(stamp, tool_name)
-        .or_else(|| unlisted_tool(stamp, tool_name, mcp_server, reach).map(|(reason, _)| reason))
+        .or_else(|| unlisted_tool(stamp, tool_name, &resources, reach))
 }
 
 /// Why no rule and no approval gives `stamp` the tool, if none does.
@@ -402,7 +409,7 @@ pub fn floor_tool_refusal(stamp: &ActingFor, tool_name: &str) -> Option<String> 
     }
     if tool_name == "Bash" && super::memory_gate::is_memory_run(stamp) {
         return Some(
-            "`Bash` is not available in the memory-maintenance run (ADR-080): it reads \
+            "`Bash` is not available in the memory-maintenance run: it reads \
              other people's conversations, so it writes memory only through the file tools."
                 .into(),
         );
@@ -429,60 +436,73 @@ pub fn floor_tool_refusal(stamp: &ActingFor, tool_name: &str) -> Option<String> 
     })
 }
 
-/// Why the owner's `ACCESS.toml` does not give an untrusted `stamp` the
-/// tool (ADR-113 D2), and what listing it would take. `None` for runs
-/// the file does not bind and for tools the floor holds back. Without a
-/// `reach`, such a run gets [`Reach::none`].
+/// Why the owner's `ACCESS.toml` does not give an untrusted `stamp` a call
+/// of the tool that uses `resources` ([`super::matrix::resource_keys`],
+/// ADR-113 D2). `None` for runs the file does not bind and for tools the
+/// floor holds back. Without a `reach`, such a run gets [`Reach::none`].
 #[must_use]
 pub fn unlisted_tool(
     stamp: &ActingFor,
     tool_name: &str,
-    mcp_server: Option<&str>,
+    resources: &[(String, Option<String>)],
     reach: Option<&Reach>,
-) -> Option<(String, Grant)> {
+) -> Option<String> {
     if !stamp.is_untrusted() || floor_tool_refusal(stamp, tool_name).is_some() {
         return None;
     }
     let none = Reach::none();
-    let reach = reach.unwrap_or(&none);
-    let (allowed, what, grant) = match mcp_server {
-        Some(server) => (
-            reach.rule.allows_mcp(server),
-            format!("`{tool_name}` (MCP server `{server}`)"),
-            Grant::Mcp(server.to_string()),
-        ),
-        // ADR-134: a tool whose part is allowed gets past here; the part's
-        // own cell decides (dispatcher). An `ask` tool goes to the owner.
-        None => (
-            reach.rule.allows_tool(tool_name)
-                || reach.rule.has_runnable_part(tool_name)
-                || reach.rule.ask_tools.iter().any(|t| t == tool_name),
-            format!("`{tool_name}`"),
-            Grant::Tool(tool_name.to_string()),
-        ),
-    };
-    (!allowed).then(|| {
-        (
+    let rule = &reach.unwrap_or(&none).rule;
+    let (resource, kind) = resources.first()?;
+    // A row that asks is not a missing one: the dispatcher puts the call to
+    // the owner.
+    if rule
+        .call_cell(resource, kind.as_deref())
+        .is_some_and(|cell| cell.runs() || cell == Cell::Ask)
+    {
+        return None;
+    }
+    let who = shown_actor(&stamp.actor);
+    // ADR-134: a tool is there for its open parts (`Workflow:triage`).
+    let whole = kind.as_ref().unwrap_or(resource);
+    if rule.has_open_part(whole) {
+        return kind.is_some().then(|| {
             format!(
-                "{what} is not available while acting for {}: the owner's `ACCESS.toml` does \
-                 not list it for this visitor",
-                shown_actor(&stamp.actor)
-            ),
-            grant,
-        )
-    })
+                "`{resource}` is not available while acting for {who}: the owner's ACCESS.toml \
+                 lists other parts of `{whole}` for this visitor, not this one"
+            )
+        });
+    }
+    let what = match whole.strip_prefix("mcp:") {
+        Some(server) => format!("`{tool_name}` (MCP server `{server}`)"),
+        None => format!("`{tool_name}`"),
+    };
+    Some(format!(
+        "{what} is not available while acting for {who}: the owner's `ACCESS.toml` does not list \
+         it for this visitor"
+    ))
 }
 
-/// `path` with `.` and `..` resolved lexically, then the deepest existing
-/// ancestor canonicalized (following symlinks), so a link planted inside
-/// the workspace cannot point a check at one place and a write at another.
+/// `path` as the disk opens it, however much of it exists: links are
+/// followed, one whose target is not there yet too, and `..` leaves the
+/// folder a link leads to (on Windows, the one the path names). So a link
+/// in the workspace cannot point a check at one place and a call at another.
 #[must_use]
 pub fn resolve(path: &Path) -> PathBuf {
+    // As many links in a row as a system follows before it gives up.
+    resolve_links(path, 40)
+}
+
+fn resolve_links(path: &Path, links: u8) -> PathBuf {
     let mut lexical = PathBuf::new();
     for component in path.components() {
         match component {
             Component::CurDir => {}
             Component::ParentDir => {
+                if cfg!(unix) {
+                    if let Ok(real) = lexical.canonicalize() {
+                        lexical = real;
+                    }
+                }
                 lexical.pop();
             }
             other => lexical.push(other),
@@ -500,6 +520,11 @@ pub fn resolve(path: &Path) -> PathBuf {
         }
         match (existing.parent(), existing.file_name()) {
             (Some(parent), Some(name)) => {
+                if let (Ok(target), true) = (existing.read_link(), links > 0) {
+                    let mut led = resolve_links(parent, links - 1).join(target);
+                    led.extend(rest.iter().rev());
+                    return resolve_links(&led, links - 1);
+                }
                 rest.push(name.to_owned());
                 existing = parent;
             }
@@ -508,35 +533,66 @@ pub fn resolve(path: &Path) -> PathBuf {
     }
 }
 
+/// Whether the disk takes `a` and `b` for the same name. macOS and Windows
+/// ignore letter case, so what is written under one spelling is read under
+/// another. [`resolve`] gives a path as the disk spells it, but only as far
+/// as it exists.
+pub(super) fn same_name(a: &str, b: &str) -> bool {
+    let folded = |name: &str| name.to_uppercase().to_lowercase();
+    let same = || {
+        if a.is_ascii() && b.is_ascii() {
+            a.eq_ignore_ascii_case(b)
+        } else {
+            folded(a) == folded(b)
+        }
+    };
+    a == b || cfg!(any(target_os = "macos", windows)) && same()
+}
+
 /// `path` relative to `workspace` when it is one of the protected files or
-/// inside a protected tree. Both arguments must already be [`resolve`]d.
+/// inside a protected tree, that file or tree spelled as it is here. Both
+/// arguments must already be [`resolve`]d.
 #[must_use]
 pub fn protected_relative(workspace: &Path, path: &Path) -> Option<String> {
     let relative = path.strip_prefix(workspace).ok()?;
     let relative = relative.to_string_lossy().replace('\\', "/");
-    let inside = |dir: &str| relative == dir || relative.starts_with(&format!("{dir}/"));
-    let protected = PROTECTED_FILES.contains(&relative.as_str())
-        || PROTECTED_DIRS.iter().any(|dir| inside(dir))
-        || inside(INBOX_DIR)
-        || inside(ORIGIN_DIR);
-    protected.then_some(relative)
+    let inside = |dir: &str| {
+        let ends = relative
+            .match_indices('/')
+            .map(|(at, _)| at)
+            .chain([relative.len()])
+            .nth(dir.matches('/').count())?;
+        same_name(&relative[..ends], dir).then(|| format!("{dir}{}", &relative[ends..]))
+    };
+    PROTECTED_FILES
+        .iter()
+        .find(|file| same_name(&relative, file))
+        .map(|file| (*file).to_string())
+        .or_else(|| {
+            let dirs = PROTECTED_DIRS.iter().copied();
+            dirs.chain([INBOX_DIR, ORIGIN_DIR]).find_map(inside)
+        })
 }
 
 /// What the floor does with a file-tool call on one path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathDecision {
     Allow,
-    /// A non-owner write to a protected file: filed for the owner instead.
+    /// A non-owner write that is filed for the owner instead: to a
+    /// protected file, or (`by_row`) where a row says `propose`.
     Propose {
         relative: String,
+        by_row: bool,
     },
     Deny(String),
     /// The owner's `ACCESS.toml` does not list the path for this visitor
-    /// (ADR-113 D4). Refused, unless the rule sends such requests to the
-    /// owner: `grant` is what listing it would take.
+    /// (ADR-113 D4), or a row says `ask` (`asks`). Refused, unless a row or
+    /// the rule sends such requests to the owner: `grant` is what listing
+    /// it would take.
     Unlisted {
         reason: String,
         grant: Grant,
+        asks: bool,
     },
 }
 
@@ -571,23 +627,31 @@ const RUNTIME_KEPT_FILES: &[(&str, &str)] = &[
 /// What `target` is, when only the runtime may write it: the workspace's
 /// `ACCESS.toml`, or a peko's approvals, change log, stops or access state.
 fn runtime_kept(workspace: Option<&Path>, target: &Path) -> Option<&'static str> {
-    if workspace.is_some_and(|ws| target == ws.join(super::access::ACCESS_FILE)) {
+    if workspace.is_some_and(|ws| {
+        protected_relative(ws, target).as_deref() == Some(super::access::ACCESS_FILE)
+    }) {
         return Some("this peko's access matrix");
     }
     if !is_runtime_state(workspace, target) {
         return None;
     }
     let name = target.file_name()?.to_string_lossy();
-    if let Some((_, what)) = RUNTIME_KEPT_FILES.iter().find(|(file, _)| name == *file) {
+    if let Some((_, what)) = RUNTIME_KEPT_FILES
+        .iter()
+        .find(|(file, _)| same_name(&name, file))
+    {
         return Some(what);
     }
-    target
-        .components()
-        .find_map(|c| match c.as_os_str().to_str() {
-            Some("approvals") => Some("the owner's approval requests"),
-            Some("changes") => Some("the log of what each turn changed"),
-            _ => None,
-        })
+    target.components().find_map(|c| {
+        let name = c.as_os_str().to_string_lossy();
+        if same_name(&name, "approvals") {
+            Some("the owner's approval requests")
+        } else if same_name(&name, "changes") {
+            Some("the log of what each turn changed")
+        } else {
+            None
+        }
+    })
 }
 
 #[must_use]
@@ -641,6 +705,7 @@ pub fn check_path(
             target.display()
         ));
     }
+    let mut by_row = false;
     if stamp.is_untrusted() {
         let Some(workspace) = workspace.as_deref() else {
             return PathDecision::Deny(format!(
@@ -649,25 +714,44 @@ pub fn check_path(
                 shown_actor(&stamp.actor)
             ));
         };
-        // A write to a protected file is never applied: it is filed for
-        // the owner below, whatever the file shares.
-        let proposes = write && protected_relative(workspace, &target).is_some();
         let none = Reach::none();
-        if !proposes {
-            match reach
-                .unwrap_or(&none)
-                .path_refusal(workspace, &target, write)
-            {
-                None => {}
-                Some(Unreached::Never(reason)) => return PathDecision::Deny(reason),
-                Some(Unreached::Unlisted { reason, relative }) => {
-                    let grant = if write {
-                        Grant::Write(relative)
-                    } else {
-                        Grant::Read(relative)
-                    };
-                    return PathDecision::Unlisted { reason, grant };
+        let reach = reach.unwrap_or(&none);
+        let refusal = reach.path_refusal(workspace, &target, write);
+        // A write to a protected file is never applied: it is filed for
+        // the owner below, whatever the file shares. A row naming it says
+        // whether changes are taken at all.
+        let protected = write && protected_relative(workspace, &target).is_some();
+        let row = match reach.rule.path_cell(workspace, &target, write) {
+            Some((cell, Some(row))) if row.write => Some(cell),
+            _ => None,
+        };
+        match refusal {
+            _ if protected && row != Some(Cell::Deny) => {
+                by_row = matches!(row, Some(Cell::Propose | Cell::Ask));
+            }
+            None => {}
+            Some(Unreached::Never(reason)) => return PathDecision::Deny(reason),
+            Some(Unreached::Proposed { relative }) => {
+                return PathDecision::Propose {
+                    relative,
+                    by_row: true,
                 }
+            }
+            Some(Unreached::Unlisted {
+                reason,
+                relative,
+                asks,
+            }) => {
+                let grant = if write {
+                    Grant::Write(relative)
+                } else {
+                    Grant::Read(relative)
+                };
+                return PathDecision::Unlisted {
+                    reason,
+                    grant,
+                    asks,
+                };
             }
         }
     }
@@ -682,7 +766,9 @@ pub fn check_path(
             if relative == INBOX_DIR || relative.starts_with(&format!("{INBOX_DIR}/")) =>
         {
             PathDecision::Deny(format!(
-                "{relative} is the proposal inbox; proposals are filed by the runtime"
+                "nothing was written: `{INBOX_DIR}/` holds changes waiting for the owner's \
+                 decision, and only the runtime files them there. To put something to your \
+                 owner, send it to them (`ChannelSend`); your own notes go elsewhere under `kb/`"
             ))
         }
         Some(relative)
@@ -692,23 +778,56 @@ pub fn check_path(
                 "{relative} is the seed this peko grew from; only the runtime writes it, once"
             ))
         }
-        Some(relative) if !stamp.is_owner() => PathDecision::Propose { relative },
+        Some(relative) if !stamp.is_owner() => PathDecision::Propose { relative, by_row },
         _ => PathDecision::Allow,
     }
 }
 
-/// The path a file-tool call targets, and whether it writes. `None` for
-/// tools the path floor does not cover.
+/// The paths a call opens in the peko's name, and whether it writes each.
+/// Empty for tools the path floor does not cover. `Attach` takes relative
+/// paths from `workspace`; the others' are absolute by now.
 #[must_use]
-pub fn file_tool_target(tool_name: &str, params: &serde_json::Value) -> Option<(PathBuf, bool)> {
-    let (key, write) = match tool_name {
-        "Read" => ("file_path", false),
-        "Write" | "Edit" => ("file_path", true),
-        "Glob" | "Grep" => ("path", false),
-        _ => return None,
-    };
-    let raw = params.get(key).and_then(|v| v.as_str())?;
-    Some((crate::tools::builtin::paths::expand_tilde(raw), write))
+pub fn file_tool_targets(
+    tool_name: &str,
+    params: &serde_json::Value,
+    workspace: Option<&Path>,
+) -> Vec<(PathBuf, bool)> {
+    let text = |key: &str| params.get(key).and_then(|v| v.as_str());
+    let path = |key: &str| text(key).map(crate::tools::builtin::paths::expand_tilde);
+    match tool_name {
+        "Read" => path("file_path").map(|p| (p, false)).into_iter().collect(),
+        "Write" => path("file_path").map(|p| (p, true)).into_iter().collect(),
+        // Its errors say what the file holds, so it reads too.
+        "Edit" => path("file_path")
+            .map(|p| [(p.clone(), true), (p, false)])
+            .into_iter()
+            .flatten()
+            .collect(),
+        "Grep" => path("path").map(|p| (p, false)).into_iter().collect(),
+        // The search starts in the folder the pattern names first, which
+        // may be a link.
+        "Glob" => path("path")
+            .map(|p| {
+                let pattern = text("pattern").unwrap_or_default();
+                (crate::tools::builtin::fs::glob::start(&p, pattern), false)
+            })
+            .into_iter()
+            .collect(),
+        "Attach" => params["paths"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.as_str())
+            .map(|raw| {
+                let path = crate::tools::builtin::paths::expand_tilde(raw);
+                (
+                    workspace.map_or_else(|| path.clone(), |ws| ws.join(&path)),
+                    false,
+                )
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Glob patterns a non-owner run may not use: absolute, home-relative,
@@ -917,18 +1036,19 @@ mod tests {
         assert!(tool_refusal(&low, "Fetch", None, None).is_some());
         assert!(tool_refusal(&low, "mcp__docs__search", Some("docs"), None).is_some());
         // What listing it would take, for the owner's *Always*.
-        assert_eq!(
-            unlisted_tool(&low, "Fetch", None, Some(&listed)).map(|(_, grant)| grant),
-            Some(Grant::Tool("Fetch".into()))
-        );
-        assert_eq!(
-            unlisted_tool(&low, "mcp__mail__send", Some("mail"), Some(&listed))
-                .map(|(_, grant)| grant),
-            Some(Grant::Mcp("mail".into()))
-        );
+        for (resource, grant) in [
+            ("Fetch", Grant::Tool("Fetch".into())),
+            ("mcp:mail", Grant::Mcp("mail".into())),
+            ("mcp:mail/send", Grant::Part("mcp:mail/send".into())),
+            ("Workflow:triage", Grant::Part("Workflow:triage".into())),
+        ] {
+            assert_eq!(Grant::of(resource), grant);
+        }
         // The floor's tools are never "unlisted": no one is asked for them.
-        assert!(unlisted_tool(&low, "Bash", None, Some(&listed)).is_none());
-        assert!(unlisted_tool(&low, "Plan", None, Some(&listed)).is_none());
+        for tool in ["Bash", "Plan"] {
+            let resources = [(tool.to_string(), None)];
+            assert!(unlisted_tool(&low, tool, &resources, Some(&listed)).is_none());
+        }
         // The file does not bind owner runs.
         assert!(tool_refusal(&stamp(Trust::Owner), "Fetch", None, None).is_none());
     }
@@ -1166,7 +1286,8 @@ mod tests {
         assert_eq!(
             at("kb/MEMORY.md", true),
             PathDecision::Propose {
-                relative: "kb/MEMORY.md".into()
+                relative: "kb/MEMORY.md".into(),
+                by_row: false,
             }
         );
         let escape = t.mine.join("public/../../../etc/passwd");
@@ -1236,7 +1357,8 @@ mod tests {
             assert_eq!(
                 check_path(&stamp(trust), Some(&t.mine), &memory, true, None),
                 PathDecision::Propose {
-                    relative: "kb/MEMORY.md".into()
+                    relative: "kb/MEMORY.md".into(),
+                    by_row: false,
                 }
             );
         }
@@ -1253,19 +1375,21 @@ mod tests {
                 None
             ),
             PathDecision::Propose {
-                relative: "hooks/x/hook.toml".into()
+                relative: "hooks/x/hook.toml".into(),
+                by_row: false,
             }
         );
-        assert!(matches!(
-            check_path(
-                &stamp(Trust::Owner),
-                Some(&t.mine),
-                &t.mine.join("kb/inbox/x.md"),
-                true,
-                None
-            ),
-            PathDecision::Deny(_)
-        ));
+        let inbox = check_path(
+            &stamp(Trust::Owner),
+            Some(&t.mine),
+            &t.mine.join("kb/inbox/x.md"),
+            true,
+            None,
+        );
+        assert!(
+            matches!(&inbox, PathDecision::Deny(why) if why.contains("send it to them (`ChannelSend`)")),
+            "{inbox:?}"
+        );
     }
 
     /// ADR-127 D10: the origin is the runtime's to write, once; every run

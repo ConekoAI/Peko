@@ -62,17 +62,18 @@ pub struct ToolExecutor {
 
 /// P2 (2026-08-07 field test): identical-failure circuit breaker.
 ///
-/// Tracks consecutive failures per (tool, canonical args) within a
-/// single run. After [`MAX_IDENTICAL_FAILURES`] identical failures the
-/// executor refuses to dispatch the same call again — retrying an
-/// unchanged call never produces a different result, and each retry
-/// costs a full history replay (a failing `Cron` loop burned
-/// 68k input tokens in one turn during the field test).
+/// Counts consecutive failures per (tool, canonical args) within a single
+/// run. After [`MAX_IDENTICAL_FAILURES`] identical failures the executor
+/// refuses to dispatch the same call again: each retry costs a full
+/// history replay (a failing `Cron` loop burned 68k input tokens in one
+/// turn during the field test). A call that succeeds may have changed what
+/// the others depend on, so it clears every count.
 const MAX_IDENTICAL_FAILURES: u8 = 2;
 
 #[derive(Debug, Default)]
 pub(crate) struct IdenticalFailureBreaker {
-    counts: std::sync::Mutex<std::collections::HashMap<String, u8>>,
+    /// Failures so far and the last error, by call.
+    failed: std::sync::Mutex<std::collections::HashMap<String, (u8, String)>>,
 }
 
 impl IdenticalFailureBreaker {
@@ -83,28 +84,27 @@ impl IdenticalFailureBreaker {
     /// Returns the refusal message when this call has already failed
     /// [`MAX_IDENTICAL_FAILURES`] times with identical arguments.
     fn refusal(&self, name: &str, arguments: &serde_json::Value) -> Option<String> {
-        let counts = self.counts.lock().expect("breaker mutex poisoned");
-        let failed = counts
-            .get(&Self::key(name, arguments))
-            .copied()
-            .unwrap_or(0);
-        (failed >= MAX_IDENTICAL_FAILURES).then(|| {
+        let failed = self.failed.lock().expect("breaker mutex poisoned");
+        let (times, error) = failed.get(&Self::key(name, arguments))?;
+        (*times >= MAX_IDENTICAL_FAILURES).then(|| {
             format!(
-                "Error: this exact call ({name}) has already failed {failed} times this turn \
-                 with identical arguments. Retrying it unchanged will not produce a different result."
+                "Error: not run: this exact {name} call has already failed {times} times with \
+                 nothing succeeding in between. Last error: {}\nChange the call, or do \
+                 something that changes the outcome first.",
+                error.strip_prefix("Error: ").unwrap_or(error)
             )
         })
     }
 
-    /// Record the outcome of a dispatched call. A success clears the
-    /// counter for that (tool, args) pair.
-    fn record(&self, name: &str, arguments: &serde_json::Value, success: bool) {
-        let mut counts = self.counts.lock().expect("breaker mutex poisoned");
-        let key = Self::key(name, arguments);
-        if success {
-            counts.remove(&key);
-        } else {
-            *counts.entry(key).or_insert(0) += 1;
+    /// Record a call that ran and failed with `error`, or succeeded.
+    fn record(&self, name: &str, arguments: &serde_json::Value, error: Option<&str>) {
+        let mut failed = self.failed.lock().expect("breaker mutex poisoned");
+        match error {
+            None => failed.clear(),
+            Some(error) => {
+                let entry = failed.entry(Self::key(name, arguments)).or_default();
+                *entry = (entry.0 + 1, error.to_string());
+            }
         }
     }
 }
@@ -280,7 +280,11 @@ impl ToolExecutor {
             };
 
         // P2: record the outcome for the identical-failure breaker.
-        self.breaker.record(name, arguments, success);
+        self.breaker.record(
+            name,
+            arguments,
+            (!success).then_some(tool_result_str.as_str()),
+        );
         // F31x: PostToolUse fires inside the dispatcher (ADR-066 P3).
 
         let duration_ms = start_time.elapsed().as_millis() as u64;
@@ -336,22 +340,28 @@ mod tests {
         let b = IdenticalFailureBreaker::default();
         let args = serde_json::json!({"at": "2020-01-01T00:00:00Z"});
         assert!(b.refusal("Cron", &args).is_none());
-        b.record("Cron", &args, false);
+        b.record("Cron", &args, Some("Error: `at` is in the past"));
         assert!(b.refusal("Cron", &args).is_none());
-        b.record("Cron", &args, false);
+        b.record("Cron", &args, Some("Error: `at` is in the past"));
         let refusal = b.refusal("Cron", &args).expect("third call refused");
         assert!(refusal.contains("Cron"));
         assert!(refusal.contains("already failed 2 times"));
+        assert!(
+            refusal.contains("Last error: `at` is in the past\n"),
+            "{refusal}"
+        );
     }
 
+    /// Whatever succeeded may be what the failing call was waiting for.
     #[test]
-    fn success_resets_the_counter() {
+    fn any_success_resets_the_counts() {
         let b = IdenticalFailureBreaker::default();
-        let args = serde_json::json!({"x": 1});
-        b.record("Bash", &args, false);
-        b.record("Bash", &args, false);
-        b.record("Bash", &args, true);
-        assert!(b.refusal("Bash", &args).is_none());
+        let read = serde_json::json!({"file_path": "out.json"});
+        b.record("Read", &read, Some("Error: no such file"));
+        b.record("Read", &read, Some("Error: no such file"));
+        assert!(b.refusal("Read", &read).is_some());
+        b.record("Bash", &serde_json::json!({"command": "make out"}), None);
+        assert!(b.refusal("Read", &read).is_none());
     }
 
     #[test]
@@ -359,8 +369,8 @@ mod tests {
         let b = IdenticalFailureBreaker::default();
         let a = serde_json::json!({"x": 1});
         let c = serde_json::json!({"x": 2});
-        b.record("Bash", &a, false);
-        b.record("Bash", &a, false);
+        b.record("Bash", &a, Some("Error: no"));
+        b.record("Bash", &a, Some("Error: no"));
         assert!(b.refusal("Bash", &a).is_some());
         assert!(b.refusal("Bash", &c).is_none());
     }
@@ -369,8 +379,8 @@ mod tests {
     fn different_tools_are_independent() {
         let b = IdenticalFailureBreaker::default();
         let args = serde_json::json!({});
-        b.record("Cron", &args, false);
-        b.record("Cron", &args, false);
+        b.record("Cron", &args, Some("Error: no"));
+        b.record("Cron", &args, Some("Error: no"));
         assert!(b.refusal("Task", &args).is_none());
     }
 }

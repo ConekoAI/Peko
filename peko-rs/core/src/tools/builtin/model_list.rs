@@ -18,35 +18,38 @@
 //!
 //! ## Filter args
 //!
-//! - `filter`: `"vision" | "tools" | "thinking" | "priced" | "json_mode"` —
-//!   thin wrapper over the existing `SearchArgs` predicates at
-//!   `cli/src/commands/model.rs:117-161`. Selecting "vision" returns
-//!   only entries whose `spec.image_input` is true; "priced" returns
-//!   only entries with a `PricingHint`. Multiple filters combine
-//!   with AND (intersect). `None` ⇒ no capability filter.
-//! - `contains`: substring match against `id`, `display_name`, AND
-//!   `note`. Case-sensitive on `id` (catalog ids are
-//!   lowercase-canonic); case-insensitive on the other two. Matches
-//!   the existing `peko model search` predicate so the LLM-side
-//!   query and the CLI-side query agree.
+//! - `filter`: one of [`FILTERS`]. Keeps entries whose spec declares the
+//!   capability; entries without a spec are named in `unknown`.
+//! - `contains`: text in `id`, `display_name` or `note`, ignoring case.
+//!   Combined with `filter`, both must match.
 //!
 //! ## Output shape
 //!
-//! `{ "count": N, "entries": [ModelSummary, …] }` — exactly the wire
-//! shape `peko model list --json` produces. Parent agents can rely
-//! on the same projection as the desktop gallery / CLI.
+//! `{ "count": N, "entries": [...], "unknown"?: [ids] }`. An entry holds
+//! only what helps choose a model ([`entry_json`]): never the endpoint,
+//! credential id or header values, which can be secret.
 
 use std::sync::Weak;
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use peko_providers::catalog::ModelCatalog;
+use peko_providers::catalog::{ModelCatalog, ModelConfig};
 use peko_tools_core::{Tool, ToolError};
 
 /// Synthetic tool name surfaced to the LLM. Single source of truth
 /// so registration sites (root) and tests don't drift.
 pub const MODEL_LIST_TOOL_NAME: &str = "ModelList";
+
+/// The capabilities `filter` takes.
+const FILTERS: [&str; 6] = [
+    "vision",
+    "tools",
+    "thinking",
+    "priced",
+    "json_mode",
+    "decisions",
+];
 
 /// `ModelList` builtin — returns the principal's catalog of
 /// configured models, optionally filtered.
@@ -78,17 +81,9 @@ impl Tool for ModelListTool {
     }
 
     fn description(&self) -> String {
-        // `ToolMetadata::new` clones the String when registering the
-        // tool, so we allocate once per registration here and not per
-        // call. Keep this copy close to `ToolSearchTool`'s sister
-        // helper so the two builtin stubs advertise the same shape.
-        "List the models configured in this principal's catalog. \
-         Optional `filter` (vision|tools|thinking|priced|json_mode) \
-         narrows by capability. Optional `contains <NEEDLE>` \
-         substring-matches against id, display_name, and note. \
-         Each entry exposes `id`, `display_name`, `spec`, `pricing`, \
-         `note`, and other capability flags so the parent can \
-         choose which model to spawn a subagent against."
+        "The models set up on this computer: `id` (pass it as `model` to Agent or ModelCall), \
+         context window, what each can do, price and your owner's note. `filter` keeps models \
+         known to have a capability; `unknown` names those with nothing recorded."
             .to_string()
     }
 
@@ -98,12 +93,12 @@ impl Tool for ModelListTool {
             "properties": {
                 "filter": {
                     "type": "string",
-                    "enum": ["vision", "tools", "thinking", "priced", "json_mode"],
-                    "description": "Optional capability filter. AND-combined with `contains`."
+                    "enum": FILTERS,
+                    "description": "`decisions`: takes ModelCall's `questions`. With `contains`, both must match."
                 },
                 "contains": {
                     "type": "string",
-                    "description": "Optional substring matched (case-insensitive) against id, display_name, and note."
+                    "description": "Text in the id, name or note; case does not matter."
                 }
             },
             "additionalProperties": false
@@ -132,45 +127,49 @@ impl Tool for ModelListTool {
         // do a defensive bounds check here in case the validator is
         // bypassed in tests.
         if let Some(ref f) = filter {
-            if !matches!(
-                f.as_str(),
-                "vision" | "tools" | "thinking" | "priced" | "json_mode"
-            ) {
+            if !FILTERS.contains(&f.as_str()) {
                 return Err(ToolError::Other(format!(
-                    "unknown filter '{f}'; expected one of vision|tools|thinking|priced|json_mode"
+                    "unknown filter '{f}'; expected one of {}",
+                    FILTERS.join(", ")
                 ))
                 .into());
             }
         }
 
         // ── 2. Upgrade the Weak ref; bail if the catalog is gone ────────
-        let catalog = self.catalog.upgrade().ok_or_else(|| {
-            anyhow::anyhow!("ModelCatalog has been dropped; ModelList cannot run")
-        })?;
+        let catalog = self
+            .catalog
+            .upgrade()
+            .ok_or_else(|| anyhow::anyhow!("the engine is stopping; ModelList cannot run"))?;
 
         // ── 3. Snapshot the catalog and apply filters ──────────────────
         let entries = catalog.list_all().await;
-        let mut matched: Vec<&peko_providers::catalog::ModelConfig> = entries
+        let mut matched: Vec<&ModelConfig> = entries
             .iter()
-            .filter(|e| filter_matches(e, filter.as_deref()))
             .filter(|e| contains_matches(e, contains.as_deref()))
             .collect();
 
         // Stable order: id ASC. Same ordering as `peko model list`.
         matched.sort_by(|a, b| a.id.cmp(&b.id));
+        // Nothing recorded is not a no: name the entries a filter cannot judge.
+        let unknown: Vec<&str> = matched
+            .iter()
+            .filter(|e| filter.is_some() && e.spec.is_none())
+            .map(|e| e.id.as_str())
+            .collect();
+        matched.retain(|e| filter_matches(e, filter.as_deref()));
 
-        // ── 4. Project to the canonical ModelSummary wire shape ─────────
-        let summaries: Vec<Value> = matched.iter().map(|e| model_summary_to_json(e)).collect();
-
-        Ok(json!({
-            "count": summaries.len(),
-            "entries": summaries,
-        }))
+        let entries: Vec<Value> = matched.iter().map(|e| entry_json(e)).collect();
+        let mut out = json!({ "count": entries.len(), "entries": entries });
+        if !unknown.is_empty() {
+            out["unknown"] = json!(unknown);
+        }
+        Ok(out)
     }
 }
 
 /// Apply the `filter` predicate. `None` means no capability filter.
-fn filter_matches(e: &peko_providers::catalog::ModelConfig, filter: Option<&str>) -> bool {
+fn filter_matches(e: &ModelConfig, filter: Option<&str>) -> bool {
     let Some(f) = filter else {
         return true;
     };
@@ -190,99 +189,76 @@ fn filter_matches(e: &peko_providers::catalog::ModelConfig, filter: Option<&str>
             .and_then(|s| s.pricing.as_ref())
             .is_some_and(|p| p.input_per_million.is_some() || p.output_per_million.is_some()),
         "json_mode" => e.spec.as_ref().is_some_and(|s| s.json_mode),
+        "decisions" => e.spec.as_ref().is_some_and(|s| s.decisions),
         // Unknown filter values are rejected in `execute`; reaching
         // here with an unknown value is a programmer error.
         _ => true,
     }
 }
 
-/// Apply the `contains` needle predicate. Matches against
-/// `id` (case-sensitive — catalog ids are lowercase), `display_name`,
-/// and `note` (both case-insensitive). Empty needle = no-op.
-fn contains_matches(e: &peko_providers::catalog::ModelConfig, needle: Option<&str>) -> bool {
-    let Some(n) = needle else {
+/// Whether `needle` is in the entry's `id`, `display_name` or `note`,
+/// ignoring case. Empty needle = no-op.
+fn contains_matches(e: &ModelConfig, needle: Option<&str>) -> bool {
+    let Some(needle) = needle.map(str::to_lowercase) else {
         return true;
     };
-    if n.is_empty() {
-        return true;
-    }
-    if e.id.contains(n) {
-        return true;
-    }
-    if e.display_name.to_lowercase().contains(&n.to_lowercase()) {
-        return true;
-    }
-    if e.note
-        .as_deref()
-        .is_some_and(|note| note.to_lowercase().contains(&n.to_lowercase()))
-    {
-        return true;
-    }
-    false
+    [Some(&e.id), Some(&e.display_name), e.note.as_ref()]
+        .into_iter()
+        .flatten()
+        .any(|text| text.to_lowercase().contains(&needle))
 }
 
-/// Project a `ModelConfig` into the JSON shape the parent agent
-/// sees. Mirrors the canonical `model_summary_from_config` projection
-/// at `core/src/daemon/state.rs:2279` so the tool's output and the
-/// IPC `model.list` response are byte-for-byte equivalent.
-fn model_summary_to_json(e: &peko_providers::catalog::ModelConfig) -> Value {
-    use peko_providers::catalog::ApiFormat;
+/// What the caller needs to choose a model. Fields with nothing recorded
+/// are left out, and `enabled` appears only when the model is off.
+fn entry_json(e: &ModelConfig) -> Value {
+    use peko_providers::spec::{ThinkingMode, ToolSupport};
 
-    let api_format = match e.api_format {
-        ApiFormat::OpenaiCompletions => "openai",
-        ApiFormat::AnthropicMessages => "anthropic",
-        ApiFormat::OpenAiResponses => "responses",
-    };
-
-    let spec = e.spec.as_ref().map(spec_to_json);
-
-    json!({
+    let mut entry = json!({
         "id": e.id,
         "display_name": e.display_name,
-        "template_id": e.template_id,
-        "api_format": api_format,
-        "base_url": e.base_url,
         "model_id": e.model_id,
         "context_window": e.context_window,
         "max_output_tokens": e.max_output_tokens,
         "effort": e.effort.map(|x| x.as_wire()),
-        "headers": e.headers,
-        "credential_id": e.credential_id,
-        "requires_key": e.requires_key,
-        "is_local": !e.requires_key,
-        "enabled": e.enabled,
-        "spec": spec,
         "note": e.note,
-    })
-}
-
-fn spec_to_json(s: &peko_providers::spec::ModelSpec) -> Value {
-    use peko_providers::spec::{ThinkingMode, ToolSupport};
-    json!({
-        "image_input": s.image_input,
-        "audio_input": s.audio_input,
-        "video_input": s.video_input,
-        "tool_support": match s.tool_support {
+        "enabled": (!e.enabled).then_some(false),
+    });
+    if let Some(s) = &e.spec {
+        entry["image_input"] = json!(s.image_input);
+        entry["audio_input"] = json!(s.audio_input);
+        entry["video_input"] = json!(s.video_input);
+        entry["tool_support"] = json!(match s.tool_support {
             ToolSupport::None => "none",
             ToolSupport::FunctionCalling => "function_calling",
             ToolSupport::Full => "full",
-        },
-        "streaming": s.streaming,
-        "thinking": match s.thinking {
+        });
+        entry["thinking"] = json!(match s.thinking {
             ThinkingMode::Disabled => "disabled",
             ThinkingMode::Optional => "optional",
             ThinkingMode::Required => "required",
             ThinkingMode::CustomBudget => "custom_budget",
-        },
-        "json_mode": s.json_mode,
-        "decisions": s.decisions,
-        "pricing": s.pricing.as_ref().map(|p| json!({
-            "input_per_million": p.input_per_million,
-            "output_per_million": p.output_per_million,
-            "cache_read_per_million": p.cache_read_per_million,
-            "cache_write_per_million": p.cache_write_per_million,
-        })),
-    })
+        });
+        entry["json_mode"] = json!(s.json_mode);
+        entry["decisions"] = json!(s.decisions);
+        if let Some(p) = &s.pricing {
+            let mut pricing = json!({
+                "input_per_million": p.input_per_million,
+                "output_per_million": p.output_per_million,
+                "cache_read_per_million": p.cache_read_per_million,
+                "cache_write_per_million": p.cache_write_per_million,
+            });
+            drop_nulls(&mut pricing);
+            entry["pricing"] = pricing;
+        }
+    }
+    drop_nulls(&mut entry);
+    entry
+}
+
+fn drop_nulls(value: &mut Value) {
+    if let Some(object) = value.as_object_mut() {
+        object.retain(|_, field| !field.is_null());
+    }
 }
 
 #[cfg(test)]
@@ -437,14 +413,73 @@ mod tests {
         assert_eq!(out["entries"][0]["id"], "priced");
     }
 
+    /// Header values, the credential id and the endpoint are not the
+    /// caller's to see; what is not recorded is left out.
+    #[tokio::test]
+    async fn an_entry_holds_what_helps_choose_a_model_and_nothing_secret() {
+        let mut gateway = entry("gw", "Gateway", Some(vision_spec()), Some("for reading"));
+        gateway
+            .headers
+            .insert("X-Api-Key".into(), "sk-tenant-secret".into());
+        gateway.credential_id = Some("cred-42".into());
+        gateway.base_url = "https://gateway.internal".into();
+        let cat = catalog_with_entry(gateway).await;
+        let tool = ModelListTool::new(Arc::downgrade(&cat));
+        let out = tool.execute(json!({})).await.expect("execute");
+        assert_eq!(
+            out["entries"][0],
+            json!({
+                "id": "gw",
+                "display_name": "Gateway",
+                "model_id": "wire-gw",
+                "context_window": 100_000,
+                "max_output_tokens": 8_000,
+                "note": "for reading",
+                "image_input": true,
+                "audio_input": false,
+                "video_input": false,
+                "tool_support": "function_calling",
+                "thinking": "optional",
+                "json_mode": true,
+                "decisions": false,
+                "pricing": {"input_per_million": 3.0, "output_per_million": 15.0},
+            })
+        );
+
+        let mut off = entry("off", "Off", None, None);
+        off.enabled = false;
+        let cat = catalog_with_entry(off).await;
+        let tool = ModelListTool::new(Arc::downgrade(&cat));
+        let out = tool.execute(json!({})).await.expect("execute");
+        assert_eq!(
+            out["entries"][0],
+            json!({
+                "id": "off",
+                "display_name": "Off",
+                "model_id": "wire-off",
+                "context_window": 100_000,
+                "max_output_tokens": 8_000,
+                "enabled": false,
+            })
+        );
+    }
+
     /// Every capability filter keeps only entries whose spec declares the
-    /// capability; an entry with no spec matches none of them.
+    /// capability; an entry with no spec is named as unknown.
     #[tokio::test]
     async fn capability_filters_keep_only_entries_that_declare_them() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("models.toml");
         let entries: BTreeMap<_, _> = [
-            entry("rich", "Rich", Some(vision_spec()), None),
+            entry(
+                "rich",
+                "Rich",
+                Some(ModelSpec {
+                    decisions: true,
+                    ..vision_spec()
+                }),
+                None,
+            ),
             entry("plain", "Plain", Some(text_only_spec()), None),
             entry("unspecced", "Unspecced", None, None),
         ]
@@ -463,7 +498,7 @@ mod tests {
         let cat = ModelCatalog::load_or_init(&path).await.expect("load");
         let tool = ModelListTool::new(Arc::downgrade(&cat));
 
-        for filter in ["vision", "tools", "thinking", "priced", "json_mode"] {
+        for filter in FILTERS {
             let out = tool
                 .execute(json!({ "filter": filter }))
                 .await
@@ -475,9 +510,16 @@ mod tests {
                 .map(|e| e["id"].as_str().unwrap().to_string())
                 .collect();
             assert_eq!(ids, ["rich"], "filter {filter}");
+            assert_eq!(out["unknown"], json!(["unspecced"]), "filter {filter}");
         }
+        let both = tool
+            .execute(json!({ "filter": "vision", "contains": "rich" }))
+            .await
+            .expect("execute");
+        assert!(both.get("unknown").is_none(), "{both}");
         let all = tool.execute(json!({})).await.expect("execute");
         assert_eq!(all["count"], 3);
+        assert!(all.get("unknown").is_none(), "{all}");
     }
 
     /// Each entry reports its spec; a needle that matches nothing returns
@@ -496,7 +538,7 @@ mod tests {
         let tool = ModelListTool::new(Arc::downgrade(&cat));
 
         let all = tool.execute(json!({})).await.expect("execute");
-        let spec = &all["entries"][0]["spec"];
+        let spec = &all["entries"][0];
         assert_eq!(spec["tool_support"], "none", "{all}");
         assert_eq!(spec["thinking"], "disabled");
         assert_eq!(spec["image_input"], false);
@@ -549,6 +591,14 @@ mod tests {
             .await
             .expect("execute");
         assert_eq!(out["count"], 1, "id substring must match");
+
+        let cat = catalog_with_entry(entry("GPT-5", "Five", None, None)).await;
+        let upper = ModelListTool::new(Arc::downgrade(&cat));
+        let out = upper
+            .execute(json!({ "contains": "gpt" }))
+            .await
+            .expect("execute");
+        assert_eq!(out["count"], 1, "id match must ignore case");
 
         let out2 = tool
             .execute(json!({ "contains": "4.5" }))
@@ -607,7 +657,7 @@ mod tests {
             .iter()
             .map(|v| v.as_str().expect("string"))
             .collect();
-        for f in ["vision", "tools", "thinking", "priced", "json_mode"] {
+        for f in FILTERS {
             assert!(filter_enum.contains(&f), "missing filter enum value {f}");
         }
         assert_eq!(schema["additionalProperties"], json!(false));

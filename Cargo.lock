@@ -2807,6 +2807,7 @@ dependencies = [
  "flate2",
  "futures",
  "glob",
+ "globset",
  "hex",
  "hmac 0.13.0",
  "hpke",

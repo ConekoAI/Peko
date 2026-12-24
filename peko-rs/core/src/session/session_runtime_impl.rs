@@ -40,9 +40,9 @@ use crate::session::ownership::{
     CallerContext,
 };
 use crate::tools::builtin::session::{
-    BranchOutcome, DeleteOutcome, HistoryMessage, PageCatalog, QuotaSnapshot, SessionInfo,
-    SessionRuntime, SessionSearchHit, SessionStatusResult, ToolCallInfo, ToolResultInfo,
-    UsageStats,
+    BranchOutcome, DeleteOutcome, HistoryMessage, PageCatalog, QuotaSnapshot, SessionHistory,
+    SessionInfo, SessionRuntime, SessionSearchHit, SessionStatusResult, ToolCallInfo,
+    ToolResultInfo, UsageStats,
 };
 use anyhow::Context as _;
 use peko_message::LlmMessage;
@@ -218,9 +218,14 @@ impl SessionManagerRuntime {
 
     /// Refuse structural mutation of the session the caller is
     /// currently running in.
-    fn guard_not_self(&self, caller: &CallerContext, target: &str) -> anyhow::Result<()> {
+    fn guard_not_self(
+        &self,
+        caller: &CallerContext,
+        metas: &[SessionMetadata],
+        target: &str,
+    ) -> anyhow::Result<()> {
         if target == caller.current_session_id {
-            return Err(self.refuse(err_self_mutation(target)));
+            return Err(self.refuse(err_self_mutation(&path_of(metas, target))));
         }
         Ok(())
     }
@@ -232,7 +237,7 @@ impl SessionManagerRuntime {
     /// grant for a dangling session.
     fn guard_dangling(&self, caller: &CallerContext) -> anyhow::Result<()> {
         if caller.dangling {
-            return Err(self.refuse(err_dangling(&caller.current_session_id)));
+            return Err(self.refuse(err_dangling()));
         }
         Ok(())
     }
@@ -275,12 +280,12 @@ impl SessionManagerRuntime {
     /// stitched event list for the page read primitives
     /// (`list_pages` / `read_page` / `search_pages`). Same read gate as
     /// `get_history` / `get_status`: the caller must manage the
-    /// target's subtree.
+    /// target's subtree. Returns the events, the session's id and its path.
     async fn load_guarded_events(
         &self,
         session_key: &str,
-    ) -> anyhow::Result<(Vec<peko_session::SessionEvent>, String)> {
-        let (session_key, sessions_dir) = {
+    ) -> anyhow::Result<(Vec<peko_session::SessionEvent>, String, String)> {
+        let (session_key, path, sessions_dir) = {
             let mut manager = self.session_manager.write().await;
             let (caller, metas) = self.caller_and_metas(&mut manager).await?;
             let session_key = self.resolve_ref(&caller, &metas, session_key)?;
@@ -289,11 +294,12 @@ impl SessionManagerRuntime {
                 .sessions_dir()
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("Sessions directory not set"))?;
-            (session_key, sessions_dir)
+            let path = path_of(&metas, &session_key);
+            (session_key, path, sessions_dir)
         };
         let storage = SessionStorage::new(sessions_dir);
         let events = storage.load_events(&session_key).await?;
-        Ok((events, session_key))
+        Ok((events, session_key, path))
     }
 
     /// `pruned_pages` + `page_limit` for a resolved session id — the
@@ -306,6 +312,11 @@ impl SessionManagerRuntime {
             .context("Failed to load page retention state")?;
         Ok((meta.pruned_pages, meta.page_limit))
     }
+}
+
+/// The `sess:/` path of the session with id `id`.
+fn path_of(metas: &[SessionMetadata], id: &str) -> String {
+    peko_session::path::compute_path(metas, peko_session::SessionId::from(id))
 }
 
 /// Scan a session's events from the end and return the
@@ -410,7 +421,7 @@ impl SessionRuntime for SessionManagerRuntime {
         peer: Option<&ActorRef>,
         agent_id: Option<&str>,
         limit: usize,
-        active_minutes: Option<i64>,
+        active_minutes: Option<u64>,
         subtree: Option<&str>,
     ) -> anyhow::Result<Vec<SessionInfo>> {
         let mut manager = self.session_manager.write().await;
@@ -439,7 +450,7 @@ impl SessionRuntime for SessionManagerRuntime {
             });
 
         let now = chrono::Utc::now().timestamp_millis() as u64;
-        let cutoff_ms = active_minutes.map(|m| now.saturating_sub(m as u64 * 60 * 1000));
+        let cutoff_ms = active_minutes.map(|m| now.saturating_sub(m.saturating_mul(60_000)));
 
         // Build the peer filter's expected (kind, id) pair so we can
         // match against the persisted `peer_type`/`peer_id` strings on
@@ -531,8 +542,9 @@ impl SessionRuntime for SessionManagerRuntime {
         &self,
         session_key: &str,
         limit: usize,
+        offset: usize,
         include_tools: bool,
-    ) -> anyhow::Result<(Vec<HistoryMessage>, String)> {
+    ) -> anyhow::Result<SessionHistory> {
         // D5: subtree callers may not read out-of-tree sessions. The
         // resolved slug path is returned alongside the messages so the
         // tool can echo an addressable `path` even when the caller
@@ -542,10 +554,7 @@ impl SessionRuntime for SessionManagerRuntime {
             let (caller, metas) = self.caller_and_metas(&mut manager).await?;
             let session_key = self.resolve_ref(&caller, &metas, session_key)?;
             self.guard_dangling(&caller)?;
-            let resolved_path = peko_session::path::compute_path(
-                &metas,
-                peko_session::SessionId::from(session_key.as_str()),
-            );
+            let resolved_path = path_of(&metas, &session_key);
             (session_key, resolved_path)
         };
         let session_key = session_key.as_str();
@@ -570,17 +579,23 @@ impl SessionRuntime for SessionManagerRuntime {
             }
         };
 
-        let messages: Vec<HistoryMessage> = llm_messages
+        let mut messages: Vec<HistoryMessage> = llm_messages
             .iter()
             .filter_map(|m| llm_message_to_history(m, include_tools))
-            .take(limit)
             .collect();
+        messages.truncate(messages.len().saturating_sub(offset));
+        let omitted_older = messages.len().saturating_sub(limit);
+        messages.drain(..omitted_older);
 
-        Ok((messages, resolved_path))
+        Ok(SessionHistory {
+            path: resolved_path,
+            messages,
+            omitted_older,
+        })
     }
 
     async fn list_pages(&self, session_key: &str) -> anyhow::Result<PageCatalog> {
-        let (events, session_id) = self.load_guarded_events(session_key).await?;
+        let (events, session_id, path) = self.load_guarded_events(session_key).await?;
         let (pruned, page_limit) = self.page_retention_state(&session_id).await?;
         let mut pages = peko_session::pages::list_pages(&events);
         // Stable addresses: offset the positional numbers by the
@@ -590,6 +605,7 @@ impl SessionRuntime for SessionManagerRuntime {
             page.page_number += pruned as usize;
         }
         Ok(PageCatalog {
+            path,
             first_available_page: pruned as usize + 1,
             page_limit,
             pages,
@@ -602,47 +618,30 @@ impl SessionRuntime for SessionManagerRuntime {
         page: usize,
         offset: usize,
         limit: usize,
-    ) -> anyhow::Result<String> {
-        let (events, session_id) = self.load_guarded_events(session_key).await?;
+    ) -> anyhow::Result<(String, String)> {
+        let (events, session_id, path) = self.load_guarded_events(session_key).await?;
         let (pruned, _page_limit) = self.page_retention_state(&session_id).await?;
-        if page <= pruned as usize {
-            return Err(anyhow::anyhow!(
-                "page {page} was rotated out by the session's page_limit retention policy —                  the oldest available page is {}",
-                pruned as usize + 1
-            ));
-        }
-        // Absolute page number -> positional index into the stitched
-        // event list.
-        let positional = page - pruned as usize;
-        Ok(peko_session::pages::read_page(
-            &events, positional, offset, limit,
-        ))
+        let text = peko_session::pages::read_page(&events, pruned as usize, page, offset, limit)?;
+        Ok((path, text))
     }
 
     async fn search_pages(
         &self,
         session_key: &str,
         query: &str,
-        max_results: usize,
-    ) -> anyhow::Result<Vec<peko_session::pages::SearchHit>> {
-        let (events, session_id) = self.load_guarded_events(session_key).await?;
+        limit: usize,
+    ) -> anyhow::Result<(String, Vec<peko_session::pages::SearchHit>)> {
+        let (events, session_id, path) = self.load_guarded_events(session_key).await?;
         let (pruned, _page_limit) = self.page_retention_state(&session_id).await?;
-        Ok(
-            peko_session::pages::search_pages(&events, query, max_results)
-                .into_iter()
-                .map(|hit| peko_session::pages::SearchHit {
-                    page_number: hit.page_number + pruned as usize,
-                    ..hit
-                })
-                .collect(),
-        )
+        let hits = peko_session::pages::search_pages(&events, pruned as usize, query, limit);
+        Ok((path, hits))
     }
 
     async fn set_page_limit(&self, session_key: &str, limit: Option<u32>) -> anyhow::Result<u64> {
         let mut manager = self.session_manager.write().await;
         let (caller, metas) = self.caller_and_metas(&mut manager).await?;
         let session_id = self.resolve_ref(&caller, &metas, session_key)?;
-        self.guard_not_self(&caller, &session_id)?;
+        self.guard_not_self(&caller, &metas, &session_id)?;
         self.guard_dangling(&caller)?;
         manager.set_page_limit(&session_id, limit).await?;
         let pruned = manager.enforce_page_limit(&session_id).await?;
@@ -923,11 +922,7 @@ impl SessionRuntime for SessionManagerRuntime {
             &target_slug,
             source_id,
         ) {
-            return Err(self.refuse(peko_session::path::err_slug_conflict(
-                &target_slug,
-                conflict,
-                Some(target_parent_typed),
-            )));
+            return Err(self.refuse(peko_session::path::err_slug_conflict(&metas, conflict)));
         }
 
         // branch_session_by_id creates a child of source with the
@@ -978,12 +973,12 @@ impl SessionRuntime for SessionManagerRuntime {
         let mut manager = self.session_manager.write().await;
         let (caller, metas) = self.caller_and_metas(&mut manager).await?;
         let session_key = self.resolve_ref(&caller, &metas, session_key)?;
-        self.guard_not_self(&caller, &session_key)?;
+        self.guard_not_self(&caller, &metas, &session_key)?;
         self.guard_dangling(&caller)?;
 
         // Slug format + per-parent uniqueness are enforced inside
         // `set_session_slug` (the controller scans the siblings); its
-        // structured error names the conflicting session id.
+        // structured error names the conflicting session.
         if let Some(slug) = slug {
             manager.set_session_slug(&session_key, Some(slug)).await?;
         }
@@ -1000,14 +995,15 @@ impl SessionRuntime for SessionManagerRuntime {
     ) -> anyhow::Result<DeleteOutcome> {
         let mut manager = self.session_manager.write().await;
         let (caller, metas) = self.caller_and_metas(&mut manager).await?;
-        let session_key = &self.resolve_ref(&caller, &metas, session_key)?;
+        let reference = session_key;
+        let session_key = &self.resolve_ref(&caller, &metas, reference)?;
 
         if !metas.iter().any(|m| m.session_id.as_str() == *session_key) {
-            return Err(anyhow::anyhow!("Session not found: {session_key}"));
+            return Err(crate::security::err_out_of_reach(reference));
         }
-        self.guard_not_self(&caller, session_key)?;
+        self.guard_not_self(&caller, &metas, session_key)?;
         if caller.ancestors.iter().any(|a| a == session_key) {
-            return Err(self.refuse(err_delete_ancestor(session_key)));
+            return Err(self.refuse(err_delete_ancestor(&path_of(&metas, session_key))));
         }
         self.guard_dangling(&caller)?;
         // The live trunk session (`root:self`) is continuous and
@@ -1015,14 +1011,16 @@ impl SessionRuntime for SessionManagerRuntime {
         // narrowed this from the whole `root:*` family — the per-peer
         // root sessions are retired; the trunk is the only one left.
         if session_key.as_str() == crate::principal::routers::root::trunk_session_id() {
-            return Err(self.refuse(err_live_base_managed(session_key)));
+            return Err(self.refuse(err_live_base_managed(&path_of(&metas, session_key))));
         }
 
         // Subtree, children first (post-order).
         let mut descendants = descendants_of(session_key, &metas);
         descendants.sort();
         if !descendants.is_empty() && !recursive {
-            return Err(self.refuse(err_descendants_exist(session_key, &descendants)));
+            let mut below: Vec<String> = descendants.iter().map(|id| path_of(&metas, id)).collect();
+            below.sort();
+            return Err(self.refuse(err_descendants_exist(&path_of(&metas, session_key), &below)));
         }
         let mut post_order = Vec::new();
         let mut stack = vec![session_key.clone()];
@@ -1070,7 +1068,7 @@ impl SessionRuntime for SessionManagerRuntime {
                     let permit = registry
                         .try_acquire_run(&self.inbox_key(id))
                         .await
-                        .ok_or_else(|| self.refuse(err_run_active(id)))?;
+                        .ok_or_else(|| self.refuse(err_run_active(&path_of(&metas, id))))?;
                     _permits.push(permit);
                 }
             }
@@ -1090,7 +1088,7 @@ impl SessionRuntime for SessionManagerRuntime {
         // tombstone session id. See PR review 2026-08-10.
         for id in std::iter::once(&session_key.clone()).chain(descendants.iter()) {
             if self.subagent_run_active(id).await {
-                return Err(self.refuse(err_run_active(id)));
+                return Err(self.refuse(err_run_active(&path_of(&metas, id))));
             }
         }
 
@@ -1116,18 +1114,19 @@ impl SessionRuntime for SessionManagerRuntime {
     ) -> anyhow::Result<()> {
         let mut manager = self.session_manager.write().await;
         let (caller, metas) = self.caller_and_metas(&mut manager).await?;
-        let session_key = &self.resolve_ref(&caller, &metas, session_key)?;
-        let new_parent = &self.resolve_ref(&caller, &metas, &new_parent)?;
+        let (reference, parent_reference) = (session_key, new_parent.as_str());
+        let session_key = &self.resolve_ref(&caller, &metas, reference)?;
+        let new_parent = &self.resolve_ref(&caller, &metas, parent_reference)?;
 
         if !metas.iter().any(|m| m.session_id.as_str() == *session_key) {
-            return Err(anyhow::anyhow!("Session not found: {session_key}"));
+            return Err(crate::security::err_out_of_reach(reference));
         }
         if !metas.iter().any(|m| m.session_id.as_str() == *new_parent) {
-            return Err(anyhow::anyhow!("Session not found: {new_parent}"));
+            return Err(crate::security::err_out_of_reach(parent_reference));
         }
-        self.guard_not_self(&caller, session_key)?;
+        self.guard_not_self(&caller, &metas, session_key)?;
         if caller.ancestors.iter().any(|a| a == session_key) {
-            return Err(self.refuse(err_move_ancestor(session_key)));
+            return Err(self.refuse(err_move_ancestor(&path_of(&metas, session_key))));
         }
         self.guard_dangling(&caller)?;
         self.guard_dangling(&caller)?;
@@ -1137,7 +1136,7 @@ impl SessionRuntime for SessionManagerRuntime {
         // family — the per-peer root sessions are retired; the trunk
         // is the only one left.
         if session_key.as_str() == crate::principal::routers::root::trunk_session_id() {
-            return Err(self.refuse(err_live_base_managed(session_key)));
+            return Err(self.refuse(err_live_base_managed(&path_of(&metas, session_key))));
         }
 
         // Cycle guard: ancestry walkers are cycle-safe but silently
@@ -1146,7 +1145,10 @@ impl SessionRuntime for SessionManagerRuntime {
         let mut descendants = descendants_of(session_key, &metas);
         descendants.sort();
         if new_parent == session_key || descendants.iter().any(|d| d == new_parent) {
-            return Err(self.refuse(err_move_cycle(session_key, new_parent)));
+            return Err(self.refuse(err_move_cycle(
+                &path_of(&metas, session_key),
+                &path_of(&metas, new_parent),
+            )));
         }
 
         // Slug uniqueness re-check against the DESTINATION's siblings.
@@ -1172,11 +1174,7 @@ impl SessionRuntime for SessionManagerRuntime {
                 slug,
                 session_id_for_check,
             ) {
-                return Err(self.refuse(peko_session::path::err_slug_conflict(
-                    slug,
-                    conflict,
-                    Some(new_parent_id),
-                )));
+                return Err(self.refuse(peko_session::path::err_slug_conflict(&metas, conflict)));
             }
         }
 
@@ -1189,7 +1187,7 @@ impl SessionRuntime for SessionManagerRuntime {
             Some(registry) => {
                 for id in std::iter::once(&session_key.clone()).chain(descendants.iter()) {
                     if registry.peek_run_held(&self.inbox_key(id)).await {
-                        return Err(self.refuse(err_run_active(id)));
+                        return Err(self.refuse(err_run_active(&path_of(&metas, id))));
                     }
                 }
             }
@@ -1203,7 +1201,7 @@ impl SessionRuntime for SessionManagerRuntime {
         // in the per-agent AsyncTaskRegistry) — same check as delete.
         for id in std::iter::once(&session_key.clone()).chain(descendants.iter()) {
             if self.subagent_run_active(id).await {
-                return Err(self.refuse(err_run_active(id)));
+                return Err(self.refuse(err_run_active(&path_of(&metas, id))));
             }
         }
 
@@ -1224,12 +1222,8 @@ impl SessionRuntime for SessionManagerRuntime {
     }
 }
 
-/// Convert an `LlmMessage` to a `HistoryMessage` for tool output.
-///
-/// Mirrors the legacy root-side `llm_message_to_history` so the
-/// runtime adapter and the production adapter produce identical
-/// shapes; a JSON-roundtrip pin test in `peko_tools_builtin::session`
-/// catches any drift between the two.
+/// Convert an `LlmMessage` to a `HistoryMessage` for tool output, or `None`
+/// when `include_tools` is false and it holds nothing anyone said.
 fn llm_message_to_history(msg: &LlmMessage, include_tools: bool) -> Option<HistoryMessage> {
     let role = format!("{:?}", msg.role).to_lowercase();
 
@@ -1243,6 +1237,16 @@ fn llm_message_to_history(msg: &LlmMessage, include_tools: bool) -> Option<Histo
         })
         .collect::<Vec<_>>()
         .join("\n");
+
+    // Without tools, only what was said: not a message that only made calls
+    // or carried their results, nor the runtime's own notes to the model.
+    if !include_tools
+        && (content.trim().is_empty()
+            || (msg.role == MessageRole::User
+                && crate::security::memory_gate::is_runtime_text(&content)))
+    {
+        return None;
+    }
 
     let (tool_calls, tool_results) = if include_tools {
         let calls: Vec<ToolCallInfo> = msg
@@ -1435,6 +1439,29 @@ pub(crate) mod test_support {
             handle.add_assistant(text, None, Some(usage)).await.unwrap();
         }
 
+        /// Append an assistant message that only calls `tool`, and its result.
+        pub(crate) async fn add_tool_call(&self, id: &str, tool: &str) {
+            let id = peko_session::SessionId::from(id).to_string();
+            let mut manager = self.manager.write().await;
+            let handle = manager
+                .open_session(&id)
+                .await
+                .unwrap()
+                .expect("session openable");
+            let call = peko_session::ToolCall {
+                name: tool.into(),
+                parameters: json!({}),
+            };
+            handle
+                .add_assistant("", Some(vec![call]), None)
+                .await
+                .unwrap();
+            handle
+                .add_tool_result("call_1", tool, "the result", false)
+                .await
+                .unwrap();
+        }
+
         /// Append a user-role message with an explicit source tag
         /// (e.g. `Hook` for `<runtime-context>` injections).
         pub(crate) async fn add_user_with_source(
@@ -1545,7 +1572,7 @@ mod tests {
                 .execute(serde_json::json!({"action":"list", "limit":limit}))
                 .await
                 .unwrap();
-            assert_eq!(result["total"], expected);
+            assert_eq!(result["sessions"].as_array().unwrap().len(), expected);
         }
     }
 
@@ -1621,7 +1648,12 @@ mod tests {
 
         // Reads on any session.
         h.add_user_message("spawn2", "hello from spawn2").await;
-        let history = h.runtime.get_history("/c", 10, false).await.unwrap().0;
+        let history = h
+            .runtime
+            .get_history("/c", 10, 0, false)
+            .await
+            .unwrap()
+            .messages;
         assert_eq!(history.len(), 1);
         let status = h.runtime.get_status("/c").await.unwrap();
         assert_eq!(status.session_id, sid("spawn2"));
@@ -1706,14 +1738,20 @@ mod tests {
             "a guest lists only its own conversation"
         );
         for reference in ["sess:/local-user", "sess:/", &sid("owner-dm")] {
-            let err = guest.get_history(reference, 10, false).await.unwrap_err();
+            let err = guest
+                .get_history(reference, 10, 0, false)
+                .await
+                .unwrap_err();
             let err = format!("{err:#}");
             assert!(
-                !err.contains("local-user") || err.contains("no child"),
+                !err.contains("local-user") || err.contains("no session 'local-user'"),
                 "{reference}: {err}"
             );
             assert!(
-                !err.contains("[local-user") && !err.contains(", local-user"),
+                !err.split("there: ")
+                    .nth(1)
+                    .unwrap_or("")
+                    .contains("local-user"),
                 "{err}"
             );
         }
@@ -1721,7 +1759,14 @@ mod tests {
             .delete_session("sess:/local-user", false)
             .await
             .unwrap_err();
-        assert!(!format!("{err:#}").contains("[local-user"), "{err:#}");
+        let err = format!("{err:#}");
+        assert!(
+            !err.split("there: ")
+                .nth(1)
+                .unwrap_or("")
+                .contains("local-user"),
+            "{err}"
+        );
         assert!(guest
             .search_sessions("private owner note", None, 10, None)
             .await
@@ -1729,10 +1774,10 @@ mod tests {
             .is_empty());
         assert_eq!(
             guest
-                .get_history("sess:/user-x/task", 10, false)
+                .get_history("sess:/user-x/task", 10, 0, false)
                 .await
                 .unwrap()
-                .0
+                .messages
                 .len(),
             1,
             "its own sessions stay reachable by path"
@@ -1829,15 +1874,19 @@ mod tests {
         // read_page on a rotated-out page is a clean structured error;
         // absolute numbers address the survivors.
         let err = h.runtime.read_page("/c", 2, 0, 100).await.unwrap_err();
-        assert!(err.to_string().contains("rotated out"), "{err}");
-        let page3 = h.runtime.read_page("/c", 3, 0, 100).await.unwrap();
+        assert_eq!(
+            err.to_string(),
+            "There is no page 2: this session has pages 3 to 4."
+        );
+        let (path, page3) = h.runtime.read_page("/c", 3, 0, 100).await.unwrap();
         assert!(
             page3.contains("page 2"),
             "absolute 3 = original page 2: {page3}"
         );
 
         // search_pages hits carry absolute page numbers too.
-        let hits = h.runtime.search_pages("/c", "page 3", 10).await.unwrap();
+        assert_eq!(path, "sess:/c");
+        let (_, hits) = h.runtime.search_pages("/c", "page 3", 10).await.unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].page_number, 4, "original page 3 reports as 4");
     }
@@ -1947,7 +1996,7 @@ mod tests {
             .list_sessions(None, None, 50, None, Some("sess:/nope"))
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("no child"), "{err}");
+        assert!(err.to_string().contains("no session 'nope'"), "{err}");
 
         // Search honors the same scope: only child1's needle surfaces,
         // spawn2's stays out even though it matches the query.
@@ -1979,13 +2028,19 @@ mod tests {
 
         // Self: delete / rename the current session → refused.
         let err = h.runtime.delete_session("/", true).await.unwrap_err();
-        assert!(err.to_string().contains("currently running in"), "{err}");
+        assert!(
+            err.to_string().contains("the session you are running in"),
+            "{err}"
+        );
         let err = h
             .runtime
             .rename_session("/", Some("x".to_string()), None)
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("currently running in"), "{err}");
+        assert!(
+            err.to_string().contains("the session you are running in"),
+            "{err}"
+        );
 
         // The trunk (`root:self`) — the only engine-managed id left
         // after Phase 7 — refuses delete. We address it as a
@@ -1996,7 +2051,7 @@ mod tests {
             .await;
         h.set_slug("root:self", "self").await;
         let err = h.runtime.delete_session("/self", true).await.unwrap_err();
-        assert!(err.to_string().contains("managed by the engine"), "{err}");
+        assert!(err.to_string().contains("is your root session"), "{err}");
 
         // A retired-shape id (`root:cron:*`) has no family protection
         // anymore: it deletes like any plain session.
@@ -2013,8 +2068,10 @@ mod tests {
 
         // spawn1 has child1: non-recursive refuses and names the child.
         let err = h.runtime.delete_session("/a", false).await.unwrap_err();
-        assert!(err.to_string().contains(&sid("child1")), "{err}");
-        assert!(err.to_string().contains("recursive:true"), "{err}");
+        assert_eq!(
+            err.to_string(),
+            "'sess:/a' has sessions below it: sess:/a/b. `recursive: true` removes them all."
+        );
 
         // Recursive deletes children first.
         let outcome = h.runtime.delete_session("/a", true).await.unwrap();
@@ -2029,7 +2086,7 @@ mod tests {
 
         let guard = h.registry.try_acquire_run(&sid("spawn2")).await.unwrap();
         let err = h.runtime.delete_session("/c", false).await.unwrap_err();
-        assert!(err.to_string().contains(&sid("spawn2")), "{err}");
+        assert!(err.to_string().contains("'sess:/c'"), "{err}");
         assert!(err.to_string().contains("active run"), "{err}");
         drop(guard);
 
@@ -2199,7 +2256,10 @@ mod tests {
             .move_session("/a", "/c".to_string(), None)
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("currently running in"), "{err}");
+        assert!(
+            err.to_string().contains("the session you are running in"),
+            "{err}"
+        );
 
         // Caller child1: moving an ancestor refuses.
         let h = tree_harness("child1").await;
@@ -2208,7 +2268,10 @@ mod tests {
             .move_session("/a", "/c".to_string(), None)
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("ancestor"), "{err}");
+        assert!(
+            err.to_string().contains("'sess:/a' is above the session"),
+            "{err}"
+        );
     }
 
     #[tokio::test]
@@ -2223,7 +2286,7 @@ mod tests {
             .move_session("/a", "/a/b".to_string(), None)
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("cycle"), "{err}");
+        assert!(err.to_string().contains("cannot move under"), "{err}");
 
         // Moving a session under itself is the degenerate cycle.
         let err = h
@@ -2231,7 +2294,7 @@ mod tests {
             .move_session("/a/b", "/a/b".to_string(), None)
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("cycle"), "{err}");
+        assert!(err.to_string().contains("cannot move under"), "{err}");
     }
 
     #[tokio::test]
@@ -2250,7 +2313,7 @@ mod tests {
             .move_session("/self", "/a".to_string(), None)
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("managed by the engine"), "{err}");
+        assert!(err.to_string().contains("is your root session"), "{err}");
 
         // A retired-shape id (`root:cron:*`) moves like any plain
         // session — Phase 7 narrowed the family guard to the trunk.
@@ -2350,8 +2413,8 @@ mod tests {
 
         let err = h.runtime.delete_session("/", true).await.unwrap_err();
         assert!(
-            err.to_string().contains("currently running in")
-                || err.to_string().contains("managed by the engine"),
+            err.to_string().contains("the session you are running in")
+                || err.to_string().contains("is your root session"),
             "{err}"
         );
     }
@@ -2378,7 +2441,12 @@ mod tests {
         let status = h.runtime.get_status("/a/b").await.unwrap();
         assert_eq!(status.session_id, sid("child1"));
         h.add_user_message("child1", "hello via path").await;
-        let history = h.runtime.get_history("/a/b", 10, false).await.unwrap().0;
+        let history = h
+            .runtime
+            .get_history("/a/b", 10, 0, false)
+            .await
+            .unwrap()
+            .messages;
         assert_eq!(history.len(), 1);
 
         // "/" is the caller's topmost ancestor (the tree root).
@@ -2414,8 +2482,8 @@ mod tests {
         let h = slug_tree_harness("root:user:alice").await;
         let err = h.runtime.get_status("/nope").await.unwrap_err();
         let msg = err.to_string();
-        assert!(msg.contains("/nope"), "{msg}");
-        assert!(msg.contains("available child slugs: [a, c]"), "{msg}");
+        assert!(msg.contains("no session 'nope' under 'sess:/'"), "{msg}");
+        assert!(msg.contains("there: a, c."), "{msg}");
     }
 
     #[tokio::test]
@@ -2428,8 +2496,10 @@ mod tests {
             .rename_session("/c", None, Some("a".to_string()))
             .await
             .unwrap_err();
-        assert!(err.to_string().contains(&sid("spawn1")), "{err}");
-        assert!(err.to_string().contains("unique per parent"), "{err}");
+        assert!(
+            err.to_string().contains("'sess:/a' already exists"),
+            "{err}"
+        );
 
         // Same slug under a DIFFERENT parent is fine.
         h.runtime
@@ -2460,10 +2530,10 @@ mod tests {
             .move_session("/a/b", "/c".to_string(), None)
             .await
             .unwrap_err();
-        // Sprint 6: the conflicting session is identified by its v5
-        // UUID form in the error message.
-        assert!(err.to_string().contains(&sid("child2")), "{err}");
-        assert!(err.to_string().contains("unique per parent"), "{err}");
+        assert!(
+            err.to_string().contains("'sess:/c/b' already exists"),
+            "{err}"
+        );
 
         // Moving under a parent with no conflicting child slug works.
         h.runtime
@@ -2505,7 +2575,10 @@ mod tests {
             .copy_session("/a", "/".into(), "a-branch".into(), None)
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("slug"), "{err}");
+        assert!(
+            err.to_string().contains("'sess:/a-branch' already exists"),
+            "{err}"
+        );
     }
 
     #[tokio::test]
@@ -2590,7 +2663,7 @@ mod tests {
             .get_status("spawn2:root:user:alice")
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("not a slug path"), "{err}");
+        assert!(err.to_string().contains("is not a session path"), "{err}");
         // UUID-shaped id: now accepted by `resolve_reference` (engine-internal
         // entrypoints hand the runtime raw UUIDs). The session simply
         // doesn't exist — a different refusal.
@@ -2605,19 +2678,24 @@ mod tests {
         // delete all flow through `resolve_reference`).
         let err = h
             .runtime
-            .get_history("spawn2", 10, false)
+            .get_history("spawn2", 10, 0, false)
             .await
             .unwrap_err();
         // "spawn2" isn't a `/`-prefixed path or the caller's own id,
         // so it falls into the refusal arm.
-        assert!(err.to_string().contains("not a slug path"), "{err}");
+        assert!(err.to_string().contains("is not a session path"), "{err}");
 
         // Now use an actual raw id (UUID) — accepted by `resolve_reference`,
         // refused by the per-action existence guard instead. `get_history`
         // is lenient (returns `Ok(vec![])` for missing sessions), but
         // `rename_session` / `delete_session` error on the existence guard.
         let raw_id = "550e8400-e29b-41d4-a716-446655440000";
-        let msgs = h.runtime.get_history(raw_id, 10, false).await.unwrap().0;
+        let msgs = h
+            .runtime
+            .get_history(raw_id, 10, 0, false)
+            .await
+            .unwrap()
+            .messages;
         assert!(msgs.is_empty(), "missing session: empty history");
         let err = h
             .runtime

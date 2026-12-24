@@ -28,6 +28,7 @@ use crate::extensions::framework::transport::async_router::{
     AsyncExecutionRouter, ToolExecutionContext,
 };
 use crate::security::ledger::{self, redact::Redactor, Ledger, Outcome};
+use crate::security::matrix::Cell;
 use crate::tools::catalog::ToolCatalog;
 
 /// What [`ToolDispatcher::screen_hot_memory`] decided.
@@ -173,27 +174,7 @@ impl ToolDispatcher {
             Some(gate) => gate.same_actor(a, b),
             None => crate::security::judge::same_canonical_actor(a, b),
         };
-        // ADR-134 `[mine]`: the owner's other pekos hosted here.
-        let mine = self
-            .principal_of_workspace(workspace)
-            .is_some_and(|me| crate::security::owners::is_mine(&me, &stamp.actor, &same_actor));
-        Some(
-            crate::security::access::Access::load(workspace).for_stamp_mine(
-                stamp,
-                mine,
-                &same_actor,
-            ),
-        )
-    }
-
-    /// The principal whose bound workspace is `workspace`.
-    fn principal_of_workspace(&self, workspace: &std::path::Path) -> Option<String> {
-        self.principal_workspaces
-            .read()
-            .ok()?
-            .iter()
-            .find(|(_, ws)| ws.as_path() == workspace)
-            .map(|(id, _)| id.0.clone())
+        Some(crate::security::access::Access::load(workspace).for_stamp(stamp, &same_actor))
     }
 
     /// [`Self::visitor_reach`] for `principal`'s bound workspace.
@@ -208,13 +189,13 @@ impl ToolDispatcher {
     /// What to do with a call the owner's `ACCESS.toml` does not list for
     /// this visitor (ADR-113 D10). `None`: the owner approved this very
     /// call, and it goes on. Otherwise the refusal, or — when the
-    /// visitor's rule says so — the request filed for the owner.
+    /// visitor's rule says so (`asks`) — the request filed for the owner.
     async fn unlisted(
         &self,
         call: &ToolCallSpec,
         stamp: &peko_tools_core::ActingFor,
         gated: &crate::security::judge::GatedCall,
-        reach: Option<&crate::security::access::Reach>,
+        asks: bool,
         reason: &str,
         grant: &crate::security::access::Grant,
     ) -> Option<Dispatched> {
@@ -225,11 +206,6 @@ impl ToolDispatcher {
             }
         }
         let reason = reason.trim_end_matches('.');
-        // ADR-134: a tool whose cell is `ask` goes to the owner whatever the
-        // column's `unlisted` says.
-        let asks = reach.is_some_and(|reach| {
-            reach.rule.ask_owner || reach.rule.ask_tools.contains(&call.tool_name)
-        });
         match gate.filter(|_| asks) {
             Some(gate) => {
                 let why = format!(
@@ -242,8 +218,7 @@ impl ToolDispatcher {
                 ))
             }
             None => {
-                let reason =
-                    format!("{reason}. This conversation's requests are not sent to the owner.");
+                let reason = not_sent(reason);
                 self.emit_floor_denial(call, stamp, &reason).await;
                 Some(Dispatched::refused(
                     format!("Error: {reason}"),
@@ -270,99 +245,86 @@ impl ToolDispatcher {
             Some(gate) => gate.same_actor(a, b),
             None => crate::security::judge::same_canonical_actor(a, b),
         };
-        let cleared = stamp.actor != "runtime"
-            && access
-                .matrix
-                .has_owner_clearance(&stamp.actor, false, &same_actor);
-        let who = crate::security::matrix::Who {
-            actor: &stamp.actor,
-            conversation: stamp.compartment.channel(),
-            mine: false,
-            same_actor: &same_actor,
-        };
+        let cleared = access.stands_by_clearance(stamp, &same_actor);
+        let who = access
+            .matrix
+            .who(&stamp.actor, stamp.compartment.channel(), &same_actor);
         let now = chrono::Utc::now();
         resources.iter().find_map(|(resource, kind)| {
             let (cell, from) =
                 access
                     .matrix
                     .owner_trust_denial(!cleared, &who, resource, kind.as_deref(), now)?;
-            Some(if cleared {
-                format!(
-                    "`{resource}` is not available while acting for {}: the owner's \
-                     ACCESS.toml gives them the owner's clearance but sets `{resource}` to \
-                     `{}` ({}).",
-                    stamp.actor,
-                    cell.as_str(),
-                    from.describe()
-                )
-            } else {
-                format!(
-                    "`{resource}` is turned off for this peko: your ACCESS.toml sets it to \
-                     `{}` ({}). Change it with `Access set` if you want it back.",
-                    cell.as_str(),
-                    from.describe()
-                )
-            })
+            Some(crate::security::access::owner_refusal(
+                cleared,
+                &stamp.actor,
+                resource,
+                cell,
+                &from,
+            ))
         })
     }
 
-    /// A visitor run's part cell (ADR-134 D4): `allow`/`review` go on,
-    /// `ask` goes to the owner, `deny` is refused. A tool reached only
-    /// through its parts refuses the parts nobody listed.
-    async fn part_check(
+    /// The path rows an owner-standing run meets, as
+    /// [`Self::owner_column_denial`] does the others.
+    fn owner_rows(
+        &self,
+        workspace: &std::path::Path,
+        stamp: &peko_tools_core::ActingFor,
+    ) -> crate::security::access::OwnerRows {
+        let gate = self.policy_gate();
+        let same_actor = |a: &str, b: &str| match &gate {
+            Some(gate) => gate.same_actor(a, b),
+            None => crate::security::judge::same_canonical_actor(a, b),
+        };
+        crate::security::access::Access::load(workspace).owner_rows(stamp, &same_actor)
+    }
+
+    /// Why the owner's rules refuse this visitor's call without asking
+    /// them, if they do: what [`Self::unlisted`] and [`Self::row_check`]
+    /// would refuse. An approved call is left to those, which know it.
+    fn visitor_denial(
+        &self,
+        stamp: &peko_tools_core::ActingFor,
+        reach: Option<&crate::security::access::Reach>,
+        tool_name: &str,
+        resources: &[(String, Option<String>)],
+    ) -> Option<String> {
+        if !stamp.is_untrusted() || matches!(stamp.origin, peko_tools_core::Origin::Approval { .. })
+        {
+            return None;
+        }
+        let asks = |ask_owner: bool| ask_owner && self.policy_gate().is_some();
+        match reach.and_then(|reach| row_stop(stamp, reach, resources)) {
+            Some(RowStop::Denied(reason)) => return Some(reason),
+            Some(RowStop::Asks { reason, .. }) if !asks(true) => return Some(not_sent(&reason)),
+            _ => {}
+        }
+        crate::security::floor::unlisted_tool(stamp, tool_name, resources, reach)
+            .filter(|_| !asks(reach.is_some_and(|reach| reach.rule.ask_owner)))
+            .map(|reason| not_sent(&reason))
+    }
+
+    /// The rows a visitor's call meets (ADR-134 D4): `allow`/`review` go on,
+    /// `ask` goes to the owner, `deny` is refused.
+    async fn row_check(
         &self,
         call: &ToolCallSpec,
         stamp: &peko_tools_core::ActingFor,
         gated: &crate::security::judge::GatedCall,
         reach: &crate::security::access::Reach,
-        tool_name: &str,
         resources: &[(String, Option<String>)],
     ) -> Option<Dispatched> {
-        use crate::security::matrix::Cell;
-        if reach.rule.ask_tools.iter().any(|t| t == tool_name) {
-            let mut ask = reach.clone();
-            ask.rule.ask_owner = true;
-            let reason = format!(
-                "`{tool_name}` needs the owner's yes for {}",
-                crate::security::floor::shown_actor(&stamp.actor)
-            );
-            let grant = crate::security::access::Grant::Tool(tool_name.to_string());
-            return self
-                .unlisted(call, stamp, gated, Some(&ask), &reason, &grant)
-                .await;
-        }
-        let (part, _) = resources
-            .iter()
-            .find(|(r, _)| r.contains(':') && !r.starts_with("mcp:"))?;
-        let grant = crate::security::access::Grant::Part(part.clone());
-        let who = crate::security::floor::shown_actor(&stamp.actor);
-        match reach.rule.part_cell(part) {
-            Some(cell) if cell.runs() => None,
-            None if reach.rule.allows_tool(tool_name) => None,
-            Some(Cell::Ask) => {
-                let mut ask = reach.clone();
-                ask.rule.ask_owner = true;
-                let reason = format!("`{part}` needs the owner's yes for {who}");
-                self.unlisted(call, stamp, gated, Some(&ask), &reason, &grant)
-                    .await
-            }
-            Some(_) => {
-                let reason = format!(
-                    "`{part}` is not available while acting for {who}: the owner's ACCESS.toml \
-                     denies it."
-                );
+        match row_stop(stamp, reach, resources)? {
+            RowStop::Denied(reason) => {
                 self.emit_floor_denial(call, stamp, &reason).await;
                 Some(Dispatched::refused(
                     format!("Error: {reason}"),
                     Outcome::FloorDenied,
                 ))
             }
-            None => {
-                let reason = format!(
-                    "`{part}` is not available while acting for {who}: the owner's ACCESS.toml \
-                     lists other parts of `{tool_name}` for this visitor, not this one"
-                );
-                self.unlisted(call, stamp, gated, Some(reach), &reason, &grant)
+            RowStop::Asks { reason, grant } => {
+                self.unlisted(call, stamp, gated, true, &reason, &grant)
                     .await
             }
         }
@@ -629,8 +591,11 @@ impl ToolDispatcher {
     /// triplet: an unknown tool, a schema violation, and a tool error
     /// all arrive as `success: false` data, never a transport error;
     /// only dispatcher-internal failures produce `Err`.
-    pub async fn execute(&self, call: ToolCallSpec) -> Result<(String, Value, bool)> {
+    pub async fn execute(&self, mut call: ToolCallSpec) -> Result<(String, Value, bool)> {
         let start = Instant::now();
+        // Before anything reads the arguments, so the logs, the floor, the
+        // owner's approval and the tool all see the same ones.
+        let unresolved = self.read_arguments(&mut call).await.err();
         let call_id = format!("call_{}", uuid::Uuid::now_v7().simple());
         let described = self.describe(&call).await;
 
@@ -726,7 +691,7 @@ impl ToolDispatcher {
                 )) as Arc<dyn peko_tools_core::FileChangeSink>
             });
         let mut dispatched = self
-            .execute_inner(&call, &call_id, late.clone(), recorder)
+            .execute_inner(&mut call, &call_id, unresolved, late.clone(), recorder)
             .await;
         if let Some((log, key)) = &turn {
             Self::record_changes(log, key, &call, shell_scan, &dispatched).await;
@@ -783,26 +748,169 @@ impl ToolDispatcher {
         dispatched.map(|d| (d.text, d.json, d.success))
     }
 
-    /// The parts of a call's description both logs share: its declared
-    /// action, its source, and the digest of its params.
-    async fn describe(&self, call: &ToolCallSpec) -> Described {
+    /// Put a call's arguments in the form its tool takes: repaired, and in
+    /// the tool's own field names ([`peko_tools_core::Tool::resolve_call`]).
+    async fn read_arguments(&self, call: &mut ToolCallSpec) -> Result<()> {
+        self.repair_arguments(call).await;
+        let Some((tool, _)) = self.resolve(call).await else {
+            return Ok(());
+        };
+        let resolved = tool.resolve_call(&call.params, &caller_ctx(call)).await?;
+        if let Some(params) = resolved {
+            call.params = params;
+            // A call written with another name for a field can be repaired
+            // only now.
+            self.repair_arguments(call).await;
+        }
+        Ok(())
+    }
+
+    /// Why no call of `principal` can name `tool`, if none can. A tool of an
+    /// MCP server that is down may be back when the call is made.
+    pub(crate) async fn unknown_tool(
+        &self,
+        principal: &peko_subject::PrincipalId,
+        tool: &str,
+    ) -> Option<String> {
+        if tool.starts_with("mcp__") {
+            return None;
+        }
+        // A built-in is one wherever this runtime has installed it so far.
+        let mut names = self.catalog.list_tool_names(principal).await;
+        names.extend(
+            crate::tools::installation::all_tool_names()
+                .into_iter()
+                .map(String::from),
+        );
+        if names.iter().any(|name| name == tool) {
+            return None;
+        }
+        let plain = |name: &str| name.to_lowercase().replace(['_', '-', ' '], "");
+        Some(match names.iter().find(|name| plain(name) == plain(tool)) {
+            Some(meant) => format!("there is no tool `{tool}`; did you mean `{meant}`?"),
+            None => format!("there is no tool `{tool}`; give the exact name of one you have"),
+        })
+    }
+
+    /// `params` in the form `tool` takes, or the refusal a call with them
+    /// from where `ctx` is would get. With them comes what to know about a
+    /// tool that is not there now, whose `params` cannot be checked.
+    pub(crate) async fn check_arguments(
+        &self,
+        ctx: &peko_tools_core::ToolContext,
+        tool: &str,
+        params: Value,
+    ) -> Result<(Value, Option<String>)> {
+        let mut call = ToolCallSpec::new(tool, params);
+        call.principal_id.clone_from(&ctx.principal_id);
+        call.session_id.clone_from(&ctx.session_id);
+        call.acting_for.clone_from(&ctx.acting_for);
+        let principal = peko_subject::PrincipalId(ctx.principal_id.clone().unwrap_or_default());
+        if let Some(refusal) = self.unknown_tool(&principal, tool).await {
+            anyhow::bail!(refusal);
+        }
+        let unresolved = self.read_arguments(&mut call).await.err();
+        let Some((_, metadata)) = self.resolve(&call).await else {
+            let note = tool.starts_with("mcp__").then(|| {
+                format!(
+                    "`{tool}` is not there now, so `params` was not checked; a fire while it is \
+                     missing fails. `MCP` `status` shows its server."
+                )
+            });
+            return Ok((call.params, note));
+        };
+        // The schema's refusal names every problem; the tool's own, one.
+        if let Some(refusal) = args_refusal(&call, &call.params, &metadata) {
+            anyhow::bail!(refusal);
+        }
+        match unresolved {
+            Some(refusal) => Err(refusal),
+            None => Ok((call.params, None)),
+        }
+    }
+
+    /// `params` without the top-level fields the built-in `tool` does not
+    /// have, and the names of those. For arguments kept from an earlier
+    /// version, whose tools ignored such a field.
+    pub(crate) async fn known_arguments(
+        &self,
+        principal: &peko_subject::PrincipalId,
+        tool: &str,
+        params: Value,
+    ) -> (Value, Vec<String>) {
+        let mut call = ToolCallSpec::new(tool, params);
+        call.principal_id = Some(principal.0.clone());
+        // Other names for a field are the tool's own by now. A call it
+        // cannot read is left for the dispatch to refuse.
+        let read = self.read_arguments(&mut call).await;
+        let mut unknown = Vec::new();
+        let metadata = self.resolve(&call).await.map(|(_, metadata)| metadata);
+        if let (Ok(()), Some(metadata)) = (read, metadata) {
+            let builtin = metadata.source == crate::tools::metadata::ToolSource::BuiltIn;
+            let fields = metadata.parameters["properties"].as_object();
+            if let (true, Some(fields), Some(given)) = (
+                builtin,
+                fields.filter(|f| !f.is_empty()),
+                call.params.as_object_mut(),
+            ) {
+                given.retain(|name, _| {
+                    let known = fields.contains_key(name);
+                    if !known {
+                        unknown.push(name.clone());
+                    }
+                    known
+                });
+            }
+        }
+        (call.params, unknown)
+    }
+
+    /// The tool a call names, as its run's catalog binding or the live
+    /// catalog has it.
+    async fn resolve(
+        &self,
+        call: &ToolCallSpec,
+    ) -> Option<(
+        Arc<dyn peko_tools_core::Tool>,
+        crate::tools::metadata::ToolMetadata,
+    )> {
         let principal = call
             .principal_id
             .as_deref()
+            .filter(|id| !id.is_empty())
             .map(|id| peko_subject::PrincipalId(id.to_owned()))
             .unwrap_or_else(|| peko_subject::PrincipalId::system().clone());
-        let metadata = match call.catalog_binding.as_ref().and_then(|binding| {
-            binding
+        match &call.catalog_binding {
+            Some(binding) => binding
                 .as_any()
-                .downcast_ref::<crate::tools::catalog::CatalogBinding>()
-        }) {
-            Some(binding) => binding.get(&call.tool_name, &principal).map(|(_, m)| m),
-            None => self
-                .catalog
-                .get(&call.tool_name, &principal)
-                .await
-                .map(|(_, m)| m),
+                .downcast_ref::<crate::tools::catalog::CatalogBinding>()?
+                .get(&call.tool_name, &principal),
+            None => self.catalog.get(&call.tool_name, &principal).await,
+        }
+    }
+
+    /// Rewrite a built-in call's arguments when its schema refuses them as
+    /// sent and accepts their one other reading. An MCP server's schema is
+    /// its own: a null there may mean something.
+    async fn repair_arguments(&self, call: &mut ToolCallSpec) {
+        let Some((_, metadata)) = self.resolve(call).await else {
+            return;
         };
+        if metadata.source != crate::tools::metadata::ToolSource::BuiltIn
+            || args_refusal(call, &call.params, &metadata).is_none()
+        {
+            return;
+        }
+        let repaired = crate::tools::arg_repair::repair_args(&metadata.parameters, &call.params);
+        if args_refusal(call, &repaired, &metadata).is_none() {
+            call.params = repaired;
+        }
+    }
+
+    /// The parts of a call's description both logs share: its declared
+    /// action, its source, and the digest of its params.
+    async fn describe(&self, call: &ToolCallSpec) -> Described {
+        let metadata = self.resolve(call).await.map(|(_, metadata)| metadata);
         // Only disclose a declared discriminator value. An unknown action can
         // contain arbitrary argument text and must stay inside the digest.
         let action = metadata.as_ref().and_then(|metadata| {
@@ -873,8 +981,9 @@ impl ToolDispatcher {
 
     async fn execute_inner(
         &self,
-        call: &ToolCallSpec,
+        call: &mut ToolCallSpec,
         call_id: &str,
+        unresolved: Option<anyhow::Error>,
         late: Option<Arc<LateEnd>>,
         recorder: Option<Arc<dyn peko_tools_core::FileChangeSink>>,
     ) -> Result<Dispatched> {
@@ -889,55 +998,14 @@ impl ToolDispatcher {
 
         // 1. Resolve the tool from the catalog (presence =
         //    executability — ADR-066 D1).
-        let binding = call.catalog_binding.as_ref().and_then(|binding| {
-            binding
-                .as_any()
-                .downcast_ref::<crate::tools::catalog::CatalogBinding>()
-        });
-        let resolved = if let Some(binding) = binding {
-            binding.get(&tool_name, &principal_id)
-        } else if call.catalog_binding.is_some() {
-            None
-        } else {
-            self.catalog.get(&tool_name, &principal_id).await
-        };
-        let Some((tool, metadata)) = resolved else {
+        let Some((tool, metadata)) = self.resolve(call).await else {
             let text = format!("Tool '{tool_name}' not available");
             return Ok(Dispatched::refused(text, Outcome::Error));
         };
 
         // 2. F32b — validate LLM-emitted args against the tool's
         //    declared JSON Schema before any preprocessing.
-        // Workflow depth is injected by the trusted IPC run-token path, and
-        // a Page snapshot digest by the gate below when it files a request
-        // (ADR-162), so only an approved replay may carry one. Neither is
-        // part of the public schema. Validate only the public args; retain
-        // the injected value for the tool.
-        let builtin = metadata.source == crate::tools::metadata::ToolSource::BuiltIn;
-        let injected = match tool_name.as_str() {
-            crate::tools::builtin::WORKFLOW_TOOL_NAME => Some("_workflow_depth"),
-            "Page"
-                if call.acting_for.as_ref().is_some_and(|stamp| {
-                    matches!(stamp.origin, peko_tools_core::Origin::Approval { .. })
-                }) =>
-            {
-                Some(crate::tools::builtin::page::DIGEST_PARAM)
-            }
-            _ => None,
-        }
-        .filter(|key| builtin && call.params.get(key).is_some());
-        let public_params = injected.map(|key| {
-            let mut params = call.params.clone();
-            if let Some(object) = params.as_object_mut() {
-                object.remove(key);
-            }
-            params
-        });
-        if let Err(msg) = AsyncExecutionRouter::validate_tool_args(
-            &metadata.parameters,
-            public_params.as_ref().unwrap_or(&call.params),
-            &tool_name,
-        ) {
+        if let Some(msg) = args_refusal(call, &call.params, &metadata) {
             warn!(tool = %tool_name, "Tool arg validation failed; returning as tool failure");
             let text = format!("Error: {msg}");
             return Ok(Dispatched::refused(text, Outcome::Error));
@@ -1011,6 +1079,36 @@ impl ToolDispatcher {
             }
         }
 
+        // A task handed to the owner passed `owner_task_refusal` above
+        // and waits for the owner's own decision, whatever `ACCESS.toml`
+        // lists (ADR-100 D2, ADR-120 D5).
+        let owner_task = crate::security::floor::is_owner_task(&tool_name, &call.params);
+        // Before the names in the call are looked up: a refused visitor is
+        // not told whom this peko knows.
+        if let Some(reason) = (!owner_task && !sits_in)
+            .then(|| self.visitor_denial(&stamp, reach.as_ref(), &tool_name, &resources))
+            .flatten()
+        {
+            self.emit_floor_denial(call, &stamp, &reason).await;
+            let text = format!("Error: {reason}");
+            return Ok(Dispatched::refused(text, Outcome::FloorDenied));
+        }
+
+        // The call names something the tool could not resolve: said before
+        // anyone is asked to approve it.
+        if let Some(e) = unresolved {
+            return Ok(Dispatched::refused(format!("Error: {e:#}"), Outcome::Error));
+        }
+        // Only a call that got this far looks anyone up, and whoever is
+        // asked about it below sees the addresses.
+        match tool.look_up_names(&call.params, &caller_ctx(call)).await {
+            Ok(Some(params)) => call.params = params,
+            Ok(None) => {}
+            Err(e) => {
+                return Ok(Dispatched::refused(format!("Error: {e:#}"), Outcome::Error));
+            }
+        }
+
         // ADR-145 D5, D6: a run attached to another of the owner's
         // computers sends its file, `Bash` and `Computer` calls there.
         // Only owner runs reach another computer; the computer it uses
@@ -1072,7 +1170,7 @@ impl ToolDispatcher {
         // Only the dispatcher limits a search (below); a model's own value
         // is dropped.
         if let Some(obj) = params.as_object_mut() {
-            obj.remove(crate::tools::builtin::fs::VISITOR_SCOPE_PARAM);
+            obj.remove(crate::tools::builtin::fs::SEARCH_SCOPE_PARAM);
         }
         if routed.is_none() {
             apply_workspace_injection(&mut params, &tool_name, call_workspace.as_deref());
@@ -1100,35 +1198,33 @@ impl ToolDispatcher {
         // ADR-113 D2: a visitor's run gets only the tools and MCP servers
         // the owner's `ACCESS.toml` lists, unless the owner approved this
         // very call.
-        // A task handed to the owner passed `owner_task_refusal` above
-        // and waits for the owner's own decision, whatever `ACCESS.toml`
-        // lists (ADR-100 D2, ADR-120 D5).
-        let owner_task = crate::security::floor::is_owner_task(&tool_name, &call.params);
-        if let Some((reason, grant)) = (!owner_task && !sits_in)
+        if let Some(reason) = (!owner_task && !sits_in)
             .then(|| {
                 crate::security::floor::unlisted_tool(
                     &stamp,
                     &tool_name,
-                    mcp_server,
+                    &resources,
                     reach.as_ref(),
                 )
             })
             .flatten()
         {
+            let asks = reach.as_ref().is_some_and(|reach| reach.rule.ask_owner);
+            let grant = crate::security::access::Grant::of(&resources[0].0);
             if let Some(refused) = self
-                .unlisted(call, &stamp, &gated, reach.as_ref(), &reason, &grant)
+                .unlisted(call, &stamp, &gated, asks, &reason, &grant)
                 .await
             {
                 return Ok(refused);
             }
         }
-        // ADR-134 D4: a part's own cell (`Workflow:triage`, `Channel:invite`)
-        // decides past the tool's.
+        // ADR-134 D4: the rows that name what the call uses, a part's own
+        // (`Workflow:triage`, `Channel:invite`) before its tool's.
         if let (false, true, Some(reach)) =
             (owner_task || sits_in, stamp.is_untrusted(), reach.as_ref())
         {
             if let Some(refused) = self
-                .part_check(call, &stamp, &gated, reach, &tool_name, &resources)
+                .row_check(call, &stamp, &gated, reach, &resources)
                 .await
             {
                 return Ok(refused);
@@ -1172,8 +1268,13 @@ impl ToolDispatcher {
             }),
         };
         base_ctx.file_changes = recorder;
-        let tool_ctx = match call.abort_signal.as_ref() {
-            Some(rx) => base_ctx.with_abort_signal(rx.clone()),
+        base_ctx.final_text_unposted = call
+            .session_id
+            .as_deref()
+            .is_some_and(crate::agents::unposted_turns::is_unposted);
+        let (task_abort, task_cancel) = call_abort_channel(call);
+        let tool_ctx = match task_abort {
+            Some(rx) => base_ctx.with_abort_signal(rx),
             None => base_ctx,
         };
 
@@ -1220,8 +1321,13 @@ impl ToolDispatcher {
         )
         .with_workspace(call_workspace.clone().unwrap_or_else(|| ".".to_string()))
         .with_principal_id(caller_principal.map(str::to_string))
-        .with_executor(principal_async.map(|bound| bound.executor));
+        .with_compartment(stamp.compartment.clone())
+        .with_executor(principal_async.map(|bound| bound.executor))
+        .with_cancel_signal(task_cancel);
 
+        use crate::security::access::Reach;
+        use crate::security::floor::{self, PathDecision};
+        use crate::security::path_rows;
         // ADR-078 path floor: confinement, the cross-principal boundary,
         // and protected files (a non-owner's write becomes a proposal).
         //
@@ -1230,13 +1336,46 @@ impl ToolDispatcher {
         // owner's standing decision, so it is not reviewed again. The
         // reviewer never sees the conversation and cannot tell why a
         // shared file is being read.
-        let mut listed_file_call = false;
-        let file_target = if routed.is_none() {
-            crate::security::floor::file_tool_target(&tool_name, &params)
+        let file_targets = if routed.is_none() {
+            let base = call_workspace.as_deref().map(std::path::Path::new);
+            crate::security::floor::file_tool_targets(&tool_name, &params, base)
         } else {
-            None
+            Vec::new()
         };
-        if let Some((target, write)) = file_target {
+        let mut listed_file_call =
+            reach.is_some() && !file_targets.is_empty() && tool_name != "Attach";
+        let searches = matches!(tool_name.as_str(), "Glob" | "Grep");
+        let owner_rows = match workspace.as_deref().filter(|_| stamp.is_owner()) {
+            Some(ws) if !file_targets.is_empty() => self.owner_rows(ws, &stamp),
+            _ => crate::security::access::OwnerRows::default(),
+        };
+        let decide = |target: &std::path::Path, write: bool, reach: Option<&Reach>| {
+            let decision = crate::security::floor::check_path(
+                &stamp,
+                workspace.as_deref(),
+                target,
+                write,
+                reach,
+            );
+            let kept = workspace
+                .as_deref()
+                .filter(|_| decision == PathDecision::Allow)
+                .and_then(|ws| {
+                    let (ws, target) = (floor::resolve(ws), floor::resolve(target));
+                    let row = owner_rows.denial(&ws, &target, write)?;
+                    Some(crate::security::access::owner_refusal(
+                        owner_rows.cleared,
+                        &stamp.actor,
+                        &row.resource(),
+                        row.cell,
+                        &row.from,
+                    ))
+                });
+            kept.map_or(decision, PathDecision::Deny)
+        };
+        // What the owner approved this call for counts for all it opens.
+        let mut reach = reach;
+        for (target, write) in file_targets {
             if !stamp.is_owner()
                 && tool_name == "Glob"
                 && params["pattern"]
@@ -1251,7 +1390,7 @@ impl ToolDispatcher {
             }
             // A recursive search from above the runtime's state would read
             // it file by file; the per-path check below sees only the root.
-            if matches!(tool_name.as_str(), "Glob" | "Grep") {
+            if searches {
                 let data_dir = crate::common::paths::default_data_dir();
                 if let Some(reason) = crate::security::floor::search_root_refusal(
                     &stamp,
@@ -1264,68 +1403,72 @@ impl ToolDispatcher {
                     return Ok(Dispatched::refused(text, Outcome::FloorDenied));
                 }
             }
-            let mut decision = crate::security::floor::check_path(
-                &stamp,
-                workspace.as_deref(),
-                &target,
-                write,
-                reach.as_ref(),
-            );
-            // ADR-113: a visitor's search from a folder above what it
-            // reaches (the workspace itself, say) runs, but walks only its
-            // own folder and the listed paths under it, instead of being
-            // refused and leaving the model to guess where to look.
-            if matches!(tool_name.as_str(), "Glob" | "Grep")
-                && decision != crate::security::floor::PathDecision::Allow
-            {
-                if let (Some(reach), Some(ws)) = (reach.as_ref(), workspace.as_deref()) {
-                    let scope = reach.search_scope(
-                        &crate::security::floor::resolve(ws),
-                        &crate::security::floor::resolve(&target),
-                    );
-                    if !scope.is_empty() {
-                        if let Some(obj) = params.as_object_mut() {
-                            obj.insert(
-                                crate::tools::builtin::fs::VISITOR_SCOPE_PARAM.into(),
-                                serde_json::json!(scope
-                                    .iter()
-                                    .map(|p| p.to_string_lossy().into_owned())
-                                    .collect::<Vec<_>>()),
-                            );
-                        }
-                        decision = crate::security::floor::PathDecision::Allow;
-                    }
+            // What a search from here may see, when that is not all of it.
+            let scope = |reach: Option<&Reach>| -> Option<crate::tools::builtin::fs::Scope> {
+                let ws = floor::resolve(workspace.as_deref().filter(|_| searches)?);
+                let root = floor::resolve(&target);
+                if reach.is_some() && !root.starts_with(&ws) {
+                    return None;
                 }
-            }
-            listed_file_call =
-                reach.is_some() && decision == crate::security::floor::PathDecision::Allow;
+                let own = reach.and_then(|reach| reach.own_dir.as_ref());
+                let marks = path_rows::marks(
+                    reach.map_or(&owner_rows.rows, |reach| &reach.rule.paths),
+                    own.map(|own| ws.join(own)),
+                    &ws,
+                    &root,
+                    &|path| decide(path, false, reach) == PathDecision::Allow,
+                );
+                let open = marks.iter().filter(|(_, open)| *open).count();
+                (open > 0 && open < marks.len()).then_some(marks)
+            };
+            let mut decision = decide(&target, write, reach.as_ref());
             // ADR-113 D4, D10: a path the owner's file does not list is
             // refused or put to the owner; one they approved is checked
-            // again as if it were listed.
-            if let crate::security::floor::PathDecision::Unlisted { reason, grant } = &decision {
-                if let Some(refused) = self
-                    .unlisted(call, &stamp, &gated, reach.as_ref(), reason, grant)
-                    .await
-                {
-                    return Ok(refused);
+            // again as if it were listed. A search from a folder nothing
+            // lists, such as the workspace itself, goes on when it can see
+            // some of what is below.
+            if let PathDecision::Unlisted {
+                reason,
+                grant,
+                asks,
+            } = &decision
+            {
+                if *asks || scope(reach.as_ref()).is_none() {
+                    listed_file_call = false;
+                    let asks = *asks || reach.as_ref().is_some_and(|reach| reach.rule.ask_owner);
+                    if let Some(refused) = self
+                        .unlisted(call, &stamp, &gated, asks, reason, grant)
+                        .await
+                    {
+                        return Ok(refused);
+                    }
+                    reach = reach.map(|reach| reach.with_grant(grant));
+                    decision = decide(&target, write, reach.as_ref());
                 }
-                let granted = reach.as_ref().map(|reach| reach.with_grant(grant));
-                decision = crate::security::floor::check_path(
-                    &stamp,
-                    workspace.as_deref(),
-                    &target,
-                    write,
-                    granted.as_ref(),
-                );
+            }
+            // ADR-113, ADR-134 D6: a search walks only what the run
+            // reaches and the folders leading there, instead of being
+            // refused and leaving the model to guess where to look.
+            if let Some(scope) = scope(reach.as_ref()) {
+                if let Some(obj) = params.as_object_mut() {
+                    obj.insert(
+                        crate::tools::builtin::fs::SEARCH_SCOPE_PARAM.into(),
+                        serde_json::json!(scope),
+                    );
+                }
+                decision = PathDecision::Allow;
             }
             let asks_owner = reach.as_ref().is_none_or(|reach| reach.rule.ask_owner);
             match decision {
-                crate::security::floor::PathDecision::Unlisted { reason, .. } => {
+                PathDecision::Unlisted { reason, .. } | PathDecision::Deny(reason) => {
                     self.emit_floor_denial(call, &stamp, &reason).await;
                     let text = format!("Error: {reason}");
                     return Ok(Dispatched::refused(text, Outcome::FloorDenied));
                 }
-                crate::security::floor::PathDecision::Propose { relative } if !asks_owner => {
+                PathDecision::Propose {
+                    relative,
+                    by_row: false,
+                } if !asks_owner => {
                     let reason = format!(
                         "`{relative}` is protected: only the owner writes it, and changes to \
                          it are not taken from this conversation."
@@ -1334,7 +1477,7 @@ impl ToolDispatcher {
                     let text = format!("Error: {reason}");
                     return Ok(Dispatched::refused(text, Outcome::FloorDenied));
                 }
-                crate::security::floor::PathDecision::Allow => {
+                PathDecision::Allow => {
                     // ADR-113 D5: a conversation's own folder is capped.
                     if let Some(reason) = write
                         .then(|| {
@@ -1352,23 +1495,17 @@ impl ToolDispatcher {
                         return Ok(Dispatched::refused(text, Outcome::FloorDenied));
                     }
                 }
-                crate::security::floor::PathDecision::Deny(reason) => {
-                    self.emit_floor_denial(call, &stamp, &reason).await;
-                    let text = format!("Error: {reason}");
-                    return Ok(Dispatched::refused(text, Outcome::FloorDenied));
-                }
-                crate::security::floor::PathDecision::Propose { relative } => {
-                    let workspace = workspace.expect("a proposal needs a workspace");
+                PathDecision::Propose { relative, .. } => {
+                    let workspace = workspace.as_deref().expect("a proposal needs a workspace");
                     let filed = crate::security::proposals::file(
-                        &workspace, &stamp, &relative, &tool_name, &params,
+                        workspace, &stamp, &relative, &tool_name, &params,
                     )
                     .await;
                     return Ok(match filed {
                         Ok(path) => {
                             let text = format!(
-                                "`{relative}` is protected: only the owner writes it. Your \
-                                 change was filed for the owner's review at {}; it is not \
-                                 applied.",
+                                "Only the owner writes `{relative}`. Your change was filed for \
+                                 the owner's review at {}; it is not applied.",
                                 path.display()
                             );
                             let json = serde_json::json!({
@@ -1461,11 +1598,15 @@ impl ToolDispatcher {
         // policy reviewer, which never sees the conversation behind it.
         let owner_decides = crate::security::judge::owner_decides(&stamp, &tool_name, &params);
         // ADR-134 D5: an explicit `allow` cell is the owner's standing
-        // decision; the reviewer does not look again.
+        // decision; the reviewer does not look again. The cell that decides
+        // the call must say so, and so must the row of an MCP server the
+        // call names, where there is one.
         let allowed_outright = reach.as_ref().is_some_and(|reach| {
-            resources
+            let mut cells = resources
                 .iter()
-                .any(|(resource, _)| reach.rule.unreviewed.iter().any(|r| r == resource))
+                .map(|(resource, kind)| reach.rule.call_cell(resource, kind.as_deref()));
+            cells.next().flatten() == Some(Cell::Allow)
+                && cells.flatten().all(|cell| cell == Cell::Allow)
         });
         // ADR-133 D9: a note to the peko's own owner is how a visitor's
         // request reaches the one who decides it. The owner reads it
@@ -1595,9 +1736,16 @@ impl ToolDispatcher {
                 .await
         };
 
-        // 6. Cancel wins over a natural completion.
-        let cancelled = cancel_fired.load(Ordering::SeqCst)
-            || call.abort_signal.as_ref().is_some_and(|rx| *rx.borrow());
+        // 6. A call that finished keeps its result though the run was
+        //    stopped meanwhile. One that did not finish, or whose tool
+        //    reports what became of its effects, answers with the notice.
+        //    A receipt for work in the background stands as it is.
+        let in_background = result
+            .as_ref()
+            .is_ok_and(|json| json["task_id"].is_string() && json["status"] == "running");
+        let cancelled = !in_background
+            && (cancel_fired.load(Ordering::SeqCst)
+                || call.abort_signal.as_ref().is_some_and(|rx| *rx.borrow()));
         if cancelled {
             let stashed = notice_slot.lock().await.take();
             let notice = match stashed {
@@ -1607,15 +1755,20 @@ impl ToolDispatcher {
                 // report still reaches the agent.
                 None => notice_tool.on_interrupt("", &notice_ctx).await,
             };
-            let text = notice.to_tool_result_text();
-            return Ok(Dispatched {
-                json: Value::String(text.clone()),
-                text,
-                success: true,
-                outcome: Outcome::Cancelled,
-            });
+            if result.is_err() || notice.reports_effects() {
+                let text = notice.to_tool_result_text();
+                return Ok(Dispatched {
+                    json: Value::String(text.clone()),
+                    text,
+                    success: true,
+                    outcome: Outcome::Cancelled,
+                });
+            }
         }
         let (mut text, json, success) = settle(&tool_name, &metadata.source, &result);
+        if cancelled {
+            text = format!("[The run was stopped, but this call had finished.]\n{text}");
+        }
         // ADR-145 D5: once a run used another computer, each result of
         // the tools that follow it says where it ran.
         if let Some(note) =
@@ -1623,12 +1776,13 @@ impl ToolDispatcher {
         {
             text = format!("{note}\n{text}");
         }
-        let outcome =
-            if call.background_progress.is_none() && ledger::detached_task_id(&json).is_some() {
-                Outcome::Detached
-            } else {
-                outcome_of(success, &json)
-            };
+        let outcome = if cancelled {
+            Outcome::Cancelled
+        } else if call.background_progress.is_none() && ledger::detached_task_id(&json).is_some() {
+            Outcome::Detached
+        } else {
+            outcome_of(success, &json)
+        };
         Ok(Dispatched {
             text,
             json,
@@ -1656,6 +1810,7 @@ impl ToolDispatcher {
         params: &Value,
     ) -> MemoryScreen {
         use crate::security::memory_gate::{self, SourceClass, HOT_CONVENTIONS};
+        use crate::tools::builtin::fs::{edit, write};
         let workspace = crate::security::floor::resolve(workspace);
         let target = crate::security::floor::resolve(target);
         let Some(hot) = crate::security::floor::protected_relative(&workspace, &target)
@@ -1665,26 +1820,60 @@ impl ToolDispatcher {
         };
         let hot = hot.as_str();
         let memory_file = memory_gate::is_memory_file(hot);
-        let existing = tokio::fs::read_to_string(&target).await.unwrap_or_default();
+        let read = tokio::fs::read_to_string(&target).await;
         // The file as the call would leave it, so an entry is judged
-        // whole even when an edit touches one of its lines. An edit the
-        // tool will refuse is screened on its replacement text alone.
-        let candidate = match tool_name {
-            "Write" => params["content"].as_str().map(str::to_string),
-            "Edit" => params["new_string"].as_str().map(|new| {
-                memory_gate::apply_edit(
-                    &existing,
-                    params["old_string"].as_str().unwrap_or_default(),
-                    new,
-                    params["replace_all"].as_bool().unwrap_or(false),
-                )
-                .unwrap_or_else(|| new.to_string())
-            }),
-            _ => None,
+        // whole even when an edit touches one of its lines.
+        let candidate = match (tool_name, &params["content"], &params["new_string"]) {
+            ("Write", Value::String(content), _) => {
+                let encoding = params["encoding"].as_str().unwrap_or_default();
+                let written = write::decode(content, encoding).map_or_else(
+                    |_| content.clone(),
+                    |bytes| String::from_utf8_lossy(&bytes).into_owned(),
+                );
+                match &read {
+                    Ok(existing) if params["mode"] == "append" => {
+                        let joins = !existing.is_empty()
+                            && !existing.ends_with('\n')
+                            && written.lines().next().is_some_and(|l| !l.trim().is_empty());
+                        if joins && !memory_file {
+                            let text = format!(
+                                "Nothing was written: `{hot}` does not end in a line break, so \
+                                 this would join its last entry. Start `content` with a line \
+                                 break."
+                            );
+                            return MemoryScreen::Done(Dispatched::refused(text, Outcome::Error));
+                        }
+                        format!("{existing}{written}")
+                    }
+                    _ => written,
+                }
+            }
+            ("Edit", _, Value::String(new)) => {
+                let edited = match &read {
+                    Ok(existing) => edit::apply_edit(
+                        existing,
+                        params["old_string"].as_str().unwrap_or_default(),
+                        new,
+                        params["replace_all"].as_bool().unwrap_or(false),
+                        &target,
+                    ),
+                    Err(e) => Err(anyhow::anyhow!(
+                        "Failed to read file: {}: {e}",
+                        target.display()
+                    )),
+                };
+                match edited {
+                    Ok((text, _)) => text,
+                    // Nothing to judge: the edit changes nothing.
+                    Err(e) => {
+                        let text = format!("Error: {e:#}");
+                        return MemoryScreen::Done(Dispatched::refused(text, Outcome::Error));
+                    }
+                }
+            }
+            _ => return MemoryScreen::Pass,
         };
-        let Some(candidate) = candidate else {
-            return MemoryScreen::Pass;
-        };
+        let existing = read.unwrap_or_default();
         // A memory file is one entry: what it says, sourced by its
         // frontmatter (ADR-129 D4).
         let (existing, candidate) = if memory_file {
@@ -1954,6 +2143,54 @@ impl ToolDispatcher {
     }
 }
 
+/// A refusal of what this conversation cannot ask the owner for.
+fn not_sent(reason: &str) -> String {
+    let reason = reason.trim_end_matches('.');
+    format!("{reason}. This conversation's requests are not sent to the owner.")
+}
+
+/// What stops a visitor's call by a row of the owner's rules.
+enum RowStop {
+    /// It is denied.
+    Denied(String),
+    /// The owner decides each such call.
+    Asks {
+        reason: String,
+        grant: crate::security::access::Grant,
+    },
+}
+
+/// The row that stops a visitor's call, if one does (ADR-134 D4). A denied
+/// call is not worth the owner's yes for what else it uses.
+fn row_stop(
+    stamp: &peko_tools_core::ActingFor,
+    reach: &crate::security::access::Reach,
+    resources: &[(String, Option<String>)],
+) -> Option<RowStop> {
+    let who = crate::security::floor::shown_actor(&stamp.actor);
+    let row = |says: &dyn Fn(Cell) -> bool| {
+        resources
+            .iter()
+            .find(|(resource, kind)| {
+                reach
+                    .rule
+                    .call_cell(resource, kind.as_deref())
+                    .is_some_and(says)
+            })
+            .map(|(resource, _)| resource)
+    };
+    if let Some(resource) = row(&|cell| matches!(cell, Cell::Deny | Cell::Propose)) {
+        return Some(RowStop::Denied(format!(
+            "`{resource}` is not available while acting for {who}: the owner's ACCESS.toml \
+             denies it."
+        )));
+    }
+    row(&|cell| cell == Cell::Ask).map(|resource| RowStop::Asks {
+        reason: format!("`{resource}` needs the owner's yes for {who}"),
+        grant: crate::security::access::Grant::of(resource),
+    })
+}
+
 /// What [`ToolDispatcher::execute_inner`] settled on.
 impl ToolDispatcher {
     /// ADR-143 D12: when an owner run's write changed a hook, add what
@@ -1968,12 +2205,7 @@ impl ToolDispatcher {
             return;
         };
         let workspace = std::path::Path::new(workspace);
-        let path = std::path::Path::new(path);
-        let full = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            workspace.join(path)
-        };
+        let full = workspace.join(crate::tools::builtin::paths::expand_tilde(path));
         let Some(report) = crate::principal::turn_hooks::written(
             workspace,
             &full,
@@ -2041,6 +2273,60 @@ struct Described {
     params_digest: String,
 }
 
+/// Who makes `call`, for a tool that reads its arguments before it runs.
+fn caller_ctx(call: &ToolCallSpec) -> peko_tools_core::ToolContext {
+    let mut ctx = peko_tools_core::ToolContext::for_hook_run("", "", &call.tool_name)
+        .with_session_id(call.session_id.clone().unwrap_or_default());
+    ctx.acting_for = call.acting_for.clone();
+    match call.principal_id.as_deref().filter(|id| !id.is_empty()) {
+        Some(id) => ctx.with_principal_id(id),
+        None => ctx,
+    }
+}
+
+/// Why `params` do not fit the tool's declared JSON Schema, if they do not.
+/// A built-in that declares fields takes no others, whether or not its
+/// schema says so; an MCP server's schema is taken as written.
+fn args_refusal(
+    call: &ToolCallSpec,
+    params: &Value,
+    metadata: &crate::tools::metadata::ToolMetadata,
+) -> Option<String> {
+    let mut schema = std::borrow::Cow::Borrowed(&metadata.parameters);
+    let mut params = std::borrow::Cow::Borrowed(params);
+    if metadata.source == crate::tools::metadata::ToolSource::BuiltIn {
+        // Workflow depth is injected by the trusted IPC run-token path, a
+        // Page snapshot digest by the gate when it files a request
+        // (ADR-162), so only an approved replay may carry one, and a
+        // search's scope by the dispatcher, which drops any other. None is
+        // part of the public schema: validate only the public args.
+        let injected = match call.tool_name.as_str() {
+            crate::tools::builtin::WORKFLOW_TOOL_NAME => Some("_workflow_depth"),
+            "Page"
+                if call.acting_for.as_ref().is_some_and(|stamp| {
+                    matches!(stamp.origin, peko_tools_core::Origin::Approval { .. })
+                }) =>
+            {
+                Some(crate::tools::builtin::page::DIGEST_PARAM)
+            }
+            "Glob" | "Grep" => Some(crate::tools::builtin::fs::SEARCH_SCOPE_PARAM),
+            _ => None,
+        };
+        if let Some(key) = injected.filter(|key| params.get(key).is_some()) {
+            if let Some(object) = params.to_mut().as_object_mut() {
+                object.remove(key);
+            }
+        }
+        let declares = schema["properties"]
+            .as_object()
+            .is_some_and(|f| !f.is_empty());
+        if declares && schema.get("additionalProperties").is_none() {
+            schema.to_mut()["additionalProperties"] = Value::Bool(false);
+        }
+    }
+    AsyncExecutionRouter::validate_tool_args(&schema, &params, &call.tool_name).err()
+}
+
 /// The agent-facing `(text, json, success)` for a tool's raw result.
 fn settle(
     tool_name: &str,
@@ -2049,9 +2335,13 @@ fn settle(
 ) -> (String, Value, bool) {
     match result {
         Ok(value) => {
+            let builtin = *source == crate::tools::metadata::ToolSource::BuiltIn;
             let text = match value {
                 Value::String(s) => s.clone(),
-                other => other.to_string(),
+                other => builtin
+                    .then(|| crate::tools::model_text::model_text(tool_name, other))
+                    .flatten()
+                    .unwrap_or_else(|| other.to_string()),
             };
             // Agent admission refusals retain their structured envelope,
             // but are failures for audit, async dispatch and cron history.
@@ -2255,8 +2545,7 @@ fn awaiting_owner(filed: anyhow::Result<String>, reason: &str) -> Dispatched {
 fn role_note_refusal(workspace: &std::path::Path, target: &std::path::Path) -> Option<String> {
     let workspace = crate::security::floor::resolve(workspace);
     let target = crate::security::floor::resolve(target);
-    let relative = target.strip_prefix(&workspace).ok()?;
-    let relative = relative.to_string_lossy().replace('\\', "/");
+    let relative = crate::security::floor::protected_relative(&workspace, &target)?;
     crate::security::memory_gate::is_role_note(&relative).then(|| {
         format!(
             "`{relative}` was not written: a scheduled turn does not write role notes, since \
@@ -2264,14 +2553,15 @@ fn role_note_refusal(workspace: &std::path::Path, target: &std::path::Path) -> O
              you learned about one person in their conversation's `NOTES.md` (its folder is \
              `ACCESS.toml` `own`, `contacts/<channel id>/` by default), which only that \
              conversation sees, or in `kb/people/`, which visitors are not shown. A change \
-             to how a role works is your owner's to make: file it in `kb/inbox/`."
+             to how a role works is your owner's to make: tell them what you would change and \
+             why (`ChannelSend`), or note it in `kb/dreams/`."
         )
     })
 }
 
 /// Why a write to `target` would overfill the conversation's own folder
-/// (ADR-113 D5), if it would. Counts what the call adds: a `Write`'s
-/// content or an `Edit`'s replacement.
+/// (ADR-113 D5), if it would. Counts what the folder would hold after the
+/// call, so a write that makes it smaller always fits.
 fn own_folder_overflow(
     reach: Option<&crate::security::access::Reach>,
     workspace: Option<&std::path::Path>,
@@ -2281,22 +2571,81 @@ fn own_folder_overflow(
     let (reach, workspace) = (reach?, workspace?);
     let workspace = crate::security::floor::resolve(workspace);
     let own = crate::security::access::own_path(&workspace, reach)?;
-    if !crate::security::floor::resolve(target).starts_with(&own) {
+    let target = crate::security::floor::resolve(target);
+    if !target.starts_with(&own) {
         return None;
     }
-    let adding = ["content", "new_string"]
-        .iter()
-        .filter_map(|key| params.get(*key).and_then(Value::as_str))
-        .map(|text| text.len() as u64)
-        .sum::<u64>();
+    let text = |key: &str| params[key].as_str().unwrap_or_default();
+    let existing = std::fs::metadata(&target).map_or(0, |meta| meta.len());
+    let (removed, added) = if params["new_string"].is_string() {
+        // An edit the tool will refuse changes nothing.
+        let (edited, _) = crate::tools::builtin::fs::edit::apply_edit(
+            &std::fs::read_to_string(&target).ok()?,
+            text("old_string"),
+            text("new_string"),
+            params["replace_all"].as_bool().unwrap_or(false),
+            &target,
+        )
+        .ok()?;
+        (existing, edited.len() as u64)
+    } else {
+        let content = text("content");
+        let added = if text("encoding") == "base64" {
+            // Four characters hold three bytes, less one for each `=`.
+            let padding = content.bytes().rev().take_while(|b| *b == b'=').count();
+            (content.len() / 4 * 3).saturating_sub(padding)
+        } else {
+            content.len()
+        };
+        (
+            if text("mode") == "append" {
+                0
+            } else {
+                existing
+            },
+            added as u64,
+        )
+    };
     let held = crate::security::access::dir_size(&own);
+    let after = held.saturating_sub(removed).saturating_add(added);
     let cap = reach.rule.own_max_bytes;
-    (held.saturating_add(adding) > cap).then(|| {
+    (after > cap && after > held).then(|| {
         format!(
-            "this conversation's folder holds {held} bytes and may hold {cap}; this write \
-             adds {adding}. It fits once something there is shortened or removed."
+            "this conversation's folder holds {held} bytes and may hold {cap}; after this \
+             write it would hold {after}. It fits once something there is shortened."
         )
     })
+}
+
+/// The abort channel of one call, and the sender its background task gets.
+/// The tool is stopped when its run is aborted or its task is cancelled; the
+/// run ending on its own stops nothing. The body of a background task has
+/// its task's channel already.
+fn call_abort_channel(
+    call: &ToolCallSpec,
+) -> (
+    Option<tokio::sync::watch::Receiver<bool>>,
+    Option<tokio::sync::watch::Sender<bool>>,
+) {
+    if call.background_progress.is_some() {
+        return (call.abort_signal.clone(), None);
+    }
+    let aborted = call.abort_signal.as_ref().is_some_and(|rx| *rx.borrow());
+    let (tx, rx) = tokio::sync::watch::channel(aborted);
+    if let Some(mut run) = call.abort_signal.clone() {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                aborted = async { run.wait_for(|aborted| *aborted).await.is_ok() } => {
+                    if aborted {
+                        let _ = tx.send(true);
+                    }
+                }
+                () = tx.closed() => {}
+            }
+        });
+    }
+    (Some(rx), Some(tx))
 }
 
 /// Inject the caller's workspace into filesystem-tool params.
@@ -2304,42 +2653,37 @@ fn apply_workspace_injection(params: &mut Value, tool_name: &str, workspace: Opt
     let Some(obj) = params.as_object_mut() else {
         return;
     };
-    // Inject agent workspace into tool parameters for filesystem tools.
-    if let Some(ws) = workspace.filter(|w| !w.is_empty()) {
-        match tool_name {
-            "Glob" => {
-                if !obj.contains_key("path") {
-                    obj.insert("path".to_string(), Value::String(ws.to_string()));
-                }
-            }
-            "Grep" => {
-                if !obj.contains_key("path") {
-                    obj.insert("path".to_string(), Value::String(ws.to_string()));
-                }
-            }
-            "Bash" => {
-                if !obj.contains_key("cwd") {
-                    obj.insert("cwd".to_string(), Value::String(ws.to_string()));
-                }
-            }
-            "Write" | "Edit" | "Read" => {
-                if let Some(path_str) = obj.get("file_path").and_then(|v| v.as_str()) {
-                    // `~/…` is the home directory, not a folder named `~`.
-                    let expanded = crate::tools::builtin::paths::expand_tilde(path_str);
-                    let resolved = if expanded.is_absolute() {
-                        expanded
-                    } else {
-                        std::path::PathBuf::from(ws).join(path_str)
-                    };
-                    obj.insert(
-                        "file_path".to_string(),
-                        Value::String(resolved.to_string_lossy().to_string()),
-                    );
-                }
-            }
-            _ => {}
+    let Some(ws) = workspace.filter(|w| !w.is_empty()) else {
+        return;
+    };
+    // `~/…` is the home directory, not a folder named `~`; `.` is the
+    // workspace itself.
+    let in_workspace = |raw: &str| {
+        let path = crate::tools::builtin::paths::expand_tilde(raw);
+        if path.is_absolute() {
+            return path;
         }
-    }
+        let ws = std::path::Path::new(ws);
+        match path.strip_prefix(".").unwrap_or(&path) {
+            here if here.as_os_str().is_empty() => ws.to_path_buf(),
+            below => ws.join(below),
+        }
+    };
+    let (key, default) = match tool_name {
+        "Glob" | "Grep" => ("path", Some(ws)),
+        "Bash" => ("cwd", Some(ws)),
+        "Read" | "Write" | "Edit" => ("file_path", None),
+        _ => return,
+    };
+    let resolved = match obj.get(key) {
+        Some(Value::String(raw)) => in_workspace(raw).to_string_lossy().into_owned(),
+        None => match default {
+            Some(ws) => ws.to_string(),
+            None => return,
+        },
+        Some(_) => return,
+    };
+    obj.insert(key.to_string(), Value::String(resolved));
 }
 
 #[cfg(test)]
@@ -2453,6 +2797,37 @@ mod tests {
         );
     }
 
+    /// An owner run's relative search path and working directory are the
+    /// peko's own folder too, `.` and `~` included.
+    #[test]
+    fn a_relative_search_path_or_cwd_is_the_workspaces() {
+        let home = crate::tools::builtin::paths::expand_tilde("~/kb");
+        for (tool, key) in [
+            ("Glob", "path"),
+            ("Grep", "path"),
+            ("Bash", "cwd"),
+            ("Read", "file_path"),
+        ] {
+            let ws = std::path::Path::new("/ws");
+            for (sent, resolved) in [
+                ("kb", ws.join("kb")),
+                ("./kb", ws.join("kb")),
+                (".", ws.to_path_buf()),
+                ("../other", ws.join("../other")),
+                ("~/kb", home.clone()),
+            ] {
+                let mut params = serde_json::json!({});
+                params[key] = sent.into();
+                apply_workspace_injection(&mut params, tool, Some("/ws"));
+                assert_eq!(
+                    params[key],
+                    resolved.to_string_lossy().as_ref(),
+                    "{tool} {sent}"
+                );
+            }
+        }
+    }
+
     #[tokio::test]
     async fn attributed_dispatch_audits_success_validation_unknown_and_panic_once() {
         let dir = tempfile::tempdir().unwrap();
@@ -2526,10 +2901,11 @@ mod tests {
     }
 
     /// Waits for the abort signal (or `ms`), then reports which happened.
-    /// Its interrupt notice records a preserved and a rolled-back effect.
     struct Interruptible {
         ignore_abort: bool,
         ms: u64,
+        /// Whether its interrupt notice reports effects of its own.
+        reports: bool,
     }
     #[async_trait::async_trait]
     impl Tool for Interruptible {
@@ -2554,14 +2930,16 @@ mod tests {
         }
         async fn on_interrupt(&self, id: &str, ctx: &ToolContext) -> ToolInterruptNotice {
             let mut notice = ToolInterruptNotice::soft_default(id, ctx.tool_name.as_str());
-            notice.preserved = vec!["wrote a.txt".into()];
-            notice.rolled_back = vec!["temp files".into()];
+            if self.reports {
+                notice.preserved = vec!["wrote a.txt".into()];
+                notice.rolled_back = vec!["temp files".into()];
+            }
             notice
         }
     }
 
     async fn dispatch_with_abort(
-        tool: Interruptible,
+        tool: impl Tool + 'static,
         abort_after: Option<std::time::Duration>,
     ) -> (
         (String, Value, bool),
@@ -2608,6 +2986,7 @@ mod tests {
         let tool = Interruptible {
             ignore_abort: false,
             ms: 10_000,
+            reports: true,
         };
         let ((text, value, success), events, elapsed) =
             dispatch_with_abort(tool, Some(std::time::Duration::from_millis(100))).await;
@@ -2624,19 +3003,92 @@ mod tests {
         assert_eq!(events[0].details["tool_name"], "Interruptible");
     }
 
-    /// Cancel wins: a tool that ignores the signal and completes still
-    /// yields the interrupt notice, not its natural result.
+    /// A call that finished while the run was being stopped keeps its
+    /// result: what it wrote or sent is done.
     #[tokio::test]
-    async fn cancel_wins_over_a_natural_completion() {
+    async fn a_call_that_finished_during_a_stop_keeps_its_result() {
         let tool = Interruptible {
             ignore_abort: true,
             ms: 300,
+            reports: false,
         };
-        let ((text, _, success), _, _) =
+        let ((text, value, success), events, _) =
             dispatch_with_abort(tool, Some(std::time::Duration::from_millis(50))).await;
         assert!(success);
-        assert!(text.contains("CANCELLED"), "{text}");
-        assert!(!text.contains("finished"), "{text}");
+        assert_eq!(
+            text,
+            "[The run was stopped, but this call had finished.]\nfinished"
+        );
+        assert_eq!(value, serde_json::json!("finished"));
+        assert_eq!(events[0].details["outcome"], "cancelled");
+    }
+
+    /// So does one through the trait's default execution path, which most
+    /// file tools take.
+    #[tokio::test]
+    async fn the_default_execution_path_keeps_a_finished_calls_result() {
+        struct Slow;
+        #[async_trait::async_trait]
+        impl Tool for Slow {
+            fn name(&self) -> &str {
+                "Slow"
+            }
+            fn description(&self) -> String {
+                "slow".into()
+            }
+            async fn execute(&self, _: Value) -> Result<Value> {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                Ok(serde_json::json!("written"))
+            }
+        }
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let ctx = ToolContext::default_for_tool("Slow").with_abort_signal(rx);
+        let params = serde_json::json!({});
+        let (result, ()) = tokio::join!(Slow.execute_with_context(params, &ctx), async {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            tx.send(true).unwrap();
+        });
+        assert_eq!(result.unwrap(), "written");
+    }
+
+    /// A receipt for work that goes on in the background is not a finished
+    /// call: it reaches the model as it is, and one from the router is
+    /// recorded as detached.
+    #[tokio::test]
+    async fn a_receipt_returned_during_a_stop_stands_as_it_is() {
+        struct Receipt(Value);
+        #[async_trait::async_trait]
+        impl Tool for Receipt {
+            fn name(&self) -> &str {
+                "Interruptible"
+            }
+            fn description(&self) -> String {
+                "receipt".into()
+            }
+            async fn execute(&self, _: Value) -> Result<Value> {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                Ok(self.0.clone())
+            }
+            async fn on_interrupt(&self, id: &str, ctx: &ToolContext) -> ToolInterruptNotice {
+                let mut notice = ToolInterruptNotice::soft_default(id, ctx.tool_name.as_str());
+                notice.preserved = vec!["wrote a.txt".into()];
+                notice
+            }
+        }
+        let started = serde_json::json!({"task_id": "Bash:1", "status": "running"});
+        let routed = serde_json::json!({"_async_status": "queued", "reason": "message",
+                                        "task_id": "X:1", "status": "running"});
+        for (receipt, outcome) in [(started, "ok"), (routed, "detached")] {
+            let ((text, value, success), events, _) = dispatch_with_abort(
+                Receipt(receipt.clone()),
+                Some(std::time::Duration::from_millis(50)),
+            )
+            .await;
+            assert!(success);
+            assert_eq!(value, receipt);
+            assert!(!text.contains("finished"), "{text}");
+            assert_eq!(events[0].details["outcome"], outcome, "{text}");
+        }
     }
 
     /// A call aborted before it starts is reported as cancelled.
@@ -2645,6 +3097,7 @@ mod tests {
         let tool = Interruptible {
             ignore_abort: false,
             ms: 10_000,
+            reports: true,
         };
         let ((text, _, success), _, elapsed) =
             dispatch_with_abort(tool, Some(std::time::Duration::ZERO)).await;
@@ -2659,6 +3112,7 @@ mod tests {
         let tool = Interruptible {
             ignore_abort: false,
             ms: 20,
+            reports: true,
         };
         let ((text, value, success), _, _) = dispatch_with_abort(tool, None).await;
         assert!(success);

@@ -236,6 +236,8 @@
     "addPerson": "Give someone their own rules…",
     "removePerson": "Use Everyone's rules",
     "noOneYet": "No one else has talked with {{name}} yet.",
+    "cleared": "You gave these people your own access: {{people}}. Ask {{name}} to change that.",
+    "unshown": "These people also have rules that this page doesn't show: {{people}}. Ask {{name}} about them.",
     "own": "Each conversation also keeps its own notes, which only that conversation reaches.",
     "saved": "Saved",
     "discard": "Discard changes"

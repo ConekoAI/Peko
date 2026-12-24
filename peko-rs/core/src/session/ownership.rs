@@ -199,56 +199,44 @@ pub fn descendants_of(target: &str, metas: &[SessionMetadata]) -> Vec<String> {
 
 // ─── Guard refusals ────────────────────────────────────────────────
 //
-// Every refusal names the offending session id, the reason, and an
-// actionable hint so the calling LLM can self-correct.
+// Each names the session by the path the model addresses it with
+// (`peko_session::path::compute_path`), never by its id.
 
-/// `delete` / `archive` / `rename` on the caller's own live session.
-pub fn err_self_mutation(target: &str) -> anyhow::Error {
+/// A change to the caller's own live session.
+pub fn err_self_mutation(path: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "cannot modify session '{target}': it is the session you are currently running in. \
-         The engine compacts and pages it automatically; to manage a different session, \
-         pass its session_id from `session list`."
+        "'{path}' is the session you are running in; it cannot be moved, removed or changed \
+         from here."
     )
 }
 
-/// `delete` on an ancestor of the caller's current session.
-pub fn err_delete_ancestor(target: &str) -> anyhow::Error {
-    anyhow::anyhow!(
-        "cannot delete session '{target}': it is an ancestor of the session you are running in"
-    )
+/// Removing an ancestor of the caller's current session.
+pub fn err_delete_ancestor(path: &str) -> anyhow::Error {
+    anyhow::anyhow!("'{path}' is above the session you are running in; it cannot be removed.")
 }
 
-/// `move` on an ancestor of the caller's current session.
-pub fn err_move_ancestor(target: &str) -> anyhow::Error {
-    anyhow::anyhow!(
-        "cannot move session '{target}': it is an ancestor of the session you are running in"
-    )
+/// Moving an ancestor of the caller's current session.
+pub fn err_move_ancestor(path: &str) -> anyhow::Error {
+    anyhow::anyhow!("'{path}' is above the session you are running in; it cannot be moved.")
 }
 
 /// `move` that would create a parent↔child cycle (`new_parent` is the
 /// target itself or one of its descendants). Cycles silently truncate
 /// ancestry walks, so they are refused at move time.
-pub fn err_move_cycle(target: &str, new_parent: &str) -> anyhow::Error {
+pub fn err_move_cycle(path: &str, new_parent: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "cannot move session '{target}' under '{new_parent}': the destination is the session \
-         itself or one of its descendants — the move would create a cycle"
+        "'{path}' cannot move under '{new_parent}', which is that session itself or one below it."
     )
 }
 
-/// `delete` / `archive` / `move` on the principal's live `root:*` session.
-pub fn err_live_base_managed(target: &str) -> anyhow::Error {
-    anyhow::anyhow!(
-        "session '{target}' is the peko's root session: it is continuous and managed by \
-         the engine — you cannot delete, archive, or move it. To manage a different session, \
-         pass its session_id from `session list`."
-    )
+/// Moving or removing the principal's trunk session.
+pub fn err_live_base_managed(path: &str) -> anyhow::Error {
+    anyhow::anyhow!("'{path}' is your root session; it cannot be moved or removed.")
 }
 
 /// A structural operation while a run is in flight for the session.
-pub fn err_run_active(target: &str) -> anyhow::Error {
-    anyhow::anyhow!(
-        "session '{target}' has an active run in flight — retry after the run completes"
-    )
+pub fn err_run_active(path: &str) -> anyhow::Error {
+    anyhow::anyhow!("session '{path}' has an active run in flight — retry after the run completes")
 }
 
 /// `true` when `err` (or anything in its `anyhow` chain) is an
@@ -271,50 +259,50 @@ pub fn is_run_active_message(text: &str) -> bool {
     text.contains("has an active run in flight")
 }
 
-/// Non-recursive `delete` on a session that has descendants.
-pub fn err_descendants_exist(target: &str, descendants: &[String]) -> anyhow::Error {
+/// Non-recursive removal of a session that has others below it.
+pub fn err_descendants_exist(path: &str, descendants: &[String]) -> anyhow::Error {
     anyhow::anyhow!(
-        "session '{target}' has descendants [{}] — pass recursive:true to delete the whole subtree",
+        "'{path}' has sessions below it: {}. `recursive: true` removes them all.",
         descendants.join(", ")
     )
 }
 
-/// `Agent` with `action = "resume"` targeting a non-spawn session
-/// (branch or live root).
-pub fn err_resume_not_spawned(target: &str) -> anyhow::Error {
+/// `Agent` `resume` on a session no Agent call started.
+pub fn err_resume_not_spawned(path: &str) -> anyhow::Error {
+    anyhow::anyhow!("'{path}' was not started with Agent, so it cannot be resumed.")
+}
+
+/// `Agent` `resume` on the caller's own session or one of its ancestors
+/// (would re-enter the caller's own run).
+pub fn err_resume_into_own_run(path: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "cannot re-attach to session '{target}': only spawned subagent sessions (kind \
-         'spawned') can be re-attached with Agent's action \"resume\" — branches and live \
-         root sessions are refused"
+        "'{path}' is the session you are running in or one above it, so it cannot be resumed \
+         from here."
     )
 }
 
-/// `Agent` with `action = "resume"` targeting the caller's own session
-/// or one of its ancestors (would re-enter the caller's own run).
-pub fn err_resume_into_own_run(target: &str) -> anyhow::Error {
+/// `Agent` `compact` on the caller's own session or one of its ancestors.
+pub fn err_compact_ancestor(path: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "cannot re-attach to session '{target}': it is the session you are running in or one \
-         of its ancestors — pick a spawned session from the session tool's list instead"
+        "'{path}' is the session you are running in or one above it; it compacts on its own \
+         when it needs to."
     )
 }
 
-/// `compact` targeting the caller's own session or one of its
-/// ancestors (the engine compacts those automatically when needed).
-pub fn err_compact_ancestor(target: &str) -> anyhow::Error {
+/// `Agent` `branch` onto the caller's own session or one of its ancestors.
+pub fn err_overwrite_ancestor(path: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "cannot compact session '{target}': it is the session you are running in or an \
-         ancestor — the engine compacts it automatically when needed"
+        "'{path}' is the session you are running in or one above it; a branch cannot replace \
+         it. Use another `path`."
     )
 }
 
-/// Caller's own session metadata is missing from the index (dangling).
-/// Privilege grant is refused rather than silently promoting to base —
-/// the caller cannot prove they belong to any subtree, so the safe
-/// default is to deny.
-pub fn err_dangling(cur: &str) -> anyhow::Error {
+/// The caller's own session is missing from the store, so nothing shows
+/// what it may manage.
+pub fn err_dangling() -> anyhow::Error {
     anyhow::anyhow!(
-        "cannot act on sessions: your current session '{cur}' has no entry in the session \
-         store — refusing until it is recovered or re-attached"
+        "The session you are running in is missing from the session store, so no session can \
+         be managed from it."
     )
 }
 
@@ -505,7 +493,8 @@ mod tests {
             err_run_active("s"),
             err_compact_ancestor("s"),
             err_descendants_exist("s", &["d1".to_string()]),
-            err_dangling("c"),
+            err_overwrite_ancestor("s"),
+            err_dangling(),
         ] {
             let msg = err.to_string();
             assert!(msg.len() > 20, "refusal too terse: {msg}");

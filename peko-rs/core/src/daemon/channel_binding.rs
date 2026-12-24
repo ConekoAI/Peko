@@ -105,7 +105,7 @@ use peko_session::SteeringMessage;
 use peko_subject::{ActorRef, PrincipalId};
 
 use crate::daemon::state::StreamingRunHandle;
-use crate::principal::child_turns::PeerChildTurns;
+use crate::principal::child_turns::{final_text_posted, with_final_text_posted, PeerChildTurns};
 use crate::principal::group_wakes::{
     compiled_message, HeldPost, Room, WakeBook, PEKO_STARTED_NOTE, UNPOSTED_REMINDER,
 };
@@ -183,7 +183,7 @@ pub(crate) trait BoundTurnDriver: Send + Sync + 'static {
     async fn stamp_for(
         &self,
         session_id: &str,
-        author: &ActorRef,
+        author: Option<&ActorRef>,
     ) -> Option<peko_tools_core::ActingFor> {
         let _ = (session_id, author);
         None
@@ -343,7 +343,7 @@ impl ResponderInner {
                 if crate::computer::paused_session().as_deref() == Some(session_id.as_str())
                     && self
                         .driver
-                        .stamp_for(&session_id, author)
+                        .stamp_for(&session_id, Some(author))
                         .await
                         .is_some_and(|s| s.is_owner())
                 {
@@ -380,7 +380,7 @@ impl ResponderInner {
             return false;
         }
         let running = self.driver.running_stamp(session_id).await;
-        let mine = self.driver.stamp_for(session_id, author).await;
+        let mine = self.driver.stamp_for(session_id, Some(author)).await;
         let steer = matches!((&running, &mine), (Some(r), Some(m)) if same_standing(r, m));
         let (message, pushed) = if steer {
             (
@@ -502,57 +502,84 @@ impl ResponderInner {
         reply: &str,
         author: Option<&ActorRef>,
     ) {
-        // Only group channels get a responder (`select_responder`).
-        let Some(reply) = crate::principal::quiet_reply::postable(reply, true) else {
-            debug!(
-                channel = %self.channel,
-                session = %session_id,
-                "channel binding: turn produced no reply; posting nothing"
-            );
-            return;
-        };
         // Phase 12a: the reply is threaded onto the triggering
         // event so `response_trigger`'s root-post-only rule
         // never reacts to it — here (self-author skip already
         // covers the local echo) and on every remote mirror the
-        // reply fans out to. `via` stamps the bound session's
-        // slug path (see the `ResponderInner::via` docs).
-        let mut msg = PostMsg::reply(event_id, reply);
-        msg.via = self.via.clone();
-        // ADR-134 D9: whom the turn that wrote it acted for.
-        if let Some(author) = author {
-            if let Some(stamp) = self.driver.stamp_for(session_id, author).await {
-                msg = msg.acting_for(stamp.is_owner() && stamp.origin_actor.is_none());
-            }
-        }
-        if let Err(e) = self
-            .port
-            .post(&self.channel, &ActorRef::from(&self.principal), msg)
-            .await
-        {
-            warn!(
-                channel = %self.channel,
-                "channel binding: reply post failed: {e}"
-            );
-        }
+        // reply fans out to.
+        self.post_final(session_id, author, reply, |text| {
+            PostMsg::reply(event_id.clone(), text)
+        })
+        .await;
     }
 
     /// Post a successor turn's reply as a root post (its post's
     /// correlation was lost to steering).
-    async fn post_root(&self, reply: &str) {
-        let Some(reply) = crate::principal::quiet_reply::postable(reply, true) else {
-            return;
+    async fn post_root(&self, session_id: &str, reply: &str) {
+        self.post_final(session_id, None, reply, PostMsg::root)
+            .await;
+    }
+
+    /// Post a turn's final text with what the turn staged for it
+    /// (suggested replies, questions). A turn that asked questions and
+    /// said nothing else still asks: the post's text lists them.
+    async fn post_final(
+        &self,
+        session_id: &str,
+        author: Option<&ActorRef>,
+        reply: &str,
+        post: impl Fn(String) -> PostMsg,
+    ) {
+        let extras = crate::principal::reply_options::take(
+            self.port.as_ref(),
+            &self.channel,
+            &self.principal,
+        )
+        .await;
+        // Only group channels get a responder (`select_responder`).
+        let text = match (
+            crate::principal::quiet_reply::postable(reply, true),
+            extras.ask.as_ref(),
+        ) {
+            (Some(text), _) => text.to_string(),
+            (None, Some(ask)) => crate::principal::peer_dm::questions_text(ask),
+            (None, None) => {
+                debug!(
+                    channel = %self.channel,
+                    session = %session_id,
+                    "channel binding: turn produced no reply; posting nothing"
+                );
+                return;
+            }
         };
-        let mut msg = PostMsg::root(reply);
-        msg.via = self.via.clone();
-        if let Err(e) = self
-            .port
-            .post(&self.channel, &ActorRef::from(&self.principal), msg)
-            .await
-        {
+        // ADR-134 D9: whom the turn that wrote it acted for.
+        let stamp = self.driver.stamp_for(session_id, author).await;
+        // `via` stamps the bound session's slug path (see the
+        // `ResponderInner::via` docs).
+        let message = || {
+            let mut msg = post(text.clone());
+            msg.via = self.via.clone();
+            match &stamp {
+                Some(stamp) => msg.acting_for(stamp.writes_for_owner()),
+                None => msg,
+            }
+        };
+        let me = ActorRef::from(&self.principal);
+        let carries = extras != crate::principal::reply_options::ReplyExtras::default();
+        let msg = message().with_options(extras.options).with_ask(extras.ask);
+        let mut posted = self.port.post(&self.channel, &me, msg).await;
+        if let (Err(e), true) = (&posted, carries) {
             warn!(
                 channel = %self.channel,
-                "channel binding: successor-turn reply post failed: {e}"
+                "channel binding: reply options or questions refused ({e}); \
+                 posting the reply without them"
+            );
+            posted = self.port.post(&self.channel, &me, message()).await;
+        }
+        if let Err(e) = posted {
+            warn!(
+                channel = %self.channel,
+                "channel binding: reply post failed: {e}"
             );
         }
     }
@@ -673,7 +700,7 @@ impl ResponderInner {
                     .drive_turn(session_id, &envelope.content, None)
                     .await
                 {
-                    Ok(reply) => self.post_root(&reply).await,
+                    Ok(reply) => self.post_root(session_id, &reply).await,
                     Err(e) => warn!(
                         channel = %self.channel,
                         session = %session_id,
@@ -752,7 +779,7 @@ impl ResponderInner {
                 )
                 .await
             {
-                Ok(reply) => self.post_root(&reply).await,
+                Ok(reply) => self.post_root(session_id, &reply).await,
                 Err(e) => {
                     warn!(
                         channel = %self.channel,
@@ -774,6 +801,7 @@ impl ResponderInner {
     /// (ADR-128 D4): it posts it with `ChannelSend`, or says `NO_REPLY`.
     /// Whatever it answers, nothing is posted from here.
     async fn remind_unposted(&self, session_id: &str, author: Option<&ActorRef>, reply: &str) {
+        crate::principal::reply_options::clear(&self.channel, &self.principal);
         if crate::principal::quiet_reply::postable(reply, true).is_none() {
             return;
         }
@@ -783,11 +811,10 @@ impl ResponderInner {
             "channel binding: a turn another peko started wrote a reply and posted nothing; \
              asking once"
         );
-        if let Err(e) = self
+        let turn = self
             .driver
-            .drive_turn(session_id, UNPOSTED_REMINDER, author)
-            .await
-        {
+            .drive_turn(session_id, UNPOSTED_REMINDER, author);
+        if let Err(e) = with_final_text_posted(false, turn).await {
             debug!(
                 channel = %self.channel,
                 session = %session_id,
@@ -808,7 +835,8 @@ impl ResponderInner {
         loop {
             self.wait_for_no_run(&session_id).await;
             self.settle_leftovers(&session_id).await;
-            match self.driver.drive_turn(&session_id, &message, None).await {
+            let turn = self.driver.drive_turn(&session_id, &message, None);
+            match with_final_text_posted(false, turn).await {
                 Ok(reply) => {
                     self.remind_unposted(&session_id, None, &reply).await;
                     return;
@@ -1779,8 +1807,8 @@ impl BoundTurnDriver for PeerTurnDriver {
         let channel = self.turns.session_channel(session_id).await;
         let watched = self.turns.channel_port().zip(channel.as_ref());
         // ADR-161 D1: the same decision the post path makes.
-        let outcome = crate::principal::child_turns::with_final_text_posted(
-            replies_by_itself(author),
+        let outcome = with_final_text_posted(
+            final_text_posted() && replies_by_itself(author),
             self.turns.drive_conversation_turn(
                 watched,
                 session_id,
@@ -1827,13 +1855,16 @@ impl BoundTurnDriver for PeerTurnDriver {
     async fn stamp_for(
         &self,
         session_id: &str,
-        author: &ActorRef,
+        author: Option<&ActorRef>,
     ) -> Option<peko_tools_core::ActingFor> {
-        let driver = self.turns.driver(author, author).await;
+        let driver = match author {
+            Some(author) => Some(self.turns.driver(author, author).await),
+            None => None,
+        };
         let mut stamp = self
             .turns
             .root_stamp(
-                Some(&driver),
+                driver.as_ref(),
                 session_id,
                 peko_tools_core::Origin::Ingress { channel: None },
             )
@@ -3216,9 +3247,11 @@ mod tests {
         async fn stamp_for(
             &self,
             _session_id: &str,
-            author: &ActorRef,
+            author: Option<&ActorRef>,
         ) -> Option<peko_tools_core::ActingFor> {
-            Some(stub_stamp(&author.to_string()))
+            Some(stub_stamp(
+                &author.map_or_else(|| "conversation".into(), ToString::to_string),
+            ))
         }
     }
 
@@ -4578,7 +4611,7 @@ mod tests {
             .drive_turn(&sid("root:user:alice"), "hi", None)
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("spawn"), "{err}");
+        assert!(err.to_string().contains("cannot be resumed"), "{err}");
     }
 
     // -- restart semantics (Phase 0 cursors + anti-loop across ticks) -------
@@ -5470,5 +5503,96 @@ mod tests {
                 && input.ends_with("): hi"),
             "{input}"
         );
+    }
+
+    /// Questions and suggested replies a turn staged go out on its reply
+    /// in a group; a turn that only asked still posts, listing them.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_group_reply_carries_what_its_turn_staged() {
+        use crate::principal::reply_options;
+        for (reply, expected) in [("Which day?", "Which day?"), ("NO_REPLY", "Tue")] {
+            let driver = CollisionStubDriver::steady(reply);
+            let (responder, store, channel, me, _peer, _tmp) = peko_group(driver).await;
+            let alice = ActorRef::User("alice".into());
+            let line = store
+                .post(
+                    &channel,
+                    &alice,
+                    PostMsg::root(format!("{} book it", tag(&store, &me).await)),
+                )
+                .await
+                .unwrap();
+            let ask = peko_protocol::channel::Ask {
+                for_actor: None,
+                questions: vec![peko_protocol::channel::Question {
+                    text: "Which day?".into(),
+                    options: vec!["Tue".into(), "Thu".into()],
+                    multi: false,
+                }],
+            };
+            reply_options::stage_ask(store.as_ref(), &channel, &me, Some(ask.clone())).await;
+            let (_, event) = store
+                .peek_with_ids(&channel, &peko_channel::Checkpoint::default())
+                .await
+                .unwrap()
+                .pop()
+                .unwrap();
+            responder
+                .consider_response(respond_ctx(&me, &channel, &line, event))
+                .await
+                .unwrap();
+            let posted = || async {
+                store
+                    .peek(&channel, &peko_channel::Checkpoint::default())
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .find_map(|ev| match ev {
+                        ChannelEvent::Posted {
+                            text,
+                            ask: Some(ask),
+                            ..
+                        } => Some((text, ask)),
+                        _ => None,
+                    })
+            };
+            assert!(eventually(|| async { posted().await.is_some() }).await);
+            let (text, sent) = posted().await.unwrap();
+            assert!(text.contains(expected), "{text}");
+            assert_eq!(sent, ask);
+        }
+    }
+
+    /// A turn another peko's post started posts no reply, so what was
+    /// staged is dropped with it and rides no later reply.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_turn_that_posts_nothing_drops_what_was_staged() {
+        use crate::principal::reply_options;
+        let driver = CollisionStubDriver::steady("NO_REPLY");
+        let calls = Arc::clone(&driver.calls);
+        let (responder, store, channel, me, peer, _tmp) = peko_group(driver).await;
+        let line = store
+            .post(
+                &channel,
+                &peer,
+                PostMsg::root(format!("{} done?", tag(&store, &me).await)),
+            )
+            .await
+            .unwrap();
+        reply_options::stage(store.as_ref(), &channel, &me, vec!["A".into(), "B".into()]).await;
+        let (_, event) = store
+            .peek_with_ids(&channel, &peko_channel::Checkpoint::default())
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+        responder
+            .consider_response(respond_ctx(&me, &channel, &line, event))
+            .await
+            .unwrap();
+        assert!(eventually(|| async { calls.lock().unwrap().len() == 1 }).await);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let left = reply_options::take(store.as_ref(), &channel, &me).await;
+        assert_eq!(left, reply_options::ReplyExtras::default());
     }
 }

@@ -12,14 +12,16 @@
 //! into the task's live buffer. Poll with the Async family (output, status,
 //! stop, list). A blocking call stops at `timeout` (none by default); one
 //! still running after the framework's 10-minute wait detaches to the
-//! background and keeps running.
+//! background and keeps running. A call ends when its shell does: a process
+//! left behind with `&` runs on.
 
 use crate::tools::builtin::process::spawn_in_own_group;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 use tokio::process::Command;
 
 use crate::principal::secret_requests::SecretDesk;
@@ -46,16 +48,26 @@ const SHELL_DISPLAY: &str = "/bin/sh";
 #[cfg(windows)]
 const SHELL_DISPLAY: &str = "PowerShell";
 
-/// Platform name for display
+/// Platform name for display. The macOS tools take other flags than the GNU
+/// ones models know best.
 const OS_DISPLAY: &str = if cfg!(windows) {
     "Windows"
+} else if cfg!(target_os = "macos") {
+    "macOS, BSD tools: `sed -i ''`"
+} else if cfg!(target_os = "linux") {
+    "Linux"
 } else {
-    "Unix/Linux/macOS"
+    "Unix"
 };
 
 /// Default cap for stdout/stderr returned in a single blocking call.
 /// Per-call override via `BashArgs::max_output_bytes`.
 const DEFAULT_MAX_OUTPUT_BYTES: usize = 100_000;
+
+/// How long the output is still waited for once the command is over. It
+/// normally ends with the command; a process the command left running keeps
+/// it open for as long as that process lives.
+const OUTPUT_GRACE: Duration = Duration::from_millis(500);
 
 /// `Bash` tool arguments
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,16 +84,15 @@ pub struct BashArgs {
     /// When true, run the command in the background and return a task receipt
     #[serde(default)]
     pub run_in_background: bool,
-    /// Optional timeout in milliseconds for blocking execution.
-    /// Ignored when `run_in_background` is true (use the async control
-    /// family to cancel or monitor background tasks).
+    /// Optional time limit in milliseconds, wherever the command runs.
+    /// With `run_in_background` it is the background task's own limit.
     #[serde(default)]
     pub timeout: Option<u64>,
     /// Optional cap (in bytes) for stdout and stderr returned to the
-    /// caller. Applies independently to each stream. When the limit is
-    /// hit, the truncated stream is suffixed with `...(truncated)` and
-    /// `stdout_truncated` / `stderr_truncated` are set to `true` in the
-    /// response. Defaults to [`DEFAULT_MAX_OUTPUT_BYTES`]. Ignored for
+    /// caller. Applies independently to each stream, which keeps its end:
+    /// a cut one starts with `(truncated)...` and `stdout_truncated` /
+    /// `stderr_truncated` are set to `true` in the response. Defaults to
+    /// [`DEFAULT_MAX_OUTPUT_BYTES`]. Ignored for
     /// `run_in_background: true` (use `Async action output` with `tail_lines`
     /// to read slices of large outputs).
     #[serde(default)]
@@ -123,21 +134,6 @@ fn resolve_secrets(
     Ok(out)
 }
 
-/// `output` with the call's secret values taken out of `stdout` and
-/// `stderr` (ADR-116 D5).
-fn redact_output(mut output: serde_json::Value, secrets: &[(String, String)]) -> serde_json::Value {
-    if secrets.is_empty() {
-        return output;
-    }
-    for key in ["stdout", "stderr"] {
-        if let Some(text) = output.get(key).and_then(serde_json::Value::as_str) {
-            let redacted = crate::principal::secret_requests::redact(text, secrets);
-            output[key] = serde_json::Value::String(redacted);
-        }
-    }
-    output
-}
-
 /// `Bash` tool - Execute system shell commands
 pub struct BashTool {
     /// Workspace directory (default cwd)
@@ -176,68 +172,99 @@ impl BashTool {
             .or_else(|| self.workspace_dir.clone())
     }
 
-    /// Execute a shell command with an optional per-call timeout.
+    /// Run a command to its end.
     ///
-    /// `ctx` is observed for soft-interrupt: when the engine has plumbed
-    /// a `CancellationToken` (PR #128) into the tool layer via
-    /// `ToolDispatcher`'s `with_abort_signal` path, a cancel
-    /// during a long-running subprocess aborts the wait, drops the
-    /// `Command` future (which Tokio then uses to kill the child), and
-    /// returns `Err`. Without a context, the call is uninterruptible —
-    /// preserving the legacy CLI path that has no cancel token.
-    async fn execute_command_blocking(
+    /// `abort_rx` is observed for soft-interrupt: a cancel during a
+    /// long-running command kills it and returns `Err`. Without one the
+    /// call is uninterruptible.
+    ///
+    /// Each stream is read as it is printed and keeps its newest `cap`
+    /// bytes. With `progress` (the body of a background task) what is read
+    /// is mirrored there too, so `Async action output` on a running task
+    /// shows live output and a stopped task has something to deliver.
+    async fn run_command(
         command: &str,
         working_dir: Option<std::path::PathBuf>,
         timeout_ms: Option<u64>,
-        max_output_bytes: Option<usize>,
-        ctx: Option<&ToolContext>,
-        secrets: &[(String, String)],
+        cap: usize,
+        mut abort_rx: Option<tokio::sync::watch::Receiver<bool>>,
+        progress: Option<Arc<Mutex<String>>>,
+        secrets: Vec<(String, String)>,
     ) -> Result<serde_json::Value> {
+        const CANNOT_RUN: &str = "Failed to execute Bash command";
         let mut cmd = Command::new(SHELL);
         cmd.args(SHELL_ARGS).arg(command);
         cmd.envs(secrets.iter().map(|(k, v)| (k, v)));
-        cmd.stdout(std::process::Stdio::piped());
-        cmd.stderr(std::process::Stdio::piped());
         if let Some(dir) = working_dir {
             cmd.current_dir(dir);
         }
+        let (stdout, stdout_end) = std::io::pipe().context(CANNOT_RUN)?;
+        let (stderr, stderr_end) = std::io::pipe().context(CANNOT_RUN)?;
+        cmd.stdout(stdout_end).stderr(stderr_end);
 
-        // Build the abort-watcher future. When no context is supplied
-        // (or the context carries no abort receiver) the future is
-        // `pending` and the select behaves as a 2-way race.
-        let mut abort_rx = ctx.map(ToolContext::abort_signal);
+        // Timeout, abort, and a dropped call (executor shutdown) all drop
+        // `tree`, killing everything the command started.
+        let (mut child, tree) = spawn_in_own_group(&mut cmd).context(CANNOT_RUN)?;
+        // Only the command's own processes hold the writing ends now.
+        drop(cmd);
+        let secrets = Arc::new(secrets);
+        let stdout = StreamReader::start(stdout, cap, progress.clone(), Arc::clone(&secrets))?;
+        let stderr = StreamReader::start(stderr, cap, progress, Arc::clone(&secrets))?;
 
-        // Timeout, abort, and a dropped call (executor shutdown) all return
-        // early and drop `tree`, killing everything the command started.
-        let (child, tree) =
-            spawn_in_own_group(&mut cmd).context("Failed to execute Bash command")?;
-        let output_fut = child.wait_with_output();
-        tokio::pin!(output_fut);
-
-        let output = match timeout_ms {
-            Some(ms) if ms > 0 => {
-                let timeout_sleep = tokio::time::sleep(tokio::time::Duration::from_millis(ms));
-                tokio::pin!(timeout_sleep);
-                tokio::select! {
-                    res = &mut output_fut => res.context("Failed to execute Bash command")?,
-                    () = &mut timeout_sleep => {
-                        return Err(anyhow::anyhow!("Bash command timed out after {ms} ms"));
-                    }
-                    () = wait_for_abort(&mut abort_rx) => {
-                        return Err(anyhow::anyhow!("Bash command aborted"));
-                    }
+        let timeout = async {
+            match timeout_ms {
+                Some(ms) if ms > 0 => {
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                    ms
                 }
+                _ => std::future::pending().await,
             }
-            _ => tokio::select! {
-                res = &mut output_fut => res.context("Failed to execute Bash command")?,
-                () = wait_for_abort(&mut abort_rx) => {
-                    return Err(anyhow::anyhow!("Bash command aborted"));
-                }
-            },
         };
-        tree.disarm();
+        let ended = tokio::select! {
+            status = child.wait() => Ok(status.context(CANNOT_RUN)?),
+            ms = timeout => Err(ms),
+            () = wait_for_abort(&mut abort_rx) => {
+                return Err(anyhow::anyhow!("Bash command aborted"));
+            }
+        };
+        if ended.is_ok() {
+            tree.disarm();
+        } else {
+            drop(tree);
+            let _ = child.start_kill();
+        }
 
-        Self::format_output(&output, max_output_bytes).map(|out| redact_output(out, secrets))
+        let deadline = tokio::time::Instant::now() + OUTPUT_GRACE;
+        let redact = |(text, truncated): (String, bool)| {
+            let text = crate::principal::secret_requests::redact(&text, &secrets);
+            (text, truncated)
+        };
+        let (stdout, stdout_truncated) = redact(tail_text(&stdout.finish(deadline).await));
+        let (stderr, stderr_truncated) = redact(tail_text(&stderr.finish(deadline).await));
+        match ended {
+            Ok(status) => Ok(json!({
+                "exit_code": status.code().unwrap_or(-1),
+                "stdout": stdout,
+                "stderr": stderr,
+                "stdout_truncated": stdout_truncated,
+                "stderr_truncated": stderr_truncated,
+                "success": status.success(),
+            })),
+            Err(ms) => {
+                let mut error = format!("Bash command timed out after {ms} ms and was stopped.");
+                if stdout.is_empty() && stderr.is_empty() {
+                    error.push_str(" It had printed nothing.");
+                } else {
+                    error.push_str(" Output so far:\n");
+                    error.push_str(&stdout);
+                }
+                if !stderr.is_empty() {
+                    error.push_str("\n[stderr]\n");
+                    error.push_str(&stderr);
+                }
+                Err(anyhow::anyhow!(error))
+            }
+        }
     }
 
     /// Start the command as a background task owned by the caller's
@@ -277,114 +304,6 @@ impl BashTool {
         }))
     }
 
-    /// Background execution with live progress capture (§4.1).
-    ///
-    /// Unlike [`Self::execute_command_blocking`] — which buffers the whole
-    /// child output and only returns it at exit — this variant reads the
-    /// child's stdout/stderr incrementally and mirrors what it reads into
-    /// the task's shared progress buffer. On cancel/timeout the executor
-    /// therefore has something to deliver besides an opaque error, and
-    /// `Async action output` on a still-running task shows live output.
-    ///
-    /// The returned JSON has the same shape as
-    /// [`Self::format_output`] so callers cannot tell the paths apart.
-    async fn execute_command_streaming(
-        command: &str,
-        working_dir: Option<std::path::PathBuf>,
-        abort_rx: tokio::sync::watch::Receiver<bool>,
-        progress: Arc<std::sync::Mutex<String>>,
-        secrets: &[(String, String)],
-    ) -> Result<serde_json::Value> {
-        let mut cmd = Command::new(SHELL);
-        cmd.args(SHELL_ARGS).arg(command);
-        cmd.envs(secrets.iter().map(|(k, v)| (k, v)));
-        let secrets: Arc<Vec<(String, String)>> = Arc::new(secrets.to_vec());
-        cmd.stdout(std::process::Stdio::piped());
-        cmd.stderr(std::process::Stdio::piped());
-        if let Some(dir) = working_dir {
-            cmd.current_dir(dir);
-        }
-
-        // Stop (abort), the task timeout, and executor shutdown drop `tree`,
-        // killing everything the command started.
-        let (mut child, tree) =
-            spawn_in_own_group(&mut cmd).context("Failed to execute Bash command")?;
-        let stdout_pipe = child.stdout.take().context("stdout not captured")?;
-        let stderr_pipe = child.stderr.take().context("stderr not captured")?;
-
-        // One reader task per stream, each mirroring into the shared
-        // progress buffer and keeping only the stream's newest bytes.
-        let stdout_task = tokio::spawn(read_stream_tail(
-            stdout_pipe,
-            Arc::clone(&progress),
-            DEFAULT_MAX_OUTPUT_BYTES,
-            Arc::clone(&secrets),
-        ));
-        let stderr_task = tokio::spawn(read_stream_tail(
-            stderr_pipe,
-            Arc::clone(&progress),
-            DEFAULT_MAX_OUTPUT_BYTES,
-            Arc::clone(&secrets),
-        ));
-
-        // Race the child against the executor's cancel channel. On abort
-        // the child is killed explicitly (the reader tasks then see EOF
-        // and drain), and we bail exactly like the blocking path.
-        let mut abort_rx = Some(abort_rx);
-        let (status, stdout, stderr) = tokio::select! {
-            res = child.wait() => {
-                let status = res.context("Failed to execute Bash command")?;
-                tree.disarm();
-                let stdout = stdout_task.await.unwrap_or_default();
-                let stderr = stderr_task.await.unwrap_or_default();
-                (status, stdout, stderr)
-            }
-            () = wait_for_abort(&mut abort_rx) => {
-                drop(tree);
-                let _ = child.wait().await;
-                return Err(anyhow::anyhow!("Bash command aborted"));
-            }
-        };
-
-        let (stdout, stdout_truncated) = tail_text(&stdout);
-        let (stderr, stderr_truncated) = tail_text(&stderr);
-        Ok(redact_output(
-            json!({
-                "exit_code": status.code().unwrap_or(-1),
-                "stdout": stdout,
-                "stderr": stderr,
-                "stdout_truncated": stdout_truncated,
-                "stderr_truncated": stderr_truncated,
-                "success": status.success(),
-            }),
-            &secrets,
-        ))
-    }
-
-    /// Format command output
-    fn format_output(
-        output: &std::process::Output,
-        max_output_bytes: Option<usize>,
-    ) -> Result<serde_json::Value> {
-        let stdout_raw = String::from_utf8_lossy(&output.stdout).to_string();
-        let stderr_raw = String::from_utf8_lossy(&output.stderr).to_string();
-        let exit_code = output.status.code().unwrap_or(-1);
-
-        let limit = max_output_bytes.unwrap_or(DEFAULT_MAX_OUTPUT_BYTES);
-
-        let (stdout, stdout_truncated) = truncate_with_marker(&stdout_raw, limit);
-        let (stderr, stderr_truncated) = truncate_with_marker(&stderr_raw, limit);
-
-        Ok(json!({
-            "exit_code": exit_code,
-            "stdout": stdout,
-            "stderr": stderr,
-            "stdout_truncated": stdout_truncated,
-            "stderr_truncated": stderr_truncated,
-            "success": output.status.success(),
-        }))
-    }
-
     /// Core execution dispatcher.
     async fn execute_with_maybe_context(
         &self,
@@ -395,6 +314,14 @@ impl BashTool {
             .map_err(|e| anyhow::anyhow!("Invalid arguments: {e}"))?;
 
         let cwd = self.resolve_cwd(args.cwd.as_deref());
+        if let Some(dir) = cwd.as_ref().filter(|dir| !dir.is_dir()) {
+            let why = if dir.exists() {
+                "is not a folder"
+            } else {
+                "does not exist"
+            };
+            anyhow::bail!("`cwd` {} {why}; the command was not run", dir.display());
+        }
         // A background spawn re-enters this tool as its task body, which
         // reads the secrets itself: none are read here for it.
         let secrets = if args.run_in_background
@@ -406,27 +333,31 @@ impl BashTool {
         };
 
         // A background-task body streams into the task's live buffer under
-        // the task's timeout and cancellation; `run_in_background` inside a
-        // task is moot (it is already background).
+        // the task's cancellation and limit, and its own `timeout` when it
+        // has one; `run_in_background` inside a task is moot (it is already
+        // background).
         if let Some((ctx, progress)) = ctx.and_then(|c| Some((c, c.background.progress.clone()?))) {
-            Self::execute_command_streaming(
+            Self::run_command(
                 &args.command,
                 cwd,
-                ctx.abort_signal(),
-                progress,
-                &secrets,
+                args.timeout,
+                DEFAULT_MAX_OUTPUT_BYTES,
+                Some(ctx.abort_signal()),
+                Some(progress),
+                secrets,
             )
             .await
         } else if args.run_in_background {
             Self::spawn_background(params, args.timeout, ctx).await
         } else {
-            Self::execute_command_blocking(
+            Self::run_command(
                 &args.command,
                 cwd,
                 args.timeout,
-                args.max_output_bytes,
-                ctx,
-                &secrets,
+                args.max_output_bytes.unwrap_or(DEFAULT_MAX_OUTPUT_BYTES),
+                ctx.map(ToolContext::abort_signal),
+                None,
+                secrets,
             )
             .await
         }
@@ -458,54 +389,87 @@ async fn wait_for_abort(rx: &mut Option<tokio::sync::watch::Receiver<bool>>) {
     std::future::pending::<()>().await;
 }
 
-/// Truncate a stream at `limit` bytes and append a `...(truncated)` marker.
-/// Returns `(value, was_truncated)`. Walks back to a UTF-8 char boundary so
-/// the returned string is always valid UTF-8.
-/// A background stream's newest bytes, and whether earlier output was
-/// dropped to keep them.
+/// A stream's newest bytes, and whether earlier output was dropped to keep
+/// them.
 #[derive(Default)]
 struct StreamTail {
     bytes: Vec<u8>,
     dropped: bool,
 }
 
-/// Read a background task's stream to EOF, mirroring it into the task's
-/// progress buffer and keeping only its last `cap` bytes: memory stays
-/// bounded however long the command runs, and the end of the output (where
-/// a build's errors and summary are) survives for `tail_lines`.
-async fn read_stream_tail<R: tokio::io::AsyncRead + Unpin>(
-    mut pipe: R,
-    progress: Arc<std::sync::Mutex<String>>,
-    cap: usize,
-    secrets: Arc<Vec<(String, String)>>,
-) -> StreamTail {
-    use tokio::io::AsyncReadExt;
-    let mut tail = StreamTail::default();
-    let mut chunk = [0u8; 8192];
-    loop {
-        match pipe.read(&mut chunk).await {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                tail.bytes.extend_from_slice(&chunk[..n]);
-                if tail.bytes.len() > cap {
-                    let excess = tail.bytes.len() - cap;
-                    tail.bytes.drain(..excess);
-                    tail.dropped = true;
+/// Reads one of a command's streams on a thread of its own, keeping only
+/// the last `cap` bytes: memory stays bounded however long the command
+/// runs, and the end of the output (where a build's errors and summary are)
+/// survives.
+///
+/// The thread reads until every process holding the stream has closed it,
+/// after the result was taken too: a process the command left running would
+/// fail on its next print if nobody read. It is not a task of the async
+/// runtime because on Windows such a read blocks, and the runtime waits for
+/// blocked reads when the engine stops.
+struct StreamReader {
+    /// `None` once the result was taken; what comes later is thrown away.
+    tail: Arc<Mutex<Option<StreamTail>>>,
+    /// Closed at the end of the stream.
+    end: tokio::sync::oneshot::Receiver<()>,
+}
+
+impl StreamReader {
+    fn start(
+        mut pipe: std::io::PipeReader,
+        cap: usize,
+        progress: Option<Arc<Mutex<String>>>,
+        secrets: Arc<Vec<(String, String)>>,
+    ) -> Result<Self> {
+        use std::io::Read;
+        let tail = Arc::new(Mutex::new(Some(StreamTail::default())));
+        let kept = Arc::clone(&tail);
+        let (at_end, end) = tokio::sync::oneshot::channel::<()>();
+        std::thread::Builder::new()
+            .name("bash-output".into())
+            .spawn(move || {
+                let _at_end = at_end;
+                let mut chunk = [0u8; 8192];
+                loop {
+                    let n = match pipe.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => n,
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(_) => break,
+                    };
+                    let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+                    let Some(tail) = kept.as_mut() else { continue };
+                    tail.bytes.extend_from_slice(&chunk[..n]);
+                    if tail.bytes.len() > cap {
+                        let excess = tail.bytes.len() - cap;
+                        tail.bytes.drain(..excess);
+                        tail.dropped = true;
+                    }
+                    if let Some(progress) = &progress {
+                        // `from_utf8_lossy` per chunk can emit a replacement
+                        // char where a chunk splits a character — fine for a
+                        // progress display; the result is built from the
+                        // kept bytes.
+                        let text = String::from_utf8_lossy(&chunk[..n]);
+                        let text = crate::principal::secret_requests::redact(&text, &secrets);
+                        peko_tools_core::background::append_progress(progress, &text);
+                    }
                 }
-                // `from_utf8_lossy` per chunk can emit a replacement char
-                // where a chunk splits a character — fine for a progress
-                // display; the result is built from the kept bytes.
-                let text = String::from_utf8_lossy(&chunk[..n]);
-                let text = if secrets.is_empty() {
-                    text.into_owned()
-                } else {
-                    crate::principal::secret_requests::redact(&text, &secrets)
-                };
-                peko_tools_core::background::append_progress(&progress, &text);
-            }
-        }
+            })
+            .context("Failed to read the command's output")?;
+        Ok(Self { tail, end })
     }
-    tail
+
+    /// What the stream holds at its end, or at `deadline` when a process
+    /// still has it open then.
+    async fn finish(self, deadline: tokio::time::Instant) -> StreamTail {
+        let _ = tokio::time::timeout_at(deadline, self.end).await;
+        self.tail
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .unwrap_or_default()
+    }
 }
 
 /// Render a stream tail, prefixed with `(truncated)...` when its start was
@@ -527,17 +491,6 @@ fn tail_text(tail: &StreamTail) -> (String, bool) {
     (String::from_utf8_lossy(bytes).to_string(), false)
 }
 
-fn truncate_with_marker(s: &str, limit: usize) -> (String, bool) {
-    if s.len() <= limit {
-        return (s.to_string(), false);
-    }
-    let mut cut = limit;
-    while cut > 0 && !s.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    (format!("{}...(truncated)", &s[..cut]), true)
-}
-
 #[async_trait]
 impl Tool for BashTool {
     fn name(&self) -> &'static str {
@@ -553,20 +506,11 @@ impl Tool for BashTool {
         };
 
         format!(
-            r#"Run a shell command on {OS_DISPLAY} ({SHELL_DISPLAY}) with full shell syntax: pipes, redirection, environment variables. Commands run as the OS user, in the agent workspace unless `cwd` says otherwise, and can read or write anything that user can.{syntax}
+            r#"Run a shell command with {SHELL_DISPLAY} ({OS_DISPLAY}), as the OS user: it can read and write anything that user can.{syntax}
 
-## Result
-`{{exit_code, success, stdout, stderr, stdout_truncated, stderr_truncated}}`. A non-zero exit is reported as `success: false` with its `exit_code`; the call itself still succeeds. Each stream is capped at `max_output_bytes` (default 100000) and a cut stream ends with `...(truncated)`. For large output, run in the background and read the end with `Async` action `output` + `tail_lines`: a background command keeps the last 100000 bytes of each stream (a dropped start is marked with a leading `(truncated)...`).
+Returns stdout, stderr and the exit code when the shell exits; a non-zero exit is a result, not an error. A process left running with `&` lives on, and what it prints later is not kept.
 
-## Time limits
-`timeout` (milliseconds) kills the command and everything it started; there is none by default. A blocking call still running after 10 minutes returns a receipt with a `task_id` and keeps running in the background; its result is delivered to your session when it finishes.
-
-## Secrets
-`secrets: ["GITHUB_TOKEN"]` sets your saved secrets of those names as environment variables for this command only (ask the owner for one with `Secret`). Their values are replaced by `[secret NAME]` in the output; never print them on purpose.
-
-## Background
-`run_in_background: true` returns a receipt with a `task_id` at once (`timeout` still applies). Follow up with `Async`: action `output` (`block: true` waits for the end), `status`, `stop`, or `list`.
-"#
+A call still running after 10 minutes returns a receipt with a `task_id` and goes on in the background; its result is delivered to your session when it finishes. `Async` follows a background command: `output`, `status`, `stop`, `list`."#
         )
     }
 
@@ -576,34 +520,34 @@ impl Tool for BashTool {
             "properties": {
                 "command": {
                     "type": "string",
-                    "description": "Shell command to execute (e.g., 'ls -la | grep foo')"
+                    "description": "Shell command to run"
                 },
                 "description": {
                     "type": "string",
-                    "description": "Optional human-readable description of the command"
+                    "description": "What the command does, in a few words"
                 },
                 "cwd": {
                     "type": "string",
-                    "description": "Working directory for the command (default: agent workspace)"
+                    "description": "Folder to run it in (default: the workspace)"
                 },
                 "run_in_background": {
                     "type": "boolean",
-                    "description": "When true, run the command in the background and return a task receipt",
+                    "description": "Return a receipt with a `task_id` at once and run the command in the background",
                     "default": false
                 },
                 "secrets": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "Names of your secrets (see `Secret`) to set as environment variables for this command only, e.g. [\"GITHUB_TOKEN\"]; their values are taken out of the output"
+                    "description": "Names of your saved secrets (see `Secret`) to set as environment variables for this command only, e.g. [\"GITHUB_TOKEN\"]; the output shows `[secret GITHUB_TOKEN]` in place of a value of 8 or more characters"
                 },
                 "timeout": {
                     "type": "integer",
-                    "description": "Optional timeout in milliseconds; the command and everything it started are killed when it passes. No timeout by default.",
+                    "description": "Milliseconds until the command and everything it started are killed (default: never); the error has the output so far",
                     "minimum": 1
                 },
                 "max_output_bytes": {
                     "type": "integer",
-                    "description": "Cap in bytes on each of stdout and stderr (default 100000); a cut stream is flagged by stdout_truncated / stderr_truncated. Ignored in the background, where each stream keeps its last 100000 bytes.",
+                    "description": "Bytes kept of the end of stdout and of stderr (default 100000, and always that in the background); a cut one starts with `(truncated)...`",
                     "minimum": 1
                 }
             },
@@ -695,6 +639,18 @@ mod tests {
             .unwrap();
         assert_eq!(out["stdout"], "[secret DEMO_TOKEN]\n");
         assert!(!progress.lock().unwrap().contains("tok-1234567890"));
+    }
+
+    /// The model is told which values the output still shows.
+    #[test]
+    fn the_schema_names_the_shortest_value_replaced() {
+        let shortest = crate::principal::secret_requests::MIN_REDACTED_LEN;
+        let schema = BashTool::new().parameters();
+        let text = schema["properties"]["secrets"]["description"].as_str();
+        assert!(
+            text.is_some_and(|text| text.contains(&format!("of {shortest} or more characters"))),
+            "{text:?}"
+        );
     }
 
     #[tokio::test]
@@ -859,6 +815,49 @@ mod tests {
         assert!(result.unwrap_err().to_string().contains("timed out"));
     }
 
+    /// A timeout reports what the command printed before it was stopped,
+    /// without the values of the secrets it was given.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_timeout_keeps_the_output_so_far() {
+        let (_dir, desk) = desk_with("DEMO_TOKEN", "tok-1234567890");
+        let tool = BashTool::new().with_secret_desk(desk);
+        let ctx = ToolContext::default_for_tool("Bash").with_principal_id("prin_a");
+        let error = tool
+            .execute_with_context(
+                json!({
+                    "command": "echo \"test 7 $DEMO_TOKEN\"; echo warned >&2; sleep 30",
+                    "timeout": 1500,
+                    "secrets": ["DEMO_TOKEN"]
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error,
+            "Bash command timed out after 1500 ms and was stopped. Output so far:\n\
+             test 7 [secret DEMO_TOKEN]\n\n[stderr]\nwarned\n"
+        );
+    }
+
+    /// A folder that is not there is named, rather than blamed on the shell.
+    #[tokio::test]
+    async fn a_missing_cwd_is_named() {
+        let dir = TempDir::new().unwrap();
+        let missing = dir.path().join("gone");
+        let error = BashTool::new()
+            .execute(json!({"command": "echo ran", "cwd": missing}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(&format!("`cwd` {} does not exist", missing.display())),
+            "{error}"
+        );
+    }
+
     #[tokio::test]
     async fn test_bash_nonexistent_command() {
         let tool = BashTool::new();
@@ -928,6 +927,7 @@ mod tests {
             ("foreground stop", false, true),
             ("foreground timeout", false, false),
             ("background task stop", true, true),
+            ("background task timeout", true, false),
         ] {
             let pid_file = dir.path().join(format!("{}.pid", case.replace(' ', "_")));
             let (tx, rx) = tokio::sync::watch::channel(false);
@@ -1008,6 +1008,60 @@ mod tests {
         );
     }
 
+    /// A process left with `&` that still holds the command's output does
+    /// not hold the call, in the foreground or in a task's body, and can go
+    /// on printing after the result was taken.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_process_left_running_does_not_hold_the_call_and_can_still_print() {
+        use crate::tools::builtin::process::tests::still_running_after_grace;
+        let dir = tempfile::tempdir().unwrap();
+        for background in [false, true] {
+            let mut ctx = ToolContext::default_for_tool("Bash");
+            let progress: Arc<Mutex<String>> = Arc::default();
+            if background {
+                ctx.background.progress = Some(Arc::clone(&progress));
+            }
+            let pid_file = dir.path().join(format!("{background}.pid"));
+            let printed = dir.path().join(format!("{background}.printed"));
+            // One byte in the file per print; a failed print ends the loop.
+            let command = format!(
+                "(while printf '%09000d' 0; do echo >> '{}'; sleep 0.05; done) & \
+                 echo $! > '{}'; echo hi >&2",
+                printed.display(),
+                pid_file.display()
+            );
+            let started = std::time::Instant::now();
+            let result = BashTool::new()
+                .execute_with_context(json!({ "command": command }), &ctx)
+                .await
+                .unwrap();
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "background={background}: {:?}",
+                started.elapsed()
+            );
+            assert_eq!(result["exit_code"], 0, "{result}");
+            assert_eq!(result["stderr"], "hi\n");
+            let at_result = progress.lock().unwrap().len();
+            // More than a pipe holds: someone goes on reading.
+            let prints = || std::fs::metadata(&printed).map_or(0, |m| m.len());
+            let enough = prints() + 20;
+            for _ in 0..600 {
+                if prints() >= enough {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let went_on = prints() >= enough;
+            assert!(
+                still_running_after_grace(&pid_file).await && went_on,
+                "background={background}: the process must survive its own printing"
+            );
+            assert_eq!(progress.lock().unwrap().len(), at_result);
+        }
+    }
+
     /// A background command's long output keeps its END, so `tail_lines`
     /// returns the real last lines; short output is untouched.
     #[cfg(unix)]
@@ -1085,33 +1139,15 @@ mod tests {
         // (Ubuntu's /bin/sh), not just bash — brace expansion like
         // `{1..200}` is bash-only and silently produces 1 byte on dash.
         let params = json!({
-            "command": "head -c 200 < /dev/zero | tr '\\0' x",
+            "command": "head -c 200 < /dev/zero | tr '\\0' x; printf y",
             "max_output_bytes": 32,
         });
 
         let result = tool.execute(params).await.unwrap();
         let stdout = result["stdout"].as_str().unwrap();
-        assert!(stdout.ends_with("...(truncated)"), "stdout: {stdout}");
+        assert_eq!(stdout, format!("(truncated)...{}y", "x".repeat(31)));
         assert_eq!(result["stdout_truncated"], true);
         assert_eq!(result["stderr_truncated"], false);
-    }
-
-    #[test]
-    fn truncate_with_marker_under_limit_is_unchanged() {
-        let (out, truncated) = truncate_with_marker("hi", 100);
-        assert_eq!(out, "hi");
-        assert!(!truncated);
-    }
-
-    #[test]
-    fn truncate_with_marker_respects_utf8_boundary() {
-        // "é" is 2 bytes in UTF-8 (0xC3 0xA9). A limit that lands in the
-        // middle of it should walk back to the char boundary.
-        let s = "éééé"; // 8 bytes
-        let (out, truncated) = truncate_with_marker(s, 3);
-        assert!(truncated);
-        // 3 lands inside the second byte of the second "é": cut back to 2.
-        assert_eq!(out, "é...(truncated)");
     }
 
     /// Pre-armed abort signal — subscribe first, then abort, then
@@ -1119,7 +1155,7 @@ mod tests {
     /// assert the call returns `Err` within ~1s — not the 60s the
     /// command would otherwise block for. Validates the
     /// `tokio::select!` between the command and the abort watcher
-    /// in `execute_command_blocking`.
+    /// in `run_command`.
     ///
     /// Note: we subscribe *before* calling `abort()` so the
     /// receiver's initial state is `false` and `rx.changed().await`

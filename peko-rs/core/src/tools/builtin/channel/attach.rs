@@ -21,7 +21,6 @@ use peko_tools_core::{Tool, ToolContext};
 use serde_json::json;
 
 use crate::principal::attachments;
-use crate::security::floor::{check_path, PathDecision};
 
 /// Wire name registered with the ToolingRuntime.
 pub const ATTACH_TOOL_NAME: &str = "Attach";
@@ -58,16 +57,9 @@ impl Tool for AttachTool {
     fn description(&self) -> String {
         r#"Send files to the person you are talking to. Each file is copied into your workspace's `attachments/` folder and posted in this conversation as a message from you, with `text` as an optional caption; it appears beside your reply (images and SVG inline, audio and video playable, anything else opens in its app).
 
-A theme for Peko Chat is one `mod.toml` (up to 1 KiB). Write it in your workspace and attach it for the reader to review. Only the reader installs or replaces it. The `mods` page of the `peko` skill gives the format.
+An `.html` file shows as a page (a chart, a table, a mockup): one self-contained file up to 2 MB; nothing loads from the network. The `peko` skill's `pages-in-chat` page says how to write one, with buttons that answer you; its `mods` page does so for a Peko Chat theme (`mod.toml`).
 
-An `.html` file shows in the conversation as a page in Peko Chat (a chart, a comparison table, a timeline, a diagram, a mockup). It must be one self-contained file up to 2 MB: styles and scripts inline, images as `data:` URLs, nothing loaded from the network (it is blocked), readable in light and dark (`prefers-color-scheme`). Links inside it don't open. Write it with `Write`, then attach it.
-
-A page can have buttons that answer you. An element with `data-peko-send="text"` sends that text as the reader's own message, in reply to yours, when they click it (up to 500 characters; a form keeps the attribute on its button up to date as its fields change). Peko Chat shows the reader the text before they click, so write it as they would say it. It works only there: add the style `html:not([data-peko]) [data-peko-send] { display: none }` so the buttons show only where they send, and never make a button the only way to answer. Not for permission: that is the approval request.
-
-Up to 8 files per call, each up to 20 MB — or, when someone in the conversation is on another computer, each up to 10 MB and 25 MB in all. Only in a conversation (not in cron or internal work).
-
-## Result
-`{success, channel, id, attachments: [{name, path, mime, size}]}` — `path` is your copy."#
+Up to 8 files per call, each up to 20 MB — or, when someone in the conversation is on another computer, each up to 10 MB and 25 MB in all. Only in a conversation (not in cron or internal work). In the result, `path` is your copy."#
             .to_string()
     }
 
@@ -150,22 +142,12 @@ Up to 8 files per call, each up to 20 MB — or, when someone in the conversatio
             })?;
         let remote = attachments::crosses_runtimes(self.port.as_ref(), &channel).await?;
 
-        // ADR-078, ADR-113: the same reach as `Read` — an untrusted run
-        // sends only what the owner's `ACCESS.toml` lets it read, and no
-        // non-owner run reads another principal's workspace.
-        let keys = crate::security::actor_keys(Some(self.port.as_ref()));
-        let reach = crate::security::access::reach_by_keys(&workspace, &stamp, &*keys);
-        let mut paths = Vec::with_capacity(raw_paths.len());
-        for raw in &raw_paths {
-            let path = resolve(raw, &workspace);
-            match check_path(&stamp, Some(&workspace), &path, false, reach.as_ref()) {
-                PathDecision::Deny(reason) | PathDecision::Unlisted { reason, .. } => {
-                    anyhow::bail!("Attach: {reason}")
-                }
-                PathDecision::Allow | PathDecision::Propose { .. } => {}
-            }
-            paths.push(path.display().to_string());
-        }
+        // The dispatcher checked each path as it checks a `Read`
+        // (`floor::file_tool_targets`, ADR-113 D4).
+        let paths: Vec<String> = raw_paths
+            .iter()
+            .map(|raw| resolve(raw, &workspace).display().to_string())
+            .collect();
         if remote {
             attachments::validate(&paths, attachments::Limits::REMOTE)
                 .await
@@ -186,6 +168,7 @@ Up to 8 files per call, each up to 20 MB — or, when someone in the conversatio
         };
 
         let mut msg = PostMsg::root(text).with_attachments(posted);
+        msg.acted_for = super::acted_for(ctx);
         if let Some(via) = crate::tools::builtin::channel::channel_send::via_for_ctx(ctx).await {
             msg = msg.with_via(via);
         }
@@ -288,72 +271,64 @@ mod tests {
         assert!(attachments[1].path.ends_with("-report.md"));
     }
 
-    /// ADR-078: like `Read`, a non-owner run's call goes to the policy
-    /// reviewer first (none is configured here, so it is refused).
+    /// ADR-078: a non-owner run's call goes to the policy reviewer too
+    /// (none is configured here, so it is refused).
     #[tokio::test]
     async fn non_owner_runs_go_to_the_policy_reviewer() {
         let h = ToolHarness::new().await;
         let channel = h.channel(PRINCIPAL, "chat").await;
-        h.write("ok.txt", "ok");
+        h.write("public/ok.txt", "ok");
         h.call_as(
             &in_conversation(channel.as_str(), Trust::Untrusted),
             "Attach",
-            json!({"paths": ["ok.txt"]}),
+            json!({"paths": ["public/ok.txt"]}),
         )
         .await
         .err("policy");
         assert!(!h.workspace().join("attachments").exists());
     }
 
-    /// Past review, an untrusted run still sends only files the owner's
-    /// `ACCESS.toml` lets it read (ADR-113 D4).
+    /// An untrusted run sends only files the owner's `ACCESS.toml` lets it
+    /// read (ADR-113 D4).
     #[tokio::test]
     async fn untrusted_runs_send_only_files_they_may_read() {
         let h = ToolHarness::new().await;
         let channel = h.channel(PRINCIPAL, "chat").await;
+        h.write(
+            "ACCESS.toml",
+            "version = 2\n[visitors]\nread = [\"public\"]\ncells = { Attach = \"allow\" }\n",
+        );
         let outside = tempfile::tempdir().unwrap();
         let secret = outside.path().join("secret.txt");
         std::fs::write(&secret, "s").unwrap();
         h.write("inside.txt", "the owner's");
         h.write("public/price-list.txt", "fine");
-
-        let tool = super::AttachTool::new(h.channels.clone());
-        let ctx = peko_tools_core::ToolContext::default_for_tool("Attach")
-            .with_principal_id(PRINCIPAL)
-            .with_workspace(h.workspace().display().to_string())
-            .with_acting_for(in_conversation(channel.as_str(), Trust::Untrusted).acting_for);
-        let refused = peko_tools_core::Tool::execute_with_context(
-            &tool,
-            json!({"paths": [secret.display().to_string()]}),
-            &ctx,
-        )
-        .await
-        .unwrap_err();
-        assert!(
-            refused
-                .to_string()
-                .contains("outside this peko's workspace"),
-            "{refused}"
-        );
-        assert!(!h.workspace().join("attachments").exists());
-
-        let unshared = peko_tools_core::Tool::execute_with_context(
-            &tool,
-            json!({"paths": ["inside.txt"]}),
-            &ctx,
-        )
-        .await
-        .unwrap_err();
-        assert!(unshared.to_string().contains("not shared"), "{unshared}");
-        assert!(!h.workspace().join("attachments").exists());
-
-        peko_tools_core::Tool::execute_with_context(
-            &tool,
-            json!({"paths": ["public/price-list.txt"]}),
-            &ctx,
-        )
-        .await
-        .unwrap();
+        let visitor = in_conversation(channel.as_str(), Trust::Untrusted);
+        for (path, refusal) in [
+            (
+                secret.display().to_string(),
+                "outside this peko's workspace",
+            ),
+            ("inside.txt".into(), "not shared"),
+        ] {
+            let out = h
+                .call_as(&visitor, "Attach", json!({"paths": [path]}))
+                .await;
+            assert!(
+                !out.success && out.display.contains(refusal),
+                "{}",
+                out.display
+            );
+            assert!(!h.workspace().join("attachments").exists());
+        }
+        let out = h
+            .call_as(
+                &visitor,
+                "Attach",
+                json!({"paths": ["public/price-list.txt"]}),
+            )
+            .await;
+        assert!(out.success, "{}", out.display);
         assert!(h.workspace().join("attachments").exists());
     }
 
@@ -434,5 +409,36 @@ mod tests {
         assert!(!events
             .iter()
             .any(|e| matches!(e, ChannelEvent::Posted { .. })));
+    }
+
+    /// A post with files is marked with whom its turn acted for, and a
+    /// visitor's never as the owner.
+    #[tokio::test]
+    async fn the_post_says_whom_it_was_written_for() {
+        let h = ToolHarness::new().await;
+        let channel = h.channel(PRINCIPAL, "chat").await;
+        h.write("public/a.txt", "a");
+        let owner = in_conversation(channel.as_str(), Trust::Owner).acting_for;
+        // Started by a visitor's post, though it runs with the owner's trust.
+        let mut started_by_visitor = owner.clone();
+        started_by_visitor.origin_actor = Some("visitor".into());
+        for (stamp, expected) in [(owner, "owner"), (started_by_visitor, "visitor")] {
+            h.call_as(
+                &Caller::acting_for(stamp),
+                "Attach",
+                json!({"paths": ["public/a.txt"]}),
+            )
+            .await
+            .ok();
+            let events = h
+                .channels
+                .peek(&channel, &Checkpoint::default())
+                .await
+                .unwrap();
+            let Some(ChannelEvent::Posted { acted_for, .. }) = events.last() else {
+                panic!("{events:?}");
+            };
+            assert_eq!(acted_for.as_deref(), Some(expected));
+        }
     }
 }

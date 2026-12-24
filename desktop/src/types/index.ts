@@ -908,11 +908,21 @@ export interface AccessKnown {
   display_name?: string | null;
 }
 
+/** Someone with rules the sharing screen has no place for. */
+export interface AccessUnshown {
+  address: string;
+  display_name?: string | null;
+  /** They reach what the owner does. */
+  cleared: boolean;
+}
+
 /** A local peko's sharing: what visitors reach, and with what. */
 export interface PekoAccess {
   visitors: AccessRule;
   people: AccessPerson[];
   known: AccessKnown[];
+  /** Absent when there is no one, and from older runtimes. */
+  unshown?: AccessUnshown[];
   /** The peko's connected services (MCP servers), by id. */
   servers: string[];
   /** The peko's folder, absolute on this computer. */

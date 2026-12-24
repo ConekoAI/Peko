@@ -31,10 +31,8 @@ impl Tool for AgentCatalogTool {
     }
 
     fn description(&self) -> String {
-        r"List the role templates available in this Principal.
-
-Returns `{ total, roles }`; each role has `id`, `name`, and
-`description`. Pass a role's `id` as the `Agent` tool's `role`."
+        "The roles you can give a run: pass a role's `id` as Agent's `role`. Returns \
+         `{total, roles}`, each with `id`, `name`, `description`."
             .to_string()
     }
 

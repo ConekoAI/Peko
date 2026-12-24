@@ -1610,7 +1610,7 @@ mod tests {
         };
         assert!(!success, "dangling caller must be refused: {content}");
         assert!(
-            content.contains("no entry in the session store"),
+            content.contains("missing from the session store"),
             "structured dangling refusal expected, got: {content}"
         );
 
@@ -1660,7 +1660,7 @@ mod tests {
         };
         assert!(!success);
         assert!(
-            content.contains("no entry in the session store"),
+            content.contains("missing from the session store"),
             "got: {content}"
         );
     }
@@ -1783,7 +1783,10 @@ mod tests {
         let task_id = result["task_id"].as_str().expect("task_id");
 
         // The task record is stamped with the token's node id.
-        let view = runtime.lookup(task_id).await.expect("task registered");
+        let view = runtime
+            .lookup(task_id, &peko_tools_core::ActingFor::runtime())
+            .await
+            .expect("task registered");
         assert_eq!(view.parent_session_key, node);
 
         // Wake-on-completion: the CompletionEvent lands in the node's

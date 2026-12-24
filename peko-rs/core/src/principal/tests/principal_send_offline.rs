@@ -466,7 +466,7 @@ async fn same_runtime_send_records_and_delivers_and_returns_at_once() {
     assert!(result
         .note
         .unwrap()
-        .contains("does not wake the other peko"));
+        .contains("answers in a turn of its own, usually within minutes"));
     assert!(!result.task_id.is_empty(), "the request's id on dm_channel");
 
     let record = root_ids(

@@ -32,6 +32,11 @@ pub fn missing_session_error() -> anyhow::Error {
     )
 }
 
+/// The error for a `taskId` this session has no todo for.
+pub(super) fn todo_not_found(task_id: &str) -> anyhow::Error {
+    anyhow::anyhow!("Todo not found: {task_id}. `list` shows this session's todos")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1649,12 +1649,22 @@ pub fn validate_ask(
         if text.is_empty() {
             return Err(format!("question {n} is empty"));
         }
-        if text.chars().count() > MAX_QUESTION_CHARS {
+        let length = text.chars().count();
+        if length > MAX_QUESTION_CHARS {
             return Err(format!(
-                "question {n} is longer than {MAX_QUESTION_CHARS} characters"
+                "question {n} is {length} characters; at most {MAX_QUESTION_CHARS}"
             ));
         }
-        let options = validate_options(&q.options).map_err(|e| format!("question {n}: {e}"))?;
+        let options = validate_options(&q.options).map_err(|e| {
+            if (MIN_OPTIONS..=MAX_OPTIONS).contains(&q.options.len()) {
+                format!("question {n}: {e}")
+            } else {
+                format!(
+                    "question {n}: {e}; the card always lets them type another answer, or \
+                     leave `options` out"
+                )
+            }
+        })?;
         if q.multi && options.is_empty() {
             return Err(format!(
                 "question {n} allows several choices but offers none"
@@ -1913,7 +1923,8 @@ pub struct SearchPage {
     pub resume_before: Option<TaskId>,
 }
 
-/// Shared match predicate: `ev` must be a `Posted` event whose `text`
+/// Shared match predicate: `ev` must be a message ([`ChannelEvent::is_message`],
+/// so not a reaction) whose `text`
 /// contains `needle` (already lowercased; case-insensitive) and whose
 /// `author` equals `author`. `None` predicates match everything.
 pub(crate) fn query_matches(ev: &ChannelEvent, needle: Option<&str>, author: Option<&str>) -> bool {
@@ -1923,6 +1934,9 @@ pub(crate) fn query_matches(ev: &ChannelEvent, needle: Option<&str>, author: Opt
     else {
         return false;
     };
+    if !ev.is_message() {
+        return false;
+    }
     if let Some(n) = needle {
         if !text.to_lowercase().contains(n) {
             return false;
@@ -2003,7 +2017,7 @@ pub enum ChannelError {
 
     /// Generic adapter-level error. Avoid for new code; prefer a
     /// dedicated variant.
-    #[error("channel adapter: {0}")]
+    #[error("{0}")]
     Adapter(String),
 }
 

@@ -20,7 +20,16 @@ impl Tool for McpTool {
         "MCP"
     }
     fn description(&self) -> String {
-        "Inspect and refresh your workspace MCP servers, reconnect or authenticate, and retrieve server resources and prompts. Configure servers with Write/Edit under mcp/<id>/server.json. Server methods appear as individual mcp__<server>__<method> tools.".into()
+        "Your MCP servers. Their tools appear as `mcp__<server>__<tool>`. Add or change a server \
+         by writing `mcp/<id>/server.json` (format: Skill `peko`, page `changing-yourself`).\n\
+         - status: each server's state, tool count and error, without connecting. Optional `server`.\n\
+         - refresh: read the server files and tool lists again. Optional `server`.\n\
+         - reconnect: replace the connection and clear its retry wait. Takes `server`.\n\
+         - authenticate: a sign-in URL for your owner to open. Takes `server`.\n\
+         - resources, resource_templates, prompts: list what a server offers. Take `server`.\n\
+         - read_resource: takes `server`, `uri`.\n\
+         - get_prompt: takes `server`, `name`, optional `arguments`."
+            .into()
     }
     fn parameters(&self) -> Value {
         let actions = [
@@ -35,16 +44,16 @@ impl Tool for McpTool {
             "get_prompt",
         ];
         let variants:Vec<_> = actions.iter().map(|action| {
-            let mut required=vec!["action"]; let mut allowed=vec!["action"];
-            if *action != "status" {allowed.push("server");if *action != "refresh" {required.push("server");}}
+            let mut required=vec!["action"]; let mut allowed=vec!["action","server"];
+            if !["status","refresh"].contains(action) {required.push("server");}
             if *action == "read_resource" {allowed.push("uri");required.push("uri");}
             if *action == "get_prompt" {allowed.extend(["name","arguments"]);required.push("name");}
             json!({"properties":{"action":{"const":action}},"required":required,"propertyNames":{"enum":allowed}})
         }).collect();
         json!({"type":"object","properties":{
-            "action":{"type":"string","enum":actions},"server":{"type":"string","minLength":1},
-            "uri":{"type":"string","minLength":1},"name":{"type":"string","minLength":1},
-            "arguments":{"type":"object","additionalProperties":{"type":"string"}}
+            "action":{"type":"string","enum":actions},"server":{"type":"string","minLength":1,"description":"The server's id: its folder in `mcp/`."},
+            "uri":{"type":"string","minLength":1,"description":"From resources, or a filled-in resource template."},"name":{"type":"string","minLength":1,"description":"From prompts."},
+            "arguments":{"type":"object","additionalProperties":{"type":"string"},"description":"The prompt's arguments; every value is a string."}
         },"required":["action"],"additionalProperties":false,"oneOf":variants})
     }
     fn parallelizable(&self) -> bool {

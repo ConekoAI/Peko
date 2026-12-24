@@ -84,61 +84,78 @@ impl AsyncCompletionLike for peko_session::CompletionEnvelope {
 }
 
 /// Maximum size of a tool result to include verbatim in the synthetic
-/// completion message. Results larger than this are truncated and the
-/// model is told to call `Async action output` for the full content. Keeps the
-/// LLM context window bounded when a long-running tool produces a large
-/// payload.
+/// completion message. A larger one is cut to its first and last kilobyte
+/// and the model is told how to read all of it, which keeps the context
+/// window bounded when a long-running tool produces a large payload.
 const MAX_RESULT_PREVIEW_BYTES: usize = 2048;
 
-/// Suffix appended to truncated previews.
-const TRUNCATION_SUFFIX: &str = "\n\n... (truncated; use `Async action output` for full result)";
-
-/// Truncate a result string to `MAX_RESULT_PREVIEW_BYTES`, respecting
-/// UTF-8 char boundaries, and append a suffix pointing the model at
-/// `Async action output` for the full content.
-///
-/// Public for use from `agentic_loop::run_inner`'s inbox-drain
-/// persistence branch (WS3 — implicit session management).
-pub fn truncate_for_preview(text: &str) -> String {
-    if text.len() <= MAX_RESULT_PREVIEW_BYTES {
-        return text.to_string();
+/// `body` as the model gets it: whole when it is short, else its first and
+/// last kilobyte, its size, and how to read all of it.
+fn preview(body: &str, task_id: &str) -> String {
+    if body.len() <= MAX_RESULT_PREVIEW_BYTES {
+        return body.to_string();
     }
-    let mut end = MAX_RESULT_PREVIEW_BYTES;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
+    let mut head = MAX_RESULT_PREVIEW_BYTES / 2;
+    while !body.is_char_boundary(head) {
+        head -= 1;
     }
-    let mut out = String::with_capacity(end + TRUNCATION_SUFFIX.len());
-    out.push_str(&text[..end]);
-    out.push_str(TRUNCATION_SUFFIX);
-    out
+    let mut tail = body.len() - MAX_RESULT_PREVIEW_BYTES / 2;
+    while !body.is_char_boundary(tail) {
+        tail += 1;
+    }
+    format!(
+        "{}\n...\n{}\n\n({} bytes in all; Async `output` with task_id {task_id} has the rest)",
+        &body[..head],
+        &body[tail..],
+        body.len()
+    )
 }
 
-/// The text one completion shows the model: a header naming the task,
-/// tool and status, then its (truncated) result or error. Shared by the
-/// in-memory message and the persisted copy, so a reloaded session
-/// reads exactly what the run saw.
-fn completion_block_text<E: AsyncCompletionLike>(event: &E) -> String {
-    let (status_word, error) = match event.status() {
-        AsyncTaskStatus::Completed { .. } => ("completed", None),
-        AsyncTaskStatus::Failed { error } => ("failed", Some(error)),
-        AsyncTaskStatus::Cancelled => ("cancelled", None),
-        AsyncTaskStatus::TimedOut { error } => ("timed out", Some(error)),
-        AsyncTaskStatus::Pending => ("pending", None),
-        AsyncTaskStatus::Running => ("running", None),
+/// What a completion says: its result, after the error of a task that
+/// failed. A cut result of a run that asked something still shows what it
+/// asked.
+fn completion_body<E: AsyncCompletionLike>(event: &E) -> String {
+    let error = match event.status() {
+        AsyncTaskStatus::Failed { error } | AsyncTaskStatus::TimedOut { error } => Some(error),
+        _ => None,
     };
     // A failed or timed-out task's reason lives in its status; its
     // result is usually null, which alone tells the model nothing.
-    let body = match (error, event.result()) {
+    let result = event.result();
+    let body = match (error, result) {
         (Some(error), serde_json::Value::Null) => format!("error: {error}"),
         (Some(error), result) => format!("error: {error}\n{result}"),
         (None, result) => result.to_string(),
+    };
+    let shown = preview(&body, event.task_id());
+    if shown != body && result["needs_input"] == true {
+        return format!(
+            "needs_input: true\nquestions: {}\n{shown}",
+            result["questions"]
+        );
+    }
+    shown
+}
+
+/// The text one completion shows the model: a header naming the task,
+/// tool and status, then its (cut) result or error. Shared by the
+/// in-memory message and the persisted copy, so a reloaded session
+/// reads exactly what the run saw.
+fn completion_block_text<E: AsyncCompletionLike>(event: &E) -> String {
+    let status_word = match event.status() {
+        AsyncTaskStatus::Completed { .. } => "completed",
+        AsyncTaskStatus::Failed { .. } => "failed",
+        AsyncTaskStatus::Cancelled => "cancelled",
+        AsyncTaskStatus::TimedOut { .. } => "timed out",
+        AsyncTaskStatus::Pending => "pending",
+        AsyncTaskStatus::Running => "running",
     };
     format!(
         "[Async task result — task_id: {} — tool: {} — status: {}]\n{}",
         event.task_id(),
         event.tool_name(),
         status_word,
-        truncate_for_preview(&body),
+        completion_body(event),
     )
 }
 
@@ -152,7 +169,7 @@ fn completion_block_text<E: AsyncCompletionLike>(event: &E) -> String {
 /// - One `Text` block per event, carrying the task id, the tool name, and
 ///   the terminal status so the model can reference a specific completed
 ///   task in its next tool call.
-/// - Large results are truncated via [`truncate_for_preview`].
+/// - Large results are cut via [`preview`].
 ///
 /// **Why `Text` and not `ToolResult` (P2-6):** a `ToolResult` block is only
 /// well-defined as the reply to a matching `tool_use` the *assistant*
@@ -234,7 +251,7 @@ pub async fn persist_completions<E: AsyncCompletionLike>(
                 format!(
                     "📨 [Helper: {}] {}",
                     event.tool_name(),
-                    truncate_for_preview(&event.result().to_string())
+                    completion_body(event)
                 ),
                 MessageSource::Agent,
             )
@@ -438,39 +455,47 @@ mod tests {
     }
 
     #[test]
-    fn test_truncate_for_preview_short_text_passes_through() {
-        let text = "hello world";
-        assert_eq!(truncate_for_preview(text), "hello world");
+    fn a_short_result_is_shown_whole() {
+        assert_eq!(preview("hello world", "Bash:x"), "hello world");
     }
 
     #[test]
-    fn test_truncate_for_preview_truncates_long_text() {
-        let text = "a".repeat(MAX_RESULT_PREVIEW_BYTES + 100);
-        let out = truncate_for_preview(&text);
-        // The output is the truncated body plus the suffix.
-        assert!(out.starts_with(&"a".repeat(MAX_RESULT_PREVIEW_BYTES)));
-        assert!(out.ends_with(TRUNCATION_SUFFIX));
-        // And it is shorter than the original.
-        assert!(out.len() < text.len());
-        // The truncated body itself is at most MAX_RESULT_PREVIEW_BYTES.
-        let body_len = out.len() - TRUNCATION_SUFFIX.len();
-        assert_eq!(body_len, MAX_RESULT_PREVIEW_BYTES);
+    fn a_long_result_keeps_its_start_and_end_and_names_the_task() {
+        let text = format!("start{}the last error", "a".repeat(5000));
+        let out = preview(&text, "Bash:x");
+        assert!(out.starts_with("start"), "{out}");
+        assert!(out.contains("the last error\n\n("), "{out}");
+        assert!(
+            out.ends_with(&format!(
+                "({} bytes in all; Async `output` with task_id Bash:x has the rest)",
+                text.len()
+            )),
+            "{out}"
+        );
+        assert!(out.len() < MAX_RESULT_PREVIEW_BYTES + 150);
     }
 
     #[test]
-    fn test_truncate_for_preview_respects_utf8_boundary() {
-        // Build a string of multi-byte chars (each is 2 bytes) that
-        // straddles the limit on a non-boundary. The function must not
-        // panic and must end on a char boundary.
-        let char_count = MAX_RESULT_PREVIEW_BYTES; // 2048 chars
-        let text: String = "ñ".repeat(char_count + 5); // each "ñ" is 2 bytes
-        let out = truncate_for_preview(&text);
-        // The suffix is present because the text is over the limit.
-        assert!(out.ends_with(TRUNCATION_SUFFIX));
-        // The body is valid UTF-8 (no panic when slicing) and shorter
-        // than the limit in bytes.
-        let body = &out[..out.len() - TRUNCATION_SUFFIX.len()];
-        assert!(body.is_char_boundary(body.len()));
+    fn a_cut_result_ends_on_character_boundaries() {
+        // Three-byte characters straddle both cuts.
+        let out = preview(&"\u{20ac}".repeat(MAX_RESULT_PREVIEW_BYTES), "Bash:x");
+        assert!(out.contains("bytes in all"), "{out}");
+    }
+
+    /// The questions of a run that needs an answer sit at the end of its
+    /// result, or in the part that is cut out.
+    #[test]
+    fn a_cut_agent_result_still_shows_what_it_asks() {
+        let mut event = make_completion_event("Agent:x", "Agent", "session_a");
+        event.result = serde_json::json!({
+            "aaa": "x".repeat(3000),
+            "needs_input": true,
+            "questions": [{"question": "Which city?"}],
+            "zzz": "y".repeat(3000),
+        });
+        let text = completion_block_text(&event);
+        assert!(text.contains("needs_input: true"), "{text}");
+        assert!(text.contains("Which city?"), "{text}");
     }
 
     /// A failed task usually has a null result; the message must carry
@@ -519,8 +544,8 @@ mod tests {
         match &msg.content[1] {
             ContentBlock::Text { text } => {
                 assert!(
-                    text.ends_with(TRUNCATION_SUFFIX),
-                    "large result should be truncated with suffix; got len {}",
+                    text.ends_with("Async `output` with task_id shell:big has the rest)"),
+                    "a large result is cut and says how to read it all; got len {}",
                     text.len()
                 );
             }

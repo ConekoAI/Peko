@@ -171,6 +171,16 @@ impl CronRuntime for FileCronRuntime {
         self.scheduler(principal_id).get_run_history(job_id, limit)
     }
 
+    /// This runtime has no tools to check them against.
+    async fn check_tool_params(
+        &self,
+        _ctx: &peko_tools_core::ToolContext,
+        _tool: &str,
+        params: serde_json::Value,
+    ) -> Result<(serde_json::Value, Option<String>)> {
+        Ok((params, None))
+    }
+
     async fn owns_job_history(&self, principal_id: &PrincipalId, job_id: &str) -> Result<bool> {
         let scheduler = self.scheduler(principal_id);
         Ok(scheduler.get_job(job_id)?.is_some()

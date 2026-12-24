@@ -37,7 +37,7 @@ impl Tool for AsyncSpawnAction {
     }
 
     fn description(&self) -> String {
-        r"Run any tool in the background. Returns `{task_id, status, tool_name}`; the result reaches this session when the task ends."
+        "run `tool` with `params`, optionally with `label`, `wake_on_completion` and `timeout_secs`. Returns a `task_id`; the result comes to this session when the task ends."
             .to_string()
     }
 
@@ -55,11 +55,11 @@ impl Tool for AsyncSpawnAction {
                 },
                 "label": {
                     "type": "string",
-                    "description": "Optional label for the task"
+                    "description": "A name for the task in `list`"
                 },
                 "wake_on_completion": {
                     "type": "boolean",
-                    "description": "Default true: the result goes to this session and starts a turn if it is idle. false: it waits quietly for the next run."
+                    "description": "Default true: the result starts a turn here if none is running. false: it waits for the next one."
                 },
                 "timeout_secs": {
                     "type": ["integer", "null"],

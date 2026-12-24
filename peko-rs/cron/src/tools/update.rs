@@ -11,9 +11,13 @@
 //! job keeps the behaviour the runtime attaches to its id (ADR-080,
 //! ADR-083); deleting and re-creating it does not.
 
-use crate::tools::delete::{resolve_id_by_label, verify_id_belongs_to_principal};
-use crate::tools::{resolve_schedule_kind, JobPatch, RuntimeBinding};
-use crate::{CronJob, ScheduleKind};
+use crate::tools::delete::resolve_job;
+use crate::tools::{
+    calculate_next_run, parse_timezone, render_next_run, render_schedule, resolve_schedule_kind,
+    JobPatch, RuntimeBinding, CRON_TEXT, IDLE_TEXT, ID_TEXT, INTERVAL_TEXT, LABEL_TEXT,
+    MESSAGE_TEXT, MODEL_TEXT, TIMEZONE_TEXT, WAKE_TEXT, WHEN_TEXT,
+};
+use crate::ScheduleKind;
 use async_trait::async_trait;
 use peko_tools_core::exec::ToolContext;
 use peko_tools_core::traits::Tool;
@@ -89,9 +93,6 @@ fn resolve_new_schedule(
     .into_iter()
     .filter(|g| *g)
     .count();
-    if given > 1 {
-        anyhow::bail!("give one new schedule: `interval_ms`, `cron` or `idle_ms`");
-    }
     let current_tz = match current {
         ScheduleKind::Cron { tz, .. } => tz.clone(),
         _ => None,
@@ -109,8 +110,7 @@ fn resolve_new_schedule(
                     "`timezone` applies to cron expressions, not `interval_ms` or `idle_ms`"
                 );
             }
-            tz.parse::<chrono_tz::Tz>()
-                .map_err(|e| anyhow::anyhow!("Invalid timezone '{tz}': {e}"))?;
+            parse_timezone(tz)?;
             return Ok(Some(ScheduleKind::Cron {
                 expr: expr.clone(),
                 tz: Some(tz.clone()),
@@ -134,62 +134,56 @@ impl Tool for CronUpdateAction {
     }
 
     fn description(&self) -> String {
-        r"Change a job in place, keeping its id: retune rather than delete and re-create. Takes any of `enabled` (pause or resume; re-enabling resets the failure budget), `wake_on_completion` (tool jobs), `model` ('' returns to your pinned model), `when`, `message`, `interval_ms`, `cron` with `timezone?`, `idle_ms`, or `timezone` alone.".to_string()
+        "Change a job in place, keeping its id, label and history. Takes any of `enabled`, `wake_on_completion`, `model`, `when`, `message`, one new schedule (`interval_ms`, `cron`, `idle_ms`), or `timezone` alone.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
         json!({
             "type": "object",
             "properties": {
-                "id": {
-                    "type": "string",
-                    "description": "Job id"
-                },
-                "label": {
-                    "type": "string",
-                    "description": "Job label (instead of id)"
-                },
+                "id": {"type": "string", "description": ID_TEXT},
+                "label": {"type": "string", "description": LABEL_TEXT},
                 "enabled": {
                     "type": "boolean",
-                    "description": "Pause (false) or resume; resuming resets the failure budget"
+                    "description": "false pauses the job; true starts it again, also after 3 failed runs in a row paused it"
                 },
                 "wake_on_completion": {
                     "type": "boolean",
-                    "description": "Tool jobs only: true sends each fire's result to the creating session (trunk fallback); false stops it"
+                    "description": WAKE_TEXT
                 },
                 "model": {
                     "type": "string",
-                    "description": "Message jobs only: configured model id each fire's turn runs on (see ModelList); '' returns to your pinned model"
+                    "description": MODEL_TEXT
                 },
                 "when": {
                     "type": "string",
                     "enum": ["always", "attention", "quiet"],
-                    "description": "Recurring message jobs only. \"attention\": a fire runs its turn only when something waits on you (posts, unread activity, ready plan steps, a failed job) or the job's last turn is an hour old; other fires are quiet ticks with no model call. \"quiet\" (interval or cron): a due fire waits until nobody has talked to you for 4 hours, at most 12 hours past due. \"always\" (default): every fire runs."
+                    "description": WHEN_TEXT
                 },
                 "message": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Message jobs only: the instruction each fire delivers. The memory job's message is the runtime's marker and cannot be replaced"
+                    "description": MESSAGE_TEXT
                 },
                 "interval_ms": {
                     "type": "integer",
-                    "description": "Recurring interval in ms (message jobs: at least 60000)"
+                    "description": INTERVAL_TEXT
                 },
                 "cron": {
                     "type": "string",
-                    "description": "5-field cron expression"
+                    "description": CRON_TEXT
                 },
                 "timezone": {
                     "type": "string",
-                    "description": "IANA zone for cron, e.g. 'Europe/Berlin' (default: this machine's)"
+                    "description": TIMEZONE_TEXT
                 },
                 "idle_ms": {
                     "type": "integer",
-                    "description": "Fire once per quiet stretch: after nobody has talked to you this long, in ms (whole minutes)"
+                    "description": IDLE_TEXT
                 }
             },
             "allOf": [
-                {"anyOf": [{"required": ["id"]}, {"required": ["label"]}]},
+                {"oneOf": [{"required": ["id"]}, {"required": ["label"]}]},
                 {"anyOf": [
                     {"required": ["enabled"]}, {"required": ["wake_on_completion"]},
                     {"required": ["model"]}, {"required": ["when"]}, {"required": ["message"]},
@@ -243,28 +237,20 @@ impl Tool for CronUpdateAction {
             ));
         }
 
-        let job_id = if let Some(id) = args.id.clone().filter(|s| !s.is_empty()) {
-            verify_id_belongs_to_principal(&*runtime, &id, &principal_id, &ctx.acting_for())
-                .await?;
-            id
-        } else if let Some(label) = args.label.clone() {
-            resolve_id_by_label(&*runtime, &label, &principal_id, &ctx.acting_for()).await?
-        } else {
-            return Err(anyhow::anyhow!(
-                "Either id or label is required for Cron action update"
-            ));
-        };
+        let jobs = runtime.list_jobs().await?;
+        let job = resolve_job(
+            jobs.clone(),
+            args.id.as_deref(),
+            args.label.as_deref(),
+            &principal_id,
+            &ctx.acting_for(),
+        )?;
+        let job_id = job.id.clone();
         if args.enabled == Some(false) {
             if let Some(refusal) = crate::tools::seeded_job_refusal(&job_id, &ctx.acting_for()) {
                 return Err(anyhow::anyhow!(refusal));
             }
         }
-        let jobs = runtime.list_jobs().await?;
-        let job: &CronJob = jobs
-            .iter()
-            .find(|j| j.id == job_id && j.principal_id.0 == principal_id)
-            .ok_or_else(|| anyhow::anyhow!("Job '{job_id}' not found"))?;
-
         let patch = JobPatch {
             enabled: args.enabled,
             wake_on_completion: args.wake_on_completion,
@@ -294,10 +280,14 @@ impl Tool for CronUpdateAction {
         runtime.update_job(&owner, &job_id, &patch).await?;
         let mut out = json!({
             "updated": true,
-            "job_id": job_id,
-            "enabled": patch.enabled,
-            "wake_on_completion": patch.wake_on_completion,
+            "id": job_id,
         });
+        if let Some(enabled) = patch.enabled {
+            out["enabled"] = json!(enabled);
+        }
+        if let Some(wake) = patch.wake_on_completion {
+            out["wake_on_completion"] = json!(wake);
+        }
         if let Some(model) = patch.model {
             out["model"] = json!(model);
         }
@@ -305,7 +295,9 @@ impl Tool for CronUpdateAction {
             out["when"] = json!(when.as_str());
         }
         if let Some(schedule) = &patch.schedule {
-            out["schedule"] = json!(schedule.display());
+            let next_run = calculate_next_run(schedule, chrono::Utc::now())?;
+            out["schedule"] = render_schedule(schedule);
+            out["next_run_at"] = render_next_run(schedule, next_run);
         }
         if patch.message.is_some() {
             out["message_replaced"] = json!(true);
@@ -366,7 +358,7 @@ mod tests {
         for (params, refusal) in [
             (
                 serde_json::json!({"interval_ms": 60_000, "cron": "0 3 * * *"}),
-                "one new schedule",
+                "`interval_ms` and `cron` were given",
             ),
             (
                 serde_json::json!({"timezone": "Asia/Tokyo"}),

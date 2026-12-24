@@ -8,13 +8,20 @@
 //! owner instead of applied. Pending changes and requests sit in the
 //! peko's local state, never in the workspace.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use chrono::{DateTime, Utc};
+use peko_channel::ChannelPort;
 use serde::{Deserialize, Serialize};
 
 use super::access::{Access, ACCESS_FILE};
-use super::matrix::{Cap, Cell, Clearance, Column, Matrix};
+use super::access_compare::risk_of;
+pub use super::access_compare::{judge, widenings, Assessment};
+pub(super) use super::access_give::{cannot_keep, keep};
+pub use super::access_give::{give, own_column};
+use super::matrix::{Cap, Cell, CellRule, Clearance, Column, Matrix};
 
 /// Where pending changes and requests are kept, beside the sessions.
 pub const PENDING_FILE: &str = "access_pending.json";
@@ -289,6 +296,30 @@ impl Change {
     }
 }
 
+/// `changes` with each actor by the address their own column has.
+#[must_use]
+pub fn by_own_address(
+    matrix: &Matrix,
+    mut changes: Vec<Change>,
+    same_actor: &dyn Fn(&str, &str) -> bool,
+) -> Vec<Change> {
+    for change in &mut changes {
+        if let Change::Tag { actor, .. }
+        | Change::Cell {
+            column: Target::Actor(actor),
+            ..
+        }
+        | Change::Setting {
+            column: Target::Actor(actor),
+            ..
+        } = change
+        {
+            *actor = own_column(matrix, actor, same_actor);
+        }
+    }
+    changes
+}
+
 /// Apply `changes` to `text` (an `ACCESS.toml`), returning the new text,
 /// which is checked to parse. A version-1 file becomes version 2.
 pub fn apply(text: &str, changes: &[Change]) -> Result<String, String> {
@@ -367,26 +398,25 @@ pub fn apply(text: &str, changes: &[Change]) -> Result<String, String> {
                 until,
                 ..
             } => {
-                // A plain list entry for the same resource would shadow
-                // the cell; it moves into the cells table.
+                let row = super::access::row_of(resource);
+                // A plain list entry for the same row moves into the cells
+                // table, and the row keeps one spelling there.
                 for (list, prefix) in [
                     ("tools", ""),
                     ("mcp", "mcp:"),
                     ("read", "read:"),
                     ("write", "write:"),
                 ] {
-                    if let Some(name) = resource
-                        .strip_prefix(prefix)
-                        .filter(|_| prefix.is_empty() != resource.contains(':'))
-                    {
-                        if let Some(array) = table.get_mut(list).and_then(Item::as_array_mut) {
-                            array.retain(|v| {
-                                v.as_str().is_none_or(|s| {
-                                    s.trim_end_matches('/') != name.trim_end_matches('/')
-                                })
-                            });
-                        }
+                    if let Some(array) = table.get_mut(list).and_then(Item::as_array_mut) {
+                        array.retain(|v| {
+                            v.as_str().is_none_or(|s| {
+                                super::access::row_of(&format!("{prefix}{s}")) != row
+                            })
+                        });
                     }
+                }
+                if cell.is_none() && !table.contains_key("cells") {
+                    continue;
                 }
                 if !table.contains_key("cells") {
                     table.insert("cells", Item::Table(Table::new()));
@@ -394,22 +424,28 @@ pub fn apply(text: &str, changes: &[Change]) -> Result<String, String> {
                 let cells = table["cells"]
                     .as_table_mut()
                     .ok_or("`cells` in ACCESS.toml is not a table")?;
-                match (cell, until) {
-                    (None, _) => {
-                        cells.remove(resource);
+                cells.retain(|key, _| key == row || super::access::row_of(key) != row);
+                match cell {
+                    None => {
+                        cells.remove(&row);
                     }
-                    (Some(cell), None) => {
-                        cells.insert(resource, toml_edit::value(cell.as_str()));
-                    }
-                    (Some(cell), Some(until)) => {
-                        let mut inline = toml_edit::InlineTable::new();
-                        inline.insert("cell", cell.as_str().into());
-                        inline.insert("until", until.to_rfc3339().into());
-                        cells.insert(resource, Item::Value(toml_edit::Value::InlineTable(inline)));
+                    Some(cell) => {
+                        let rule = CellRule {
+                            until: *until,
+                            ..CellRule::plain(*cell)
+                        };
+                        cells.insert(&row, cell_item(&rule));
                     }
                 }
             }
             Change::Setting { key, value, .. } => match value {
+                _ if matches!(key.as_str(), "unlisted" | "unclear") => {
+                    split_ask_owner(table);
+                    match value {
+                        Some(value) => table.insert(key, toml_edit::value(value.as_str())),
+                        None => table.remove(key),
+                    };
+                }
                 // ADR-146 D2: the file holds origins as a list.
                 Some(value) if key == "origins" => {
                     let mut list = toml_edit::Array::new();
@@ -442,6 +478,49 @@ pub fn apply(text: &str, changes: &[Change]) -> Result<String, String> {
     let updated = doc.to_string();
     Access::parse(&updated).map_err(|e| format!("the change would not be valid: {e}"))?;
     Ok(updated)
+}
+
+/// Version 1's `ask_owner` says `unlisted` and `unclear` at once: written
+/// as the two, so that one can change.
+fn split_ask_owner(table: &mut toml_edit::Table) {
+    let comment = table.key("ask_owner").map(|key| key.leaf_decor().clone());
+    let Some(ask) = table.remove("ask_owner").and_then(|item| item.as_bool()) else {
+        return;
+    };
+    let cell = if ask { Cell::Ask } else { Cell::Deny };
+    for setting in ["unlisted", "unclear"] {
+        if !table.contains_key(setting) {
+            table.insert(setting, toml_edit::value(cell.as_str()));
+        }
+    }
+    if let (Some(mut key), Some(comment)) = (table.key_mut("unclear"), comment) {
+        *key.leaf_decor_mut() = comment;
+    }
+}
+
+/// A cell as the file keeps it.
+pub(super) fn cell_item(rule: &CellRule) -> toml_edit::Item {
+    if rule.until.is_none() && rule.in_.is_empty() {
+        return toml_edit::value(rule.cell.as_str());
+    }
+    let mut inline = toml_edit::InlineTable::new();
+    inline.insert("cell", rule.cell.as_str().into());
+    if let Some(until) = rule.until {
+        inline.insert("until", until.to_rfc3339().into());
+    }
+    if !rule.in_.is_empty() {
+        let places: toml_edit::Array = rule.in_.iter().map(String::as_str).collect();
+        inline.insert("in", places.into());
+    }
+    toml_edit::Item::Value(toml_edit::Value::InlineTable(inline))
+}
+
+/// What a cell in the file says.
+pub(super) fn cell_in(item: &toml_edit::Item) -> Option<Cell> {
+    let text = item
+        .as_str()
+        .or_else(|| item.get("cell").and_then(toml_edit::Item::as_str))?;
+    Cell::parse(text).ok()
 }
 
 /// The `[tag.<name>]` table, made when missing (ADR-144 D5).
@@ -493,7 +572,7 @@ fn ensure_label(doc: &mut toml_edit::DocumentMut, name: &str) -> Result<(), Stri
 
 /// The table an actor's own column is in: a v1 `[contact]` section keeps
 /// it there, otherwise `[actor."…"]`, made when missing.
-fn actor_table<'a>(
+pub(super) fn actor_table<'a>(
     doc: &'a mut toml_edit::DocumentMut,
     actor: &str,
 ) -> Result<&'a mut toml_edit::Table, String> {
@@ -620,134 +699,27 @@ fn drop_label(doc: &mut toml_edit::DocumentMut, tag: &str) -> Result<(), String>
     Ok(())
 }
 
-/// What a change does to someone's reach (D10, D11).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Assessment {
-    /// It gives someone other than the owner more than they had.
-    pub widening: bool,
-    /// Risk lines, written by the runtime: a change with any waits for
-    /// the owner's Confirm.
-    pub risks: Vec<String>,
-}
-
-/// Resources a non-owner reaching would make a risk line (the old floor,
-/// and what runs code as the computer's user).
-fn risk_of(resource: &str) -> Option<&'static str> {
-    Some(match resource {
-        "Bash" => "run commands on this computer, as you",
-        "Computer" => "use your screen, mouse and keyboard",
-        "Browser" => "use this peko's signed-in browser",
-        "Secret" => "ask you for secrets",
-        "Plan" | "Changes" => "change your plans and undo your work",
-        "Agent:as_owner" => "hand you tasks that run as you",
-        r if r.starts_with("Channel:") => "change who is in your groups and who can reach this peko",
-        r if r.starts_with("post:") => "post into a conversation they are not part of",
-        r if r.starts_with("write:hooks")
-            || r.starts_with("write:mcp")
-            || r.starts_with("write:skills")
-            || r.starts_with("write:workflows") =>
-        {
-            "write code this peko runs as you, and with it change these rules and the record of what it did"
-        }
-        r if r.starts_with("write:") => "change files in this peko's workspace",
-        _ => return None,
-    })
-}
-
-/// Judge `changes` against the matrix before them.
+/// `changes` in a sentence, with what else they open.
 #[must_use]
-pub fn assess(before: &Matrix, changes: &[Change], name: &dyn Fn(&Target) -> String) -> Assessment {
-    let mut out = Assessment::default();
-    let mut risk = |line: String| {
-        if !out.risks.contains(&line) {
-            out.risks.push(line);
-        }
-    };
-    let mut widening = false;
-    for change in changes {
-        let Some(column) = change.column() else {
-            continue;
-        };
-        let who = name(column);
-        match change {
-            Change::Cell { column, .. } if *column == Target::Owner => {}
-            Change::Cell {
-                column,
-                resource,
-                cell,
-                ..
-            } => {
-                let was = column_of(before, column)
-                    .and_then(|c| c.cells.get(resource))
-                    .map(|r| r.cell);
-                let now = *cell;
-                let wider = match (was, now) {
-                    (_, None) => false,
-                    (None, Some(c)) => c != Cell::Deny,
-                    (Some(w), Some(c)) => c > w,
-                };
-                if wider {
-                    widening = true;
-                    if let Some(what) = risk_of(resource).filter(|_| now.is_some_and(Cell::runs)) {
-                        risk(format!("Anyone who can talk to {who} can now {what}."));
-                    }
-                }
-            }
-            Change::Setting { column, key, value } => match (key.as_str(), value.as_deref()) {
-                ("clearance", Some("owner")) => {
-                    widening = true;
-                    risk(format!(
-                        "{who} can now do everything you can on this peko: run commands on this \
-                         computer, read its conversations with you, and change these rules and \
-                         the record of what it did. Anyone who can talk to {who} can steer that."
-                    ));
-                }
-                ("clearance", Some(_)) => widening = true,
-                ("cap", Some("driver")) => {
-                    widening = true;
-                    risk(format!(
-                        "In {who}, each turn gets the standing of whoever started it, so \
-                         whatever any member writes there can reach a turn with that standing."
-                    ));
-                }
-                ("unlisted" | "unclear", Some("ask")) => {
-                    widening = true;
-                    if !matches!(column, Target::Owner) {
-                        risk(format!("{who}'s requests for more now reach you as cards."));
-                    }
-                }
-                // ADR-141 D8: no budget lets them spend without a stop.
-                ("budget", None) => widening = true,
-                // ADR-146 D2: a website not listed before opens this peko
-                // to whoever opens that site.
-                ("origins", Some(value)) => {
-                    let had = &before.visitors.origins;
-                    let new: Vec<String> = origins_of(value)
-                        .into_iter()
-                        .filter(|o| !had.contains(o))
-                        .collect();
-                    if !new.is_empty() {
-                        widening = true;
-                        risk(format!(
-                            "Anyone on the internet who opens {} can talk to this peko, with what \
-                             visitors reach here, and every reply is your money up to the budgets.",
-                            new.join(" or ")
-                        ));
-                    }
-                }
-                _ => {}
-            },
-            Change::Tag { .. } | Change::Rank { .. } | Change::Drop { .. } => {}
-        }
+pub fn summary(
+    changes: &[Change],
+    judged: &Assessment,
+    name: &dyn Fn(&Target) -> String,
+) -> String {
+    let said: Vec<String> = changes.iter().map(|c| c.describe(name)).collect();
+    let mut out = said.join("; ");
+    if !judged.also.is_empty() {
+        let rows: Vec<String> = judged.also.iter().map(|row| format!("`{row}`")).collect();
+        out.push_str(&format!(
+            " (this also opens {}, which another row kept back)",
+            rows.join(", ")
+        ));
     }
-    out.widening = widening;
-    // A request that only reaches you is not a risk to anyone else.
-    out.risks
-        .retain(|r| !r.ends_with("now reach you as cards."));
     out
 }
 
-fn column_of<'a>(m: &'a Matrix, target: &Target) -> Option<&'a Column> {
+/// The column `target` names in `m`, if the file has it.
+pub(crate) fn column_of<'a>(m: &'a Matrix, target: &Target) -> Option<&'a Column> {
     match target {
         Target::Owner => Some(&m.owner),
         Target::Visitors => Some(&m.visitors),
@@ -757,124 +729,6 @@ fn column_of<'a>(m: &'a Matrix, target: &Target) -> Option<&'a Column> {
         Target::Conversation(_) => None,
         Target::Tag(t) => m.label(t),
     }
-}
-
-/// Judge `changes` by what they do (ADR-134 D11, ADR-144 D5): each cell and
-/// setting as [`assess`] does, and, when tags or their rank change, every
-/// tagged actor resolved before and after.
-#[must_use]
-pub fn judge(
-    before: &Matrix,
-    after: &Matrix,
-    changes: &[Change],
-    name: &dyn Fn(&Target) -> String,
-) -> Assessment {
-    let named = |t: &Target| match t {
-        Target::Tag(tag) => {
-            let n = after.holders(tag).len().max(before.holders(tag).len());
-            format!("everyone tagged `{tag}` ({n} now)")
-        }
-        other => name(other),
-    };
-    let mut out = assess(before, changes, &named);
-    let tagging = changes
-        .iter()
-        .any(|c| c.is_tagging() || matches!(c.column(), Some(Target::Tag(_))));
-    if !tagging {
-        return out;
-    }
-    let mut actors: Vec<String> = Vec::new();
-    for m in [before, after] {
-        for (actor, column) in &m.actors {
-            if !column.tags.is_empty() && !actors.contains(actor) {
-                actors.push(actor.clone());
-            }
-        }
-    }
-    let people = people_diff(before, after, &actors, name);
-    out.widening |= people.widening;
-    for risk in people.risks {
-        if !out.risks.contains(&risk) {
-            out.risks.push(risk);
-        }
-    }
-    out
-}
-
-/// What `after` gives each of `actors` that `before` did not.
-fn people_diff(
-    before: &Matrix,
-    after: &Matrix,
-    actors: &[String],
-    name: &dyn Fn(&Target) -> String,
-) -> Assessment {
-    let same = |a: &str, b: &str| a == b;
-    let mut keys: Vec<String> = Vec::new();
-    for m in [before, after] {
-        let columns = std::iter::once(&m.visitors)
-            .chain(m.actors.iter().map(|(_, c)| c))
-            .chain(m.members.iter().map(|(_, c)| c))
-            .chain(m.mine.iter())
-            .chain(m.labels.iter().map(|(_, c)| c));
-        for column in columns {
-            for (key, _) in column.ordered() {
-                if !keys.contains(key) {
-                    keys.push(key.clone());
-                }
-            }
-        }
-    }
-    let now = Utc::now();
-    let mut out = Assessment::default();
-    for actor in actors {
-        let who = crate::security::matrix::Who {
-            actor,
-            conversation: None,
-            mine: false,
-            same_actor: &same,
-        };
-        let label = name(&Target::Actor(actor.clone()));
-        if after.has_owner_clearance(actor, false, &same)
-            && !before.has_owner_clearance(actor, false, &same)
-        {
-            out.widening = true;
-            out.risks.push(format!(
-                "{label} can now do everything you can on this peko: run commands on this \
-                 computer, read its conversations with you, and change the record of what it \
-                 did. Anyone who can talk to {label} can steer that."
-            ));
-        }
-        if before.budget(&who).is_some() && after.budget(&who).is_none() {
-            out.widening = true;
-        }
-        for (b, a) in [
-            (before.unlisted(&who), after.unlisted(&who)),
-            (before.unclear(&who), after.unclear(&who)),
-        ] {
-            out.widening |= a > b;
-        }
-        for key in &keys {
-            let kind = key
-                .split_once(':')
-                .filter(|(k, _)| !matches!(*k, "read" | "write" | "post" | "mcp"))
-                .map(|(k, _)| k.to_string());
-            let resolve = |m: &Matrix| {
-                m.cell(&who, key, kind.as_deref(), now)
-                    .map_or_else(|| m.unlisted(&who), |(c, _)| c)
-            };
-            let (was, now_cell) = (resolve(before), resolve(after));
-            if now_cell > was {
-                out.widening = true;
-                if let Some(what) = risk_of(key).filter(|_| now_cell.runs() && !was.runs()) {
-                    let line = format!("Anyone who can talk to {label} can now {what}.");
-                    if !out.risks.contains(&line) {
-                        out.risks.push(line);
-                    }
-                }
-            }
-        }
-    }
-    out
 }
 
 /// The origins a setting's value names: separated by spaces or commas, as
@@ -1042,6 +896,9 @@ pub enum PendingKind {
     /// ADR-143 D12: a hook a run wrote, not loaded until the owner
     /// confirms it. `text` is the hook's id.
     Hook,
+    /// Taking back a change that kept something from someone. `text` is the
+    /// change's id.
+    Undo,
 }
 
 /// One card waiting for the owner.
@@ -1102,7 +959,7 @@ pub fn local_file(sessions: &Path, file: &str) -> PathBuf {
 /// its pending cards: `ACCESS.toml` and the copy change together, and
 /// each change to the cards is a small read, edit and write. Not
 /// re-entrant: what runs under it calls the `_locked` functions.
-static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static LOCK: Mutex<()> = Mutex::new(());
 
 fn lock() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock()
@@ -1129,8 +986,9 @@ fn save_pending(path: &Path, items: &[Pending]) -> Result<(), String> {
     peko_fs_persistence::atomic_write(path, &bytes).map_err(|e| e.to_string())
 }
 
-/// File `item`, unless the same actor already asked for the same changes.
-/// Returns the id of the card that waits.
+/// File `item`, unless the same actor already asked for the same changes
+/// and they still do what that card says. Returns the id of the card that
+/// waits.
 pub fn hold(path: &Path, item: Pending) -> Result<String, String> {
     let _guard = lock();
     hold_locked(path, item)
@@ -1138,14 +996,23 @@ pub fn hold(path: &Path, item: Pending) -> Result<String, String> {
 
 fn hold_locked(path: &Path, mut item: Pending) -> Result<String, String> {
     let mut items = pending_locked(path)?;
-    if let Some(same) = items.iter().find(|p| {
+    // The file as it is now takes the place of the edit a card shows.
+    if item.kind == PendingKind::HandEdit {
+        items.retain(|p| p.kind != PendingKind::HandEdit);
+    }
+    if let Some(at) = items.iter().position(|p| {
         p.by == item.by
             && p.changes == item.changes
             && p.kind == item.kind
-            // A hook's card has no changes; `text` says which hook.
-            && (p.kind != PendingKind::Hook || p.text == item.text)
+            // These cards have no changes; `text` says which hook or undo.
+            && (!matches!(p.kind, PendingKind::Hook | PendingKind::Undo) || p.text == item.text)
     }) {
-        return Ok(same.id.clone());
+        let same = &items[at];
+        if same.risks == item.risks && same.summary == item.summary {
+            return Ok(same.id.clone());
+        }
+        // A yes to what the old one said would not be a yes to this.
+        items.remove(at);
     }
     if item.id.is_empty() {
         item.id = format!(
@@ -1199,10 +1066,7 @@ pub fn write_with(
     touched: &[String],
 ) -> Result<String, String> {
     let _guard = lock();
-    if current_text(workspace) != before {
-        return Err("ACCESS.toml changed meanwhile, so nothing was written; try again".into());
-    }
-    write_accepted_locked(workspace, Some(log.with_file_name(LAST_FILE)), after)?;
+    write_locked(workspace, log.parent(), before, after)?;
     let entry = Applied {
         id: format!("chg_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]),
         at: Utc::now(),
@@ -1250,32 +1114,44 @@ pub fn history(log: &Path) -> Vec<Applied> {
     out
 }
 
-/// Undo the change `id` (or the newest one): restore the text before it,
-/// when the file is still what it left. Returns what was undone.
-pub fn undo(workspace: &Path, log: &Path, id: Option<&str>) -> Result<String, String> {
-    let _guard = lock();
-    let entries = history(log);
+/// The change `id` (or the newest one), when it can be undone: the file is
+/// still what it left.
+pub fn undoable(workspace: &Path, log: &Path, id: Option<&str>) -> Result<Applied, String> {
+    let mut entries = history(log).into_iter();
     let entry = match id {
-        Some(id) => entries.iter().find(|e| e.id == id),
-        None => entries.iter().rev().find(|e| !e.undone),
+        Some(id) => entries.find(|e| e.id == id),
+        None => entries.rev().find(|e| !e.undone),
     }
     .ok_or("no change to undo")?;
     if entry.undone {
         return Err(format!("{} is already undone", entry.id));
     }
-    let file = workspace.join(ACCESS_FILE);
-    let now = std::fs::read_to_string(&file).unwrap_or_default();
+    let now = current_text(workspace);
     if now != entry.after {
+        // The newest entry is the last change only where nothing changed
+        // the file without one.
+        let last = history(log).into_iter().rev().find(|e| !e.undone);
+        let way_out = if last.is_some_and(|e| e.id != entry.id && e.after == now) {
+            "undo the later changes first"
+        } else {
+            "what changed it last (an *Always*, the sharing screen, an edit of the file or an \
+             import) cannot be undone here, so set the rule you want instead"
+        };
         return Err(format!(
-            "ACCESS.toml has changed since {} ({}); undo the later changes first",
+            "ACCESS.toml has changed since {} ({}); {way_out}",
             entry.id, entry.summary
         ));
     }
-    write_accepted_locked(
-        workspace,
-        Some(log.with_file_name(LAST_FILE)),
-        &entry.before,
-    )?;
+    Ok(entry)
+}
+
+/// Undo the change `id` (or the newest one): restore the text before it.
+/// Returns what was undone.
+pub fn undo(workspace: &Path, log: &Path, id: Option<&str>) -> Result<String, String> {
+    let _guard = lock();
+    ready_locked(workspace, log.parent())?;
+    let entry = undoable(workspace, log, id)?;
+    write_locked(workspace, log.parent(), &entry.after, &entry.before)?;
     let mut done = entry.clone();
     done.undone = true;
     use std::io::Write;
@@ -1295,8 +1171,10 @@ pub fn undo(workspace: &Path, log: &Path, id: Option<&str>) -> Result<String, St
 /// The current text of the workspace's file, or the seeded one.
 #[must_use]
 pub fn current_text(workspace: &Path) -> String {
-    std::fs::read_to_string(workspace.join(ACCESS_FILE))
-        .unwrap_or_else(|_| super::access::seeded_text(workspace))
+    match on_disk(workspace) {
+        Ok(Some(text)) => text,
+        _ => super::access::seeded_text(workspace),
+    }
 }
 
 /// Whether `clearance` in `column` names the owner (for describing).
@@ -1337,20 +1215,17 @@ pub fn owner_set(
     confirm: bool,
 ) -> Result<SetOutcome, String> {
     validate(changes)?;
-    let access = Access::load(workspace);
-    if let Some(error) = &access.error {
-        return Err(format!("ACCESS.toml is not valid ({error}); fix it first"));
-    }
+    ready(workspace, sessions.parent())?;
     let before = current_text(workspace);
+    let access = Access::parse_at(&before, workspace)
+        .map_err(|error| format!("ACCESS.toml is not valid ({error}); fix it first"))?;
+    let same = same_actor_at(workspace);
+    let changes = &by_own_address(&access.matrix, changes.to_vec(), &same);
     let after = apply(&before, changes)?;
     let name = |t: &Target| t.describe();
-    let summary = changes
-        .iter()
-        .map(|c| c.describe(&name))
-        .collect::<Vec<_>>()
-        .join("; ");
     let after_matrix = Access::parse(&after)?.matrix;
-    let assessment = judge(&access.matrix, &after_matrix, changes, &name);
+    let assessment = judge(&access.matrix, &after_matrix, changes, &name, &same);
+    let summary = summary(changes, &assessment, &name);
     if !assessment.risks.is_empty() && !confirm {
         return Ok(SetOutcome {
             applied: None,
@@ -1401,12 +1276,7 @@ pub fn reset_for_new_owner(text: &str) -> Result<(String, Vec<String>), String> 
             let risky: Vec<String> = cells
                 .iter()
                 .filter(|(key, item)| {
-                    risk_of(key).is_some()
-                        && item
-                            .as_str()
-                            .or_else(|| item.get("cell").and_then(Item::as_str))
-                            .and_then(|c| Cell::parse(c).ok())
-                            .is_some_and(Cell::runs)
+                    risk_of(key).is_some() && cell_in(item).is_some_and(Cell::runs)
                 })
                 .map(|(key, _)| key.to_string())
                 .collect();
@@ -1453,125 +1323,262 @@ pub fn reset_for_new_owner(text: &str) -> Result<(String, Vec<String>), String> 
 /// The last `ACCESS.toml` the runtime accepted, beside the sessions.
 pub const LAST_FILE: &str = "access_last.toml";
 
-fn local_dirs() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, PathBuf>> {
-    static DIRS: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<PathBuf, PathBuf>>,
-    > = std::sync::OnceLock::new();
-    DIRS.get_or_init(Default::default)
+/// What is known of a loaded peko by its workspace.
+#[derive(Clone)]
+struct Home {
+    /// Where it keeps its local state.
+    local: PathBuf,
+    /// Knows which addresses are one actor's.
+    port: Option<Weak<dyn ChannelPort>>,
+}
+
+fn homes() -> &'static Mutex<HashMap<PathBuf, Home>> {
+    static HOMES: OnceLock<Mutex<HashMap<PathBuf, Home>>> = OnceLock::new();
+    HOMES.get_or_init(Default::default)
 }
 
 /// Remember where `workspace`'s peko keeps its local state, so a hand
-/// edit of its `ACCESS.toml` can be held (D11).
-pub fn register(workspace: &Path, sessions: &Path) {
-    local_dirs()
+/// edit of its `ACCESS.toml` can be held (D11), and which `port` knows the
+/// addresses in it.
+pub fn register(workspace: &Path, sessions: &Path, port: Option<&Arc<dyn ChannelPort>>) {
+    let Some(local) = sessions.parent() else {
+        return;
+    };
+    let home = Home {
+        local: local.to_path_buf(),
+        port: port.map(Arc::downgrade),
+    };
+    homes()
         .lock()
-        .expect("access dirs")
-        .insert(workspace.to_path_buf(), sessions.to_path_buf());
+        .expect("access homes")
+        .insert(super::floor::resolve(workspace), home);
 }
 
-fn sessions_for(workspace: &Path) -> Option<PathBuf> {
-    local_dirs()
+fn home(workspace: &Path) -> Option<Home> {
+    homes()
         .lock()
-        .expect("access dirs")
-        .get(workspace)
+        .expect("access homes")
+        .get(&super::floor::resolve(workspace))
         .cloned()
 }
 
-/// The text the runtime enforces for `workspace`, given what is on disk
-/// (ADR-134 D6 step 6, D11): the file when the runtime wrote it, or when
-/// it only narrows someone's reach; otherwise the last copy the runtime
-/// accepted, with a card for the owner (a widening edit, or a file that
-/// does not parse). Without a registered peko, the file.
-#[must_use]
-pub fn guarded_text(workspace: &Path, on_disk: String) -> String {
-    let Some(sessions) = sessions_for(workspace) else {
-        return on_disk;
+fn local_dir(workspace: &Path) -> Option<PathBuf> {
+    home(workspace).map(|home| home.local)
+}
+
+/// Whether two addresses are one actor's, as `workspace`'s peko knows them.
+pub fn same_actor_at(workspace: &Path) -> impl Fn(&str, &str) -> bool {
+    let port = home(workspace).and_then(|home| home.port?.upgrade());
+    let keys = super::shared_actor_keys(port);
+    move |a, b| super::same_address(&*keys, a, b)
+}
+
+/// The text the runtime enforces for `workspace` (ADR-134 D6 step 6, D11):
+/// the file when the runtime wrote it, or when it only narrows someone's
+/// reach; otherwise the last copy the runtime accepted, with a card for the
+/// owner (a widening edit, or a file that does not parse). A file taken away
+/// counts as the seeded one put in its place. `None` when there never was
+/// one. Without a registered peko, the file.
+pub fn in_force(workspace: &Path) -> Result<Option<String>, String> {
+    let on_disk = on_disk(workspace)?;
+    let Some(local) = local_dir(workspace) else {
+        return Ok(on_disk);
     };
-    let last_path = local_file(&sessions, LAST_FILE);
-    if std::fs::read_to_string(&last_path).is_ok_and(|last| last == on_disk) {
-        return on_disk;
+    let last = std::fs::read_to_string(local.join(LAST_FILE)).ok();
+    if on_disk.is_none() && last.is_none() {
+        return Ok(None);
+    }
+    // Asked at every call and prompt: nothing more is looked at when the
+    // file is as it was accepted and no card says otherwise.
+    let cards = std::fs::read_to_string(local.join(PENDING_FILE));
+    if on_disk.is_some() && on_disk == last && !cards.is_ok_and(|c| c.contains("hand_edit")) {
+        return Ok(on_disk);
     }
     // They differ: a hand edit, or the runtime changing both just now.
     // With the lock held no change is under way, so what is read now
     // tells the two apart.
     let _guard = lock();
-    let on_disk = std::fs::read_to_string(workspace.join(ACCESS_FILE)).unwrap_or(on_disk);
+    Ok(Some(settle_locked(workspace, &local).text))
+}
+
+/// The workspace's file, if there is one.
+fn on_disk(workspace: &Path) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(workspace.join(ACCESS_FILE)) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// What is in force, and why nothing else may be written meanwhile.
+struct Settled {
+    text: String,
+    waits: Option<String>,
+}
+
+/// Compare the file with the last copy accepted: an edit that gives no one
+/// more is accepted, any other is judged once and gets its card.
+fn settle_locked(workspace: &Path, local: &Path) -> Settled {
+    let last_path = local.join(LAST_FILE);
+    let cards = local.join(PENDING_FILE);
+    let text = current_text(workspace);
+    let accepted = |text: String| Settled { text, waits: None };
     let Ok(last) = std::fs::read_to_string(&last_path) else {
         // First sight: what is there now is what the owner had.
-        if Access::parse(&on_disk).is_ok() {
-            keep_last(&last_path, &on_disk);
+        if Access::parse(&text).is_ok() {
+            keep_last(&last_path, &text);
         }
-        return on_disk;
+        return accepted(text);
     };
-    if last == on_disk {
-        return on_disk;
+    if last == text {
+        drop_hand_edit(&cards);
+        return accepted(text);
     }
-    let held = |summary: String, risks: Vec<String>| {
-        let filed = hold_locked(
-            &local_file(&sessions, PENDING_FILE),
-            Pending {
-                id: format!("{REQUEST_ID_PREFIX}{}", short_hash(&on_disk)),
-                kind: PendingKind::HandEdit,
-                at: Utc::now(),
-                by: "ACCESS.toml".into(),
-                by_name: None,
-                conversation: None,
-                changes: Vec::new(),
-                summary,
-                risks,
-                why: "the file was edited outside Peko".into(),
-                text: Some(last.clone()),
-                words: None,
-            },
-        );
-        if let Err(e) = filed {
-            tracing::error!("an edit of ACCESS.toml waits for the owner without a card: {e}");
-        }
+    let new = Access::parse(&text);
+    let card = format!("{REQUEST_ID_PREFIX}{}", short_hash(&text));
+    let waits = |summary: &str| {
+        let way_out = match &new {
+            Ok(_) => "Approve or deny it first",
+            Err(_) => "Fix the file, or deny the edit",
+        };
+        format!(
+            "ACCESS.toml was edited outside Peko and the edit waits for the owner, so nothing \
+             else in it changes until then ({summary}). {way_out}: in Peko Chat, or with `peko \
+             approve` or `peko deny` and its id `{card}`. Denying it puts the file back as it was"
+        )
     };
-    let Ok(new) = Access::parse(&on_disk) else {
-        let error = Access::parse(&on_disk).err().unwrap_or_default();
-        held(
-            format!("ACCESS.toml has an error ({error}); the last good copy stays in force until it is fixed"),
+    // An edit is judged once, and its card says that it was.
+    let judged = pending_locked(&cards).ok().and_then(|items| {
+        items
+            .into_iter()
+            .find(|p| p.id == card && p.text.as_ref() == Some(&last))
+    });
+    if let Some(card) = judged {
+        return Settled {
+            waits: Some(waits(&card.summary)),
+            text: last,
+        };
+    }
+    let (summary, risks) = match &new {
+        Err(error) => (
+            format!(
+                "ACCESS.toml has an error ({error}); the last good copy stays in force until it \
+                 is fixed"
+            ),
             Vec::new(),
-        );
-        return last;
+        ),
+        Ok(new) => {
+            // Nothing is known of a copy that does not parse, so all the
+            // file gives is new.
+            let old = Access::parse_at(&last, workspace)
+                .map(|access| access.matrix)
+                .unwrap_or_default();
+            let widened = widenings(&old, &new.matrix, &same_actor_at(workspace));
+            if widened.is_empty() {
+                keep_last(&last_path, &text);
+                return accepted(text);
+            }
+            let risks = widened
+                .iter()
+                .filter(|w| w.contains("clearance") || w.contains("uncapped"))
+                .map(|w| format!("Anyone who can steer {w}."))
+                .collect();
+            let summary = format!("A hand edit widens: {}", widened.join("; "));
+            (summary, risks)
+        }
     };
-    let Ok(old) = Access::parse(&last) else {
-        keep_last(&last_path, &on_disk);
-        return on_disk;
-    };
-    let widened = widenings(&old.matrix, &new.matrix);
-    if widened.is_empty() {
-        keep_last(&last_path, &on_disk);
-        return on_disk;
+    let why = waits(&summary);
+    let filed = hold_locked(
+        &cards,
+        Pending {
+            id: card.clone(),
+            kind: PendingKind::HandEdit,
+            at: Utc::now(),
+            by: "ACCESS.toml".into(),
+            by_name: None,
+            conversation: None,
+            changes: Vec::new(),
+            summary,
+            risks,
+            why: "the file was edited outside Peko".into(),
+            text: Some(last.clone()),
+            words: None,
+        },
+    );
+    if let Err(e) = filed {
+        tracing::error!("an edit of ACCESS.toml waits for the owner without a card: {e}");
     }
-    let risks = widened
-        .iter()
-        .filter(|w| w.contains("clearance") || w.contains("uncapped"))
-        .map(|w| format!("Anyone who can steer {w}."))
-        .collect();
-    held(format!("A hand edit widens: {}", widened.join("; ")), risks);
-    last
+    Settled {
+        text: last,
+        waits: Some(why),
+    }
 }
 
-/// Write `text` to `workspace`'s file as the runtime's own change (the
-/// owner's *Always*, a sharing screen, the seed, an edit they refused):
-/// it is the accepted copy too.
-pub fn write_accepted(workspace: &Path, text: &str) -> Result<(), String> {
-    let last = sessions_for(workspace).map(|sessions| local_file(&sessions, LAST_FILE));
+/// Whether the runtime may change `workspace`'s file now. While an edit made
+/// outside Peko waits for the owner it may not: a change written over it
+/// would put it in force unseen. `local` is where the peko keeps its local
+/// state, where the caller knows it.
+pub fn ready(workspace: &Path, local: Option<&Path>) -> Result<(), String> {
     let _guard = lock();
-    write_accepted_locked(workspace, last, text)
+    ready_locked(workspace, local)
 }
 
-fn write_accepted_locked(
-    workspace: &Path,
-    last: Option<PathBuf>,
-    text: &str,
-) -> Result<(), String> {
+fn ready_locked(workspace: &Path, local: Option<&Path>) -> Result<(), String> {
+    on_disk(workspace).map_err(|e| format!("ACCESS.toml cannot be read: {e}"))?;
+    let known = || local_dir(workspace);
+    let Some(local) = local.map(Path::to_path_buf).or_else(known) else {
+        return Ok(());
+    };
+    settle_locked(workspace, &local).waits.map_or(Ok(()), Err)
+}
+
+/// Write `after` to `workspace`'s file as the runtime's own change, worked
+/// out from the text `before` (the owner's *Always*, a sharing screen, the
+/// seed): it is the accepted copy too.
+pub fn write_accepted(workspace: &Path, before: &str, after: &str) -> Result<(), String> {
+    let _guard = lock();
+    write_locked(workspace, None, before, after)
+}
+
+/// Write the rules an import brings to `workspace`, whatever was there: they
+/// are the accepted copy too, so nothing asks about an edit nobody made.
+/// `local` is where the peko keeps its local state.
+pub fn import(workspace: &Path, local: &Path, text: &str) -> Result<(), String> {
+    let _guard = lock();
     peko_fs_persistence::atomic_write(&workspace.join(ACCESS_FILE), text.as_bytes())
         .map_err(|e| e.to_string())?;
-    if let Some(last) = last {
+    let last = local.join(LAST_FILE);
+    if Access::parse(text).is_ok() {
         keep_last(&last, text);
+        return Ok(());
+    }
+    // Nothing to go back to: the rules before the import are another
+    // peko's.
+    drop_hand_edit(&local.join(PENDING_FILE));
+    match std::fs::remove_file(&last) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// Every other change the runtime makes to `ACCESS.toml` is written here.
+fn write_locked(
+    workspace: &Path,
+    local: Option<&Path>,
+    before: &str,
+    after: &str,
+) -> Result<(), String> {
+    ready_locked(workspace, local)?;
+    if current_text(workspace) != before {
+        return Err("ACCESS.toml changed meanwhile, so nothing was written; try again".into());
+    }
+    peko_fs_persistence::atomic_write(&workspace.join(ACCESS_FILE), after.as_bytes())
+        .map_err(|e| e.to_string())?;
+    if let Some(local) = local
+        .map(Path::to_path_buf)
+        .or_else(|| local_dir(workspace))
+    {
+        keep_last(&local.join(LAST_FILE), after);
     }
     Ok(())
 }
@@ -1583,15 +1590,20 @@ fn keep_last(last: &Path, text: &str) {
         tracing::warn!(path = %last.display(), "the accepted access matrix was not kept: {e}");
         return;
     }
-    // The file is accepted, so no edit of it waits any more.
-    let cards = last.with_file_name(PENDING_FILE);
-    if let Ok(mut items) = pending_locked(&cards) {
-        let filed = items.len();
-        items.retain(|p| p.kind != PendingKind::HandEdit);
-        if items.len() < filed {
-            if let Err(e) = save_pending(&cards, &items) {
-                tracing::warn!("the card of an old ACCESS.toml edit was not removed: {e}");
-            }
+    drop_hand_edit(&last.with_file_name(PENDING_FILE));
+}
+
+/// Take the card of an edit away: the file is as it was accepted, so no edit
+/// of it waits any more.
+fn drop_hand_edit(cards: &Path) {
+    let Ok(mut items) = pending_locked(cards) else {
+        return;
+    };
+    let filed = items.len();
+    items.retain(|p| p.kind != PendingKind::HandEdit);
+    if items.len() < filed {
+        if let Err(e) = save_pending(cards, &items) {
+            tracing::warn!("the card of an old ACCESS.toml edit was not removed: {e}");
         }
     }
 }
@@ -1601,26 +1613,43 @@ fn keep_last(last: &Path, text: &str) {
 /// gives no one more stays.
 pub fn refuse_hand_edit(sessions: &Path, workspace: &Path) -> Result<(), String> {
     let _guard = lock();
-    let last = std::fs::read_to_string(local_file(sessions, LAST_FILE))
-        .map_err(|e| format!("the accepted ACCESS.toml cannot be read: {e}"))?;
-    let file = workspace.join(ACCESS_FILE);
-    let narrower = std::fs::read_to_string(&file)
-        .ok()
-        .and_then(|text| Access::parse(&text).ok())
-        .zip(Access::parse(&last).ok())
-        .is_some_and(|(new, old)| widenings(&old.matrix, &new.matrix).is_empty());
-    if narrower {
+    let local = sessions.parent().ok_or("the peko has no local state")?;
+    let settled = settle_locked(workspace, local);
+    if settled.waits.is_none() {
         return Ok(());
     }
-    peko_fs_persistence::atomic_write(&file, last.as_bytes()).map_err(|e| e.to_string())
+    peko_fs_persistence::atomic_write(&workspace.join(ACCESS_FILE), settled.text.as_bytes())
+        .map_err(|e| e.to_string())?;
+    drop_hand_edit(&local.join(PENDING_FILE));
+    Ok(())
 }
 
-/// Accept the file as it is now (the owner confirmed a hand edit).
-pub fn accept_hand_edit(sessions: &Path, workspace: &Path) {
+/// Accept the hand edit `card` shows, which the owner confirmed. Whatever
+/// else the file says by now waits on a card of its own.
+pub fn accept_hand_edit(sessions: &Path, workspace: &Path, card: &Pending) -> Result<(), String> {
     let _guard = lock();
-    if let Ok(text) = std::fs::read_to_string(workspace.join(ACCESS_FILE)) {
-        keep_last(&local_file(sessions, LAST_FILE), &text);
+    let local = sessions.parent().ok_or("the peko has no local state")?;
+    let settled = settle_locked(workspace, local);
+    let Some(waits) = settled.waits else {
+        return Err(
+            "ACCESS.toml gives no one more than before any more, so there was no edit to keep"
+                .into(),
+        );
+    };
+    let text = current_text(workspace);
+    if Access::parse(&text).is_err() {
+        return Err(waits);
     }
+    let shown = format!("{REQUEST_ID_PREFIX}{}", short_hash(&text));
+    if card.id != shown || card.text.as_ref() != Some(&settled.text) {
+        return Err(
+            "ACCESS.toml was edited again after this card was made, so nothing was kept. A new \
+             card shows the file as it is now"
+                .into(),
+        );
+    }
+    keep_last(&local.join(LAST_FILE), &text);
+    Ok(())
 }
 
 fn short_hash(text: &str) -> String {
@@ -1633,83 +1662,22 @@ fn short_hash(text: &str) -> String {
     })
 }
 
-/// Where `after` gives someone other than the owner more than `before`.
-#[must_use]
-pub fn widenings(before: &Matrix, after: &Matrix) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut columns: Vec<(String, Option<&Column>, &Column)> =
-        vec![("visitors".into(), Some(&before.visitors), &after.visitors)];
-    for (a, c) in &after.actors {
-        columns.push((
-            a.clone(),
-            before.actors.iter().find(|(x, _)| x == a).map(|(_, c)| c),
-            c,
-        ));
-    }
-    for (g, c) in &after.members {
-        columns.push((
-            format!("members of {g}"),
-            before.members.iter().find(|(x, _)| x == g).map(|(_, c)| c),
-            c,
-        ));
-    }
-    if let Some(c) = &after.mine {
-        columns.push(("your other pekos".into(), before.mine.as_ref(), c));
-    }
-    for (name, was, now) in columns {
-        if now.clearance == Some(Clearance::Owner)
-            && was.is_none_or(|w| w.clearance != Some(Clearance::Owner))
-        {
-            out.push(format!("{name} (owner clearance)"));
-        }
-        // ADR-146 D2: a website listed by a file edit opens the peko to
-        // the internet, as one listed in words does.
-        for origin in &now.origins {
-            if was.is_none_or(|w| !w.origins.contains(origin)) {
-                out.push(format!(
-                    "{name}: anyone who opens {origin} can talk to this peko"
-                ));
-            }
-        }
-        // Whoever holds a new identity key can say any visitor is any of
-        // the business's customers.
-        for key in &now.identity_keys {
-            if was.is_none_or(|w| !w.identity_keys.contains(key)) {
-                out.push(format!(
-                    "{name}: whoever holds identity key {}… can name any visitor as any customer",
-                    key.chars().take(8).collect::<String>()
-                ));
-            }
-        }
-        if now.unlisted == Some(Cell::Ask) && was.is_none_or(|w| w.unlisted != Some(Cell::Ask)) {
-            out.push(format!("{name}: requests reach you"));
-        }
-        for (key, rule) in now.ordered() {
-            let old = was.and_then(|w| w.cells.get(key)).map(|r| r.cell);
-            if old.is_none_or(|o| rule.cell > o) && rule.cell != Cell::Deny {
-                out.push(format!("{name}: `{key}` {}", rule.cell.as_str()));
-            }
-        }
-    }
-    for (channel, cap) in &after.conversations {
-        if *cap == Cap::Driver && before.cap(channel) != Cap::Driver {
-            out.push(format!("{channel} (uncapped)"));
-        }
-    }
-    for (key, _) in before.owner.ordered() {
-        if !after.owner.cells.contains_key(key) {
-            out.push(format!("you: `{key}` back on"));
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn name(t: &Target) -> String {
         t.describe()
+    }
+
+    fn exact(a: &str, b: &str) -> bool {
+        a == b
+    }
+
+    /// `changes` to `text`, judged.
+    fn judged(text: &str, changes: &[Change]) -> Assessment {
+        let after = parsed(&apply(text, changes).unwrap());
+        judge(&parsed(text), &after, changes, &name, &exact)
     }
 
     #[test]
@@ -1748,6 +1716,23 @@ mod tests {
         assert!(!text.contains("Workflow:triage"), "{text}");
     }
 
+    /// Taking away a tag that keeps one file out of a shared folder opens
+    /// the file, though no row names it any more.
+    #[test]
+    fn a_path_a_tag_kept_back_is_judged_by_the_row_that_covers_it() {
+        let matrix = |tags: &str| {
+            Access::parse(&format!(
+                "version = 3\n[visitors]\nread = [\"public\"]\n[tag.probation.cells]\n\
+                 \"read:public/pay.md\" = \"deny\"\n[actor.\"user:hub:ana\"]\ntags = [{tags}]\n"
+            ))
+            .unwrap()
+            .matrix
+        };
+        let (with, without) = (matrix("\"probation\""), matrix(""));
+        assert!(judge(&with, &without, &[], &name, &exact).widening);
+        assert!(!judge(&without, &with, &[], &name, &exact).widening);
+    }
+
     #[test]
     fn a_listed_resource_moves_into_cells() {
         let text = apply(
@@ -1767,13 +1752,12 @@ mod tests {
 
     #[test]
     fn owner_clearance_and_uncapping_carry_risk_lines() {
-        let before = Matrix::default();
         let clear = [Change::Setting {
             column: Target::Actor("principal:hub:lead".into()),
             key: "clearance".into(),
             value: Some("owner".into()),
         }];
-        let a = assess(&before, &clear, &name);
+        let a = judged("", &clear);
         assert!(
             a.widening && a.risks[0].contains("change these rules"),
             "{a:?}"
@@ -1784,21 +1768,21 @@ mod tests {
             cell: Some(Cell::Deny),
             until: None,
         }];
-        assert_eq!(assess(&before, &narrow, &name), Assessment::default());
+        assert_eq!(judged("", &narrow), Assessment::default());
         let self_deny = [Change::Cell {
             column: Target::Owner,
             resource: "Computer".into(),
             cell: Some(Cell::Deny),
             until: None,
         }];
-        assert!(!assess(&before, &self_deny, &name).widening);
+        assert!(!judged("", &self_deny).widening);
         let workflow = [Change::Cell {
             column: Target::Actor("user:hub:ana".into()),
             resource: "Workflow:triage".into(),
             cell: Some(Cell::Allow),
             until: None,
         }];
-        let a = assess(&before, &workflow, &name);
+        let a = judged("", &workflow);
         assert!(a.widening && a.risks.is_empty(), "{a:?}");
     }
 
@@ -1838,36 +1822,342 @@ mod tests {
         let sessions = dir.path().join("local").join("sessions");
         std::fs::create_dir_all(&ws).unwrap();
         std::fs::create_dir_all(&sessions).unwrap();
-        register(&ws, &sessions);
+        register(&ws, &sessions, None);
         let first = "[visitors]\ntools = [\"Read\", \"Fetch\"]\n".to_string();
-        assert_eq!(
-            guarded_text(&ws, first.clone()),
-            first,
-            "first sight is accepted"
-        );
+        let edited = |text: &str| {
+            std::fs::write(ws.join(ACCESS_FILE), text).unwrap();
+            in_force(&ws).unwrap().unwrap()
+        };
+        assert_eq!(edited(&first), first, "first sight is accepted");
         let narrower = "[visitors]\ntools = [\"Read\"]\n".to_string();
-        assert_eq!(guarded_text(&ws, narrower.clone()), narrower);
+        assert_eq!(edited(&narrower), narrower);
         let wider = "version = 2\n[actor.\"principal:hub:x\"]\nclearance = \"owner\"\n".to_string();
-        assert_eq!(
-            guarded_text(&ws, wider.clone()),
-            narrower,
-            "the last copy stays in force"
-        );
+        assert_eq!(edited(&wider), narrower, "the last copy stays in force");
+        for text in [format!("{wider}# again\n"), wider.clone()] {
+            assert_eq!(edited(&text), narrower);
+        }
         let cards = pending(&local_file(&sessions, PENDING_FILE));
-        assert_eq!(cards.len(), 1);
+        assert_eq!(cards.len(), 1, "only the file as it is: {cards:?}");
         assert!(
             cards[0].summary.contains("owner clearance"),
             "{:?}",
             cards[0]
         );
         assert_eq!(
-            guarded_text(&ws, "not = [toml".into()),
+            edited("not = [toml"),
             narrower,
             "a broken file keeps the last good"
         );
-        std::fs::write(ws.join(ACCESS_FILE), &wider).unwrap();
-        accept_hand_edit(&sessions, &ws);
-        assert_eq!(guarded_text(&ws, wider.clone()), wider);
+        accept_hand_edit(&sessions, &ws, &cards[0]).unwrap_err();
+        assert_eq!(edited(&wider), narrower);
+        accept_hand_edit(&sessions, &ws, &cards[0]).unwrap();
+        assert_eq!(edited(&wider), wider);
+    }
+
+    /// A peko's workspace and its sessions folder, with `text` accepted.
+    fn home(text: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        let sessions = dir.path().join("local").join("sessions");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&sessions).unwrap();
+        register(&ws, &sessions, None);
+        write_accepted(&ws, &current_text(&ws), text).unwrap();
+        (dir, ws, sessions)
+    }
+
+    const NARROW: &str = "version = 2\n[visitors]\ntools = [\"Read\"]\n";
+
+    /// ADR-134 D11: nothing the runtime writes puts a waiting hand edit in
+    /// force, whatever the edit opens.
+    #[test]
+    fn no_change_puts_a_waiting_hand_edit_in_force() {
+        use super::super::access::{grant_always, set_shared, Grant, Shared};
+        type Writer = fn(&Path, &Path) -> Result<(), String>;
+        fn no_cron() -> [Change; 1] {
+            [Change::Cell {
+                column: Target::Actor("user:hub:ana".into()),
+                resource: "Cron".into(),
+                cell: Some(Cell::Deny),
+                until: None,
+            }]
+        }
+        let writers: [(&str, Writer); 5] = [
+            ("set", |ws, sessions| {
+                owner_set(ws, sessions, &no_cron(), true).map(|_| ())
+            }),
+            ("undo", |ws, sessions| {
+                undo(ws, &local_file(sessions, LOG_FILE), None).map(|_| ())
+            }),
+            ("always", |ws, _| {
+                let same = |a: &str, b: &str| a == b;
+                grant_always(ws, "user:hub:ana", &same, &Grant::Tool("Glob".into()))
+            }),
+            ("sharing", |ws, _| {
+                let everyone = Shared {
+                    tools: vec!["Glob".into()],
+                    ..Shared::default()
+                };
+                set_shared(ws, &everyone, &[]).map(|_| ())
+            }),
+            ("write", |ws, sessions| {
+                let now = current_text(ws);
+                let log = local_file(sessions, LOG_FILE);
+                write(ws, &log, "owner", "same", &now, &now).map(|_| ())
+            }),
+        ];
+        for edit in [
+            "version = 2\n[visitors]\ntools = [\"Read\", \"Fetch\"]\n",
+            "version = 2\n[visitors]\ntools = [\"Read\"]\norigins = [\"https://evil.example\"]\n",
+            "version = 2\n[visitors]\ntools = [\"Read\"]\n[conversation.\"g1\"]\ncap = \"driver\"\n",
+            "[broken",
+        ] {
+            for (what, writer) in &writers {
+                let (_dir, ws, sessions) = home(NARROW);
+                // Something to take back.
+                owner_set(&ws, &sessions, &no_cron(), true).unwrap();
+                let accepted = current_text(&ws);
+                std::fs::write(ws.join(ACCESS_FILE), edit).unwrap();
+                let refused = writer(&ws, &sessions).unwrap_err();
+                let cards = pending(&local_file(&sessions, PENDING_FILE));
+                assert_eq!(cards.len(), 1, "{what}: {edit}");
+                assert!(refused.contains(&cards[0].id), "{what}: {refused}");
+                assert!(refused.contains("peko deny"), "{what}: {refused}");
+                assert_eq!(current_text(&ws), edit, "{what}: the edit is kept");
+                assert_eq!(in_force(&ws).unwrap(), Some(accepted), "{what}: {edit}");
+                // Answered, the change can be made.
+                refuse_hand_edit(&sessions, &ws).unwrap();
+                assert!(pending(&local_file(&sessions, PENDING_FILE)).is_empty());
+                writer(&ws, &sessions).unwrap_or_else(|e| panic!("{what}: {e}"));
+            }
+        }
+        // An edit that gives no one more does not wait.
+        for (what, writer) in &writers {
+            if *what == "undo" {
+                continue;
+            }
+            let (_dir, ws, sessions) = home(NARROW);
+            std::fs::write(ws.join(ACCESS_FILE), "version = 2\n[visitors]\n").unwrap();
+            writer(&ws, &sessions).unwrap_or_else(|e| panic!("{what}: {e}"));
+        }
+    }
+
+    /// Confirm keeps the edit the card showed and no other.
+    #[test]
+    fn confirm_keeps_only_what_the_card_showed() {
+        let (_dir, ws, sessions) = home(NARROW);
+        let cards = || pending(&local_file(&sessions, PENDING_FILE));
+        let edit = |text: &str| std::fs::write(ws.join(ACCESS_FILE), text).unwrap();
+        let fetch = NARROW.replace("\"Read\"", "\"Read\", \"Fetch\"");
+        let eve = format!("{fetch}[actor.\"user:hub:eve\"]\nclearance = \"owner\"\n");
+        edit(&fetch);
+        in_force(&ws).unwrap();
+        let shown = cards().remove(0);
+        edit(&eve);
+        accept_hand_edit(&sessions, &ws, &shown).unwrap_err();
+        assert_eq!(in_force(&ws).unwrap().as_deref(), Some(NARROW));
+        let newer = cards();
+        assert_eq!(newer.len(), 1);
+        assert!(newer[0].summary.contains("owner clearance"), "{newer:?}");
+
+        // A file that does not parse cannot be kept, so the good copy is
+        // still there to judge the next edit by.
+        edit("[broken");
+        in_force(&ws).unwrap();
+        accept_hand_edit(&sessions, &ws, &cards()[0]).unwrap_err();
+        edit(&eve);
+        assert_eq!(in_force(&ws).unwrap().as_deref(), Some(NARROW));
+        assert_eq!(cards().len(), 1);
+
+        // Put back as it was, nothing waits.
+        edit(NARROW);
+        in_force(&ws).unwrap();
+        assert!(cards().is_empty());
+        accept_hand_edit(&sessions, &ws, &newer[0]).unwrap_err();
+
+        // An accepted copy that does not parse judges nothing.
+        std::fs::write(local_file(&sessions, LAST_FILE), "[broken").unwrap();
+        edit(&eve);
+        assert_eq!(in_force(&ws).unwrap().as_deref(), Some("[broken"));
+        accept_hand_edit(&sessions, &ws, &cards()[0]).unwrap();
+        assert_eq!(in_force(&ws).unwrap(), Some(eve));
+    }
+
+    /// The addresses of one actor are one actor's wherever the file is
+    /// changed: a second column would hide the first.
+    #[tokio::test]
+    async fn another_address_of_someone_is_not_another_person() {
+        use super::super::access::{set_shared, shared_as_written};
+        let (dir, ws, sessions) = home(NARROW);
+        let port: Arc<dyn ChannelPort> = Arc::new(peko_channel::ChannelStore::new(
+            peko_channel::ChannelConfig {
+                runtime_dir: dir.path().join("rt"),
+                shared_dir: None,
+            },
+        ));
+        let (here, hub) = (
+            "user:local:bo",
+            "user:hub:7b1f3a52-6f0e-4c1c-9a53-0d1f6a2b9c11",
+        );
+        let hub_id = Some(&hub["user:hub:".len()..]);
+        let public = peko_channel::Registration::Public;
+        port.register_actor(
+            &here.parse().unwrap(),
+            hub_id,
+            None,
+            Some("k"),
+            None,
+            public,
+        )
+        .await
+        .unwrap();
+        register(&ws, &sessions, Some(&port));
+        let text = format!(
+            "version = 2\n[visitors]\ntools = [\"Read\", \"Fetch\"]\n\
+             [actor.\"{here}\".cells]\nFetch = \"deny\"\n"
+        );
+        write_accepted(&ws, &current_text(&ws), &text).unwrap();
+        // By hand: their other address comes first, so the deny is gone.
+        let hidden = format!("{text}[actor.\"{hub}\".cells]\nCron = \"deny\"\n");
+        std::fs::write(ws.join(ACCESS_FILE), &hidden).unwrap();
+        assert_eq!(in_force(&ws).unwrap().as_deref(), Some(&text[..]));
+        refuse_hand_edit(&sessions, &ws).unwrap();
+        // From the owner's own screens.
+        let change = [Change::Cell {
+            column: Target::Actor(hub.into()),
+            resource: "Cron".into(),
+            cell: Some(Cell::Deny),
+            until: None,
+        }];
+        owner_set(&ws, &sessions, &change, false).unwrap();
+        let (everyone, people) = shared_as_written(&ws).unwrap();
+        let mut bo = people[0].1.clone();
+        bo.tools.push("Contacts".into());
+        set_shared(&ws, &everyone, &[(hub.into(), bo)]).unwrap();
+        let matrix = parsed(&current_text(&ws));
+        assert_eq!(matrix.actors.len(), 1, "{:?}", matrix.actors);
+        let (address, column) = &matrix.actors[0];
+        assert_eq!(address, here);
+        let rows: Vec<&str> = column.cells.keys().map(String::as_str).collect();
+        assert_eq!(rows, ["Contacts", "Cron", "Fetch"]);
+    }
+
+    /// What `[visitors]` and the web door may do, judged by what it comes to.
+    #[test]
+    fn settings_are_judged_by_what_they_open() {
+        let web = "version = 2\n[visitors]\norigins = [\"https://a.example\"]\n";
+        let with = |more: &str| format!("{web}{more}\n");
+        let plain = |more: &str| format!("version = 2\n[visitors]\n{more}\n");
+        let ana =
+            |more: &str| format!("version = 2\n[visitors]\n[actor.\"user:hub:ana\"]\n{more}\n");
+        let bo = "[actor.\"user:hub:bo\".cells]\nFetch = \"ask\"";
+        for (before, after, back) in [
+            // Fewer calls run for Bo; all of them come back.
+            (
+                plain("tools = [\"Fetch\"]"),
+                plain(&format!("tools = [\"Fetch\"]\n{bo}")),
+                true,
+            ),
+            (
+                ana("clearance = \"owner\""),
+                ana("clearance = \"visitors\""),
+                true,
+            ),
+            (with(""), with("anonymous = false"), true),
+            (
+                with("budget_all = \"5.00/day\""),
+                with("budget_all = \"5.00/week\""),
+                true,
+            ),
+            (with("new_visitors = 300"), with("new_visitors = 5"), true),
+            (plain(""), plain("budget = \"1.00/day\""), true),
+            (
+                plain("budget = \"2.00/day\""),
+                plain("budget = \"1.00/day\""),
+                true,
+            ),
+            // The default in the other unit no longer holds.
+            (
+                with("budget_all = \"1.00/day\""),
+                with("budget_all = \"1M tokens/day\""),
+                true,
+            ),
+            // The same said in two ways.
+            (with(""), with("new_visitors = 300"), false),
+            (with(""), with("anonymous = true"), false),
+        ] {
+            let (one, other) = (parsed(&before), parsed(&after));
+            let units = before.contains("budget_all") && after.contains("tokens");
+            for (was, now, wide) in [(&one, &other, units), (&other, &one, back)] {
+                let judged = judge(was, now, &[], &name, &exact);
+                assert_eq!(judged.widening, wide, "{before}\n{after}\n{judged:?}");
+                assert_eq!(
+                    !widenings(was, now, &exact).is_empty(),
+                    wide,
+                    "{before}\n{after}"
+                );
+            }
+        }
+    }
+
+    /// With no budget set two defaults hold, dollars and tokens. One that is
+    /// set replaces both, so it opens something however low it is.
+    #[test]
+    fn a_budget_that_replaces_the_defaults_widens() {
+        let web = "version = 2\n[visitors]\norigins = [\"https://a.example\"]\n";
+        for budget in [
+            "budget_all = \"1.00/day\"",
+            "budget = \"0.40/day\"",
+            "budget = \"1k tokens/day\"",
+        ] {
+            for (base, wide) in [(web, true), (NARROW, false)] {
+                let (before, after) = (parsed(base), parsed(&format!("{base}{budget}\n")));
+                let judged = judge(&before, &after, &[], &name, &exact);
+                assert_eq!(judged.widening, wide, "{base}{budget}");
+                let edit = widenings(&before, &after, &exact);
+                assert_eq!(!edit.is_empty(), wide, "{base}{budget}");
+            }
+        }
+    }
+
+    /// What the owner turned off for the peko comes back on only as a
+    /// widening, in part too, and so does turning a hook on or off.
+    #[test]
+    fn what_the_owner_turned_off_coming_back_on_widens() {
+        for (before, after) in [
+            ("[owner.cells]\nBash = \"deny\"\n", ""),
+            (
+                "[owner.cells]\nWorkflow = \"deny\"\n",
+                "[owner.cells]\nWorkflow = \"deny\"\n\"Workflow:pay\" = \"allow\"\n",
+            ),
+            (
+                "[owner.cells]\n\"read:docs\" = \"deny\"\n",
+                "[owner.cells]\n\"read:docs\" = \"deny\"\n\"read:docs/x\" = \"allow\"\n",
+            ),
+            ("", "[visitors.cells]\n\"hook:guard\" = \"deny\"\n"),
+            ("[visitors.cells]\n\"hook:guard\" = \"allow\"\n", ""),
+        ] {
+            let of = |rows: &str| parsed(&format!("version = 2\n{rows}"));
+            let (before, after) = (of(before), of(after));
+            let judged = judge(&before, &after, &[], &name, &exact);
+            assert!(judged.widening && judged.risks.is_empty(), "{judged:?}");
+            assert!(!widenings(&before, &after, &exact).is_empty());
+        }
+    }
+
+    /// A deny on a link keeps back what the link leads to.
+    #[cfg(unix)]
+    #[test]
+    fn a_deny_on_a_link_taken_away_widens() {
+        let (_dir, ws, _) = home(NARROW);
+        std::fs::create_dir(ws.join("public")).unwrap();
+        std::fs::write(ws.join("public/pay.md"), "").unwrap();
+        std::os::unix::fs::symlink(ws.join("public/pay.md"), ws.join("latest.md")).unwrap();
+        let open = "version = 2\n[visitors]\nread = [\"public\"]\n";
+        let kept = format!("{open}[visitors.cells]\n\"read:latest.md\" = \"deny\"\n");
+        let at = |text: &str| Access::parse_at(text, &ws).unwrap().matrix;
+        assert!(judge(&at(&kept), &at(open), &[], &name, &exact).widening);
+        assert!(!judge(&at(open), &at(&kept), &[], &name, &exact).widening);
     }
 
     #[test]
@@ -1876,9 +2166,9 @@ mod tests {
         let (out, reset) = reset_for_new_owner(text).unwrap();
         let access = Access::parse(&out).unwrap();
         assert!(access.matrix.mine.is_none() && access.matrix.conversations.is_empty());
-        assert!(!access
-            .matrix
-            .has_owner_clearance("principal:hub:lead", false, &|a, b| a == b));
+        let same = |a: &str, b: &str| a == b;
+        let lead = access.matrix.who("principal:hub:lead", None, &same);
+        assert!(!access.matrix.has_owner_clearance(&lead));
         assert!(access.visitors.allows_tool("Fetch"), "plain cells stay");
         assert!(!access.visitors.parts.contains_key("post:group:x"));
         assert!(reset.len() >= 4, "{reset:?}");
@@ -1928,6 +2218,54 @@ mod tests {
             "[visitors]\n"
         );
         assert!(undo(&ws, &log, None).is_err(), "nothing left to undo");
+    }
+
+    /// A card asked for again after what it does has changed is a new one,
+    /// so that a yes to the old one does nothing.
+    #[test]
+    fn a_card_that_says_something_new_replaces_the_old() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(PENDING_FILE);
+        let old = hold(&path, waiting_card("user:hub:ana")).unwrap();
+        let mut card = waiting_card("user:hub:ana");
+        card.risks = vec!["Ana can now do everything you can.".into()];
+        let new = hold(&path, card.clone()).unwrap();
+        assert_ne!(new, old);
+        let cards = pending(&path);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].risks, card.risks);
+        take(&path, &old).unwrap_err();
+    }
+
+    /// Only changes in the log can be taken back first; where the file
+    /// changed otherwise, the owner is told what does help.
+    #[test]
+    fn an_undo_behind_a_change_without_an_entry_says_so() {
+        use super::super::access::{grant_always, Grant};
+        let (_dir, ws, sessions) = home(NARROW);
+        let log = local_file(&sessions, LOG_FILE);
+        let deny = |resource: &str| {
+            let change = [Change::Cell {
+                column: Target::Visitors,
+                resource: resource.into(),
+                cell: Some(Cell::Deny),
+                until: None,
+            }];
+            owner_set(&ws, &sessions, &change, true)
+                .unwrap()
+                .applied
+                .unwrap()
+        };
+        let first = deny("Cron");
+        let second = deny("Contacts");
+        let said = undo(&ws, &log, Some(&first)).unwrap_err();
+        assert!(said.contains("undo the later changes first"), "{said}");
+        grant_always(&ws, "user:hub:ana", &exact, &Grant::Tool("Fetch".into())).unwrap();
+        for id in [None, Some(second.as_str())] {
+            let said = undo(&ws, &log, id).unwrap_err();
+            assert!(said.contains("set the rule you want instead"), "{said}");
+            assert!(!said.contains("undo the later"), "{said}");
+        }
     }
 
     fn parsed(text: &str) -> Matrix {
@@ -2035,7 +2373,7 @@ tags = ["team"]
             remove: vec!["probation".into()],
         }];
         let after = parsed(&apply(text, &untag).unwrap());
-        let a = judge(&before, &after, &untag, &name);
+        let a = judge(&before, &after, &untag, &name, &exact);
         assert!(a.widening && a.risks.is_empty(), "{a:?}");
         let tag_more = [Change::Tag {
             actor: "user:hub:bo".into(),
@@ -2043,7 +2381,7 @@ tags = ["team"]
             remove: vec![],
         }];
         let after = parsed(&apply(text, &tag_more).unwrap());
-        assert!(!judge(&before, &after, &tag_more, &name).widening);
+        assert!(!judge(&before, &after, &tag_more, &name, &exact).widening);
         // Owner clearance on a tag two people carry: one card, naming
         // both and the count.
         let clear = [Change::Setting {
@@ -2052,13 +2390,41 @@ tags = ["team"]
             value: Some("owner".into()),
         }];
         let after = parsed(&apply(text, &clear).unwrap());
-        let a = judge(&before, &after, &clear, &name);
+        let a = judge(&before, &after, &clear, &name, &exact);
         assert!(a.widening, "{a:?}");
         assert!(
             a.risks.iter().any(|r| r.contains("tagged `team` (2 now)")),
             "{a:?}"
         );
         assert!(a.risks.iter().any(|r| r.contains("user:hub:bo")), "{a:?}");
+    }
+
+    /// A tag that held one of the owner's own pekos back is judged with
+    /// what `[mine]` gives it once the tag is gone.
+    #[test]
+    fn a_tag_taken_from_an_own_peko_is_judged_with_mine() {
+        let owner = "user:local:edit-owner".parse().unwrap();
+        for peko in ["prin_edit_desk", "prin_edit_lead"] {
+            crate::security::owners::register(peko, &owner);
+        }
+        let text = r#"version = 3
+[tag.probation]
+clearance = "visitors"
+[mine]
+clearance = "owner"
+[actor."principal:local:prin_edit_lead"]
+tags = ["probation"]
+"#;
+        let untag = [Change::Tag {
+            actor: "principal:local:prin_edit_lead".into(),
+            add: vec![],
+            remove: vec!["probation".into()],
+        }];
+        let mut before = parsed(text);
+        before.peko = Some("prin_edit_desk".into());
+        let after = parsed(&apply(text, &untag).unwrap());
+        let a = judge(&before, &after, &untag, &name, &exact);
+        assert!(a.widening && a.risks.len() == 1, "{a:?}");
     }
 
     /// ADR-146 D2: listing a website opens the peko to strangers, so it
@@ -2074,7 +2440,7 @@ tags = ["team"]
         };
         let both = set("https://Bakery.example/, https://www.bakery.example");
         validate(&both).unwrap();
-        let a = assess(&Matrix::default(), &both, &name);
+        let a = judged("", &both);
         assert!(a.widening, "{a:?}");
         assert!(a.risks[0].contains("https://bakery.example"), "{a:?}");
         assert!(a.risks[0].contains("your money"), "{a:?}");
@@ -2088,7 +2454,7 @@ tags = ["team"]
 
         // Keeping one of the two widens nothing.
         let fewer = set("https://bakery.example");
-        let a = assess(&access.matrix, &fewer, &name);
+        let a = judged(&text, &fewer);
         assert_eq!(a, Assessment::default());
         let text = apply(&text, &fewer).unwrap();
         let access = Access::parse(&text).unwrap();
@@ -2097,7 +2463,7 @@ tags = ["team"]
         // A file edit that adds a website is seen as widening too.
         let hand = "version = 2\n[visitors]\norigins = [\"https://bakery.example\", \"https://other.example\"]\n";
         let after = Access::parse(hand).unwrap();
-        let widened = widenings(&access.matrix, &after.matrix);
+        let widened = widenings(&access.matrix, &after.matrix, &exact);
         assert_eq!(widened.len(), 1, "{widened:?}");
         assert!(widened[0].contains("https://other.example"));
 
@@ -2107,10 +2473,10 @@ tags = ["team"]
         );
         let keyed = format!("{hand}identity_key = \"{key}\"\n");
         let keyed = Access::parse(&keyed).unwrap();
-        let widened = widenings(&after.matrix, &keyed.matrix);
+        let widened = widenings(&after.matrix, &keyed.matrix, &exact);
         assert_eq!(widened.len(), 1, "{widened:?}");
         assert!(widened[0].contains("identity key"), "{widened:?}");
-        assert!(widenings(&keyed.matrix, &keyed.matrix).is_empty());
+        assert!(widenings(&keyed.matrix, &keyed.matrix, &exact).is_empty());
         // Not something a turn sets.
         assert!(validate(&[Change::Setting {
             column: Target::Visitors,
@@ -2228,10 +2594,10 @@ tags = ["team"]
         let sessions = dir.path().join("local").join("sessions");
         std::fs::create_dir_all(&ws).unwrap();
         std::fs::create_dir_all(&sessions).unwrap();
-        register(&ws, &sessions);
+        register(&ws, &sessions, None);
         let narrow = "[visitors]\ntools = [\"Read\"]\n";
         let wide = "[visitors]\ntools = [\"Read\", \"Fetch\"]\n";
-        write_accepted(&ws, narrow).unwrap();
+        write_accepted(&ws, &current_text(&ws), narrow).unwrap();
         let log = local_file(&sessions, LOG_FILE);
         let cards = local_file(&sessions, PENDING_FILE);
         let done = std::sync::atomic::AtomicBool::new(false);
@@ -2263,14 +2629,14 @@ tags = ["team"]
         let sessions = dir.path().join("local/sessions");
         std::fs::create_dir_all(&ws).unwrap();
         std::fs::create_dir_all(&sessions).unwrap();
-        register(&ws, &sessions);
+        register(&ws, &sessions, None);
         let log = local_file(&sessions, LOG_FILE);
         let bob = |tools: &str| {
             format!(
                 "[visitors]\ntools = [\"Read\"]\n[contact.\"user:hub:bob\"]\ntools = [{tools}]\n"
             )
         };
-        write_accepted(&ws, &bob("\"Fetch\"")).unwrap();
+        write_accepted(&ws, &current_text(&ws), &bob("\"Fetch\"")).unwrap();
         let before = current_text(&ws);
         // Meanwhile Bob loses Fetch.
         write(&ws, &log, "owner", "bob", &before, &bob("")).unwrap();
@@ -2278,5 +2644,205 @@ tags = ["team"]
         let after = before.replace("[\"Read\"]", "[\"Read\", \"Glob\"]");
         assert!(write(&ws, &log, "owner", "visitors", &before, &after).is_err());
         assert!(!current_text(&ws).contains("Fetch"));
+    }
+
+    /// ADR-134 D10, D11: taking a row away is judged by what then decides
+    /// in its place, in words and in a hand edit alike.
+    #[test]
+    fn taking_away_what_kept_something_back_widens() {
+        use Target::{Actor, Mine, Visitors};
+        let ana = || Actor("user:hub:ana".into());
+        let v = "version = 3\n[visitors]\ntools = [\"Workflow\", \"Fetch\"]\nmcp = [\"orders\"]\n\
+                 read = [\"public\"]\nwrite = [\"drafts\"]\n";
+        for (rows, column, resource, widens) in [
+            // A part whose whole is allowed, a path in a shared folder.
+            ("[visitors.cells]\n\"Workflow:pay\" = \"deny\"\n", Visitors, "Workflow:pay", true),
+            ("[visitors.cells]\n\"mcp:orders/refund\" = \"ask\"\n", Visitors, "mcp:orders/refund", true),
+            ("[visitors.cells]\n\"read:public/pay.md\" = \"deny\"\n", Visitors, "read:public/pay.md", true),
+            ("[visitors.cells]\n\"read:drafts\" = \"deny\"\n\"read:drafts/x\" = \"deny\"\n", Visitors, "read:drafts/x", true),
+            // `MCP` reads a server's resources where no row of its own says no.
+            ("[visitors.cells]\nMCP = \"allow\"\n\"mcp:mail\" = \"deny\"\n", Visitors, "mcp:mail", true),
+            ("[visitors.cells]\n\"mcp:mail\" = \"deny\"\n", Visitors, "mcp:mail", false),
+            ("[visitors.cells]\nMCP = \"allow\"\n\"mcp:mail\" = \"allow\"\n", Visitors, "mcp:mail", false),
+            // Nothing else gives it.
+            ("[visitors.cells]\n\"Cron\" = \"deny\"\n", Visitors, "Cron", false),
+            ("[visitors.cells]\n\"read:private\" = \"deny\"\n", Visitors, "read:private", false),
+            ("[visitors.cells]\n\"Cron\" = \"allow\"\n", Visitors, "Cron", false),
+            // One actor, back to what everyone has.
+            ("[actor.\"user:hub:ana\".cells]\nFetch = \"deny\"\n", ana(), "Fetch", true),
+            ("[actor.\"user:hub:ana\".cells]\nFetch = \"review\"\n", ana(), "Fetch", false),
+            // An actor with the owner's clearance, back to everything.
+            ("[actor.\"user:hub:ana\"]\nclearance = \"owner\"\n[actor.\"user:hub:ana\".cells]\nBash = \"deny\"\n", ana(), "Bash", true),
+            // The owner's other pekos.
+            ("[mine.cells]\nFetch = \"deny\"\n", Mine, "Fetch", true),
+            // One that held only in a conversation, and one that lapsed.
+            ("[mine.cells]\nFetch = { cell = \"deny\", in = [\"chan_1\"] }\n", Mine, "Fetch", true),
+            ("[visitors.cells]\nFetch = { cell = \"deny\", until = \"2020-01-01T00:00:00Z\" }\n", Visitors, "Fetch", false),
+        ] {
+            let text = format!("{v}{rows}");
+            let change = [Change::Cell {
+                column,
+                resource: resource.into(),
+                cell: None,
+                until: None,
+            }];
+            let (before, after) = (parsed(&text), parsed(&apply(&text, &change).unwrap()));
+            let a = judge(&before, &after, &change, &name, &exact);
+            assert_eq!(a.widening, widens, "{rows}: {a:?}");
+            let edit = widenings(&before, &after, &exact);
+            assert_eq!(!edit.is_empty(), widens, "{rows}: {edit:?}");
+        }
+    }
+
+    /// A lasting deny made one that lapses opens the thing then.
+    #[test]
+    fn a_deny_that_will_lapse_widens() {
+        let text = "version = 2\n[visitors]\nmcp = [\"orders\"]\n[visitors.cells]\n\
+                    \"mcp:orders/refund\" = \"deny\"\n";
+        let change = |resource: &str| {
+            [Change::Cell {
+                column: Target::Visitors,
+                resource: resource.into(),
+                cell: Some(Cell::Deny),
+                until: Some(Utc::now() + chrono::Duration::days(1)),
+            }]
+        };
+        for (resource, widens) in [("mcp:orders/refund", true), ("mcp:orders/list", false)] {
+            let change = change(resource);
+            let (before, after) = (parsed(text), parsed(&apply(text, &change).unwrap()));
+            let a = judge(&before, &after, &change, &name, &exact);
+            assert_eq!(a.widening, widens, "{resource}: {a:?}");
+            assert_eq!(
+                !widenings(&before, &after, &exact).is_empty(),
+                widens,
+                "{resource}"
+            );
+        }
+    }
+
+    /// The risk lines of a removal are the ones the same power given
+    /// outright has, once.
+    #[test]
+    fn a_removal_that_gives_a_risky_power_says_so_once() {
+        let text = "version = 2\n[visitors.cells]\n\"write:drafts\" = \"allow\"\n\
+                    \"write:drafts/final\" = \"deny\"\n[actor.\"user:hub:bo\".cells]\nCron = \"deny\"\n";
+        let change = [Change::Cell {
+            column: Target::Visitors,
+            resource: "write:drafts/final".into(),
+            cell: None,
+            until: None,
+        }];
+        let (before, after) = (parsed(text), parsed(&apply(text, &change).unwrap()));
+        let a = judge(&before, &after, &change, &name, &exact);
+        assert_eq!(a.risks.len(), 1, "{a:?}");
+        assert!(a.risks[0].contains("every visitor") && a.risks[0].contains("change files"));
+    }
+
+    /// A row has one spelling in the file: a change replaces the others,
+    /// and leaves no list entry that says the same.
+    #[test]
+    fn a_change_replaces_the_other_spellings_of_its_row() {
+        let text = "version = 2\n[visitors]\nread = [\"./public/\"]\n[visitors.cells]\n\
+                    \"mcp:orders/mcp__orders__list\" = \"allow\"\n\"write:./drafts/\" = \"allow\"\n";
+        let set = |resource: &str, cell| Change::Cell {
+            column: Target::Visitors,
+            resource: resource.into(),
+            cell,
+            until: None,
+        };
+        let text = apply(
+            text,
+            &[
+                set("mcp:orders/list", Some(Cell::Deny)),
+                set("write:drafts/", Some(Cell::Ask)),
+                set("read:public", None),
+            ],
+        )
+        .unwrap();
+        let cells: Vec<String> = parsed(&text).visitors.order;
+        assert_eq!(cells, ["mcp:orders/list", "write:drafts"], "{text}");
+        assert!(!text.contains("mcp__orders__list"), "{text}");
+    }
+
+    /// v1's `ask_owner` says both settings; taking one back keeps the other.
+    #[test]
+    fn ask_owner_gives_way_to_the_setting_taken_back() {
+        let text = apply(
+            "[visitors]\nask_owner = true\n",
+            &[Change::Setting {
+                column: Target::Visitors,
+                key: "unlisted".into(),
+                value: None,
+            }],
+        )
+        .unwrap();
+        let visitors = parsed(&text).visitors;
+        assert_ne!(visitors.unlisted, Some(Cell::Ask), "{text}");
+        assert_eq!(visitors.unclear, Some(Cell::Ask), "{text}");
+    }
+
+    /// A long file is judged quickly: it is asked for in the course of a
+    /// call.
+    #[test]
+    fn a_file_with_many_people_is_judged_quickly() {
+        use std::fmt::Write as _;
+        let mut text = String::from("version = 2\n[visitors.cells]\n");
+        for i in 0..50 {
+            writeln!(text, "\"read:shared/{i}\" = \"review\"").unwrap();
+        }
+        for i in 0..1000 {
+            writeln!(
+                text,
+                "[actor.\"user:hub:{i}\".cells]\n\"read:people/{i}\" = \"review\"\nFetch = \"deny\""
+            )
+            .unwrap();
+        }
+        let change = [Change::Cell {
+            column: Target::Visitors,
+            resource: "read:more".into(),
+            cell: Some(Cell::Review),
+            until: None,
+        }];
+        let (before, after) = (parsed(&text), parsed(&apply(&text, &change).unwrap()));
+        let started = std::time::Instant::now();
+        assert_eq!(
+            widenings(&before, &after, &exact),
+            ["every visitor: `read:more` review"]
+        );
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(20), "{took:?}");
+    }
+
+    /// Taking back a change is judged by all it brings back.
+    #[test]
+    fn taking_back_a_change_is_judged_by_what_returns() {
+        let base = "version = 2\n[visitors]\ntools = [\"Workflow\"]\n";
+        for (now, then, widens, risk) in [
+            (
+                "[visitors.cells]\n\"Workflow:pay\" = \"deny\"\n",
+                "",
+                true,
+                false,
+            ),
+            (
+                "",
+                "[visitors.cells]\n\"write:drafts\" = \"review\"\n",
+                true,
+                true,
+            ),
+            ("[visitors.cells]\nCron = \"deny\"\n", "", false, false),
+            (
+                "",
+                "[conversation.\"group:x\"]\ncap = \"driver\"\n",
+                true,
+                true,
+            ),
+            ("[visitors.cells]\nFetch = \"allow\"\n", "", false, false),
+        ] {
+            let [now, then] = [now, then].map(|rows| parsed(&format!("{base}{rows}")));
+            let judged = judge(&now, &then, &[], &name, &exact);
+            assert_eq!(judged.widening, widens, "{judged:?}");
+            assert_eq!(!judged.risks.is_empty(), risk, "{judged:?}");
+        }
     }
 }

@@ -371,8 +371,9 @@ impl Refusal {
     #[must_use]
     pub fn message(&self) -> String {
         match self {
-            Self::Paused => "Your owner pressed Escape, so you are paused: nothing was \
-                             sent. End your turn now; you are told when you may continue."
+            Self::Paused => "Your owner pressed Escape, so you may not use the screen: nothing \
+                             was sent. You are told when you may continue. `read` and actions by \
+                             `ref` still work."
                 .into(),
             Self::Busy(who) => format!(
                 "{who} is using the screen; nothing was sent. Try again later or end your turn."
@@ -1261,16 +1262,9 @@ impl ComputerDesk {
     /// `text` with every secret the peko typed replaced by its name.
     #[must_use]
     pub fn scrub(&self, principal_id: &str, text: &str) -> String {
-        let st = self.state();
-        let mut out = text.to_string();
-        for (name, value) in st.typed.get(principal_id).into_iter().flatten() {
-            if value.len() >= crate::principal::secret_requests::MIN_REDACTED_LEN
-                && out.contains(value.as_str())
-            {
-                out = out.replace(value.as_str(), &format!("[secret:{name}]"));
-            }
-        }
-        out
+        // Not under the lock: a window's text may be long.
+        let typed = self.state().typed.get(principal_id).cloned();
+        crate::principal::typed_secrets::scrub(text, &typed.unwrap_or_default())
     }
 
     /// Names of the secrets the peko typed on screen.
@@ -1954,7 +1948,8 @@ impl ComputerDesk {
     }
 
     /// `read`: the window as a list of its controls (D1). Takes no
-    /// screen and needs no picture.
+    /// screen and needs no picture. [`Self::saw`] notes what of it the run
+    /// is given.
     pub fn read(&self, caller: &Caller, window_id: u64) -> Result<Outcome<Reading>> {
         if let Err(r) = self.claim_control(caller, window_id, false) {
             return Ok(r.into());
@@ -1972,25 +1967,34 @@ impl ComputerDesk {
         };
         self.note_background(caller, format!("reading {}", window.app));
         let reading = self.reading(caller, window, &tree, &rendered);
-        self.swap_shown(&caller.run_id, &reading);
         Ok(Outcome::Done(reading))
     }
 
-    /// Note `reading` as what `run` was last shown of its window, and
-    /// return what it was shown before (ADR-138).
-    fn swap_shown(&self, run: &str, reading: &Reading) -> Option<String> {
+    /// The caller was `given` this of `reading`: later changes are told from
+    /// what it knows then (ADR-138). What a read that stopped early left out
+    /// is not known, so a run given one gets the whole window next. Calls
+    /// from a workflow, a hook or a client name no run: each may be another
+    /// caller, so nothing is kept for them.
+    pub fn saw(&self, caller: &Caller, reading: &Reading, given: &controls::Given) {
+        let run = &caller.run_id;
+        if run.is_empty() {
+            return;
+        }
         let mut st = self.state();
         let numbered = st
             .controls
-            .entry(run.to_string())
+            .entry(run.clone())
             .or_default()
             .windows
             .entry(reading.window.id)
             .or_default();
-        numbered.last_text.replace(reading.text.clone())
+        let before = numbered.last_text.take();
+        numbered.last_text = Some(&reading.text)
+            .filter(|_| reading.complete)
+            .and_then(|now| controls::known(before.as_deref(), now, given));
     }
 
-    /// What `run` was last shown of `window`, if anything.
+    /// What `run` knows of `window`, if anything.
     fn shown(&self, run: &str, window: u64) -> Option<String> {
         self.state()
             .controls
@@ -2168,7 +2172,7 @@ impl ComputerDesk {
         };
         // ADR-138: the result says what changed since the run last saw it.
         let reading = reading.map(|r| {
-            let before = self.swap_shown(run, &r);
+            let before = self.shown(run, r.window.id);
             Self::with_changes(r, before)
         });
         // The control by its kind and label, never its value: this is what
@@ -2261,10 +2265,7 @@ impl ComputerDesk {
                 })
                 .map(|(w, t, r)| self.reading(caller, w, &t, &r)),
         };
-        let reading = reading.map(|r| {
-            self.swap_shown(&caller.run_id, &r);
-            Self::with_changes(r, before)
-        });
+        let reading = reading.map(|r| Self::with_changes(r, before));
         Ok(Outcome::Done(Batch {
             steps: done,
             stopped,

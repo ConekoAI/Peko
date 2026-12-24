@@ -306,7 +306,9 @@ mod tests {
         t.until_asked(1).await;
         let taken = done(t.write("Any rain?")).await;
         assert!(
-            taken.as_ref().is_ok_and(|r| r.starts_with("Queued")),
+            taken
+                .as_ref()
+                .is_ok_and(|r| r == crate::principal::manager::QUEUED_NOTICE),
             "{taken:?}"
         );
         release.notify_one();

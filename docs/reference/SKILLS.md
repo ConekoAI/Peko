@@ -153,7 +153,8 @@ model call `Bash` first.
 - `\$` — escape: renders a literal `$`
 
 Placeholders with no matching argument are left literal, so the model
-can see what it failed to supply and re-invoke. Names match whole tokens:
+can see what it failed to supply and re-invoke. When `args` are passed and no
+placeholder takes a value, the body ends with `ARGUMENTS: <args>`. Names match whole tokens:
 `$issue` never alters `$issue_id`. Argument values are inserted literally and
 are never scanned as additional placeholders. Numeric values do not control
 iteration count. Definitions and rendered bodies are limited to 1 MiB. Limits apply while

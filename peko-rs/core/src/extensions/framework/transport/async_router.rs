@@ -227,6 +227,7 @@ impl AsyncExecutionRouter {
                 .clone()
                 .map(peko_subject::PrincipalId)
                 .unwrap_or_else(|| peko_subject::PrincipalId::system().clone()),
+            compartment: tool_context.compartment.clone(),
             deliver_completion: false,
             // The router polls the registry for its result; the inbox
             // event is suppressed until the call detaches (see the
@@ -257,6 +258,7 @@ impl AsyncExecutionRouter {
                 session_key,
                 std::path::PathBuf::from(&tool_context.workspace),
                 config,
+                tool_context.cancel_signal.clone(),
                 execution_fn,
             )
             .await?;
@@ -469,10 +471,15 @@ pub struct ToolExecutionContext {
     /// per-principal `Async action list`/`Async action status`/`Async action stop` isolation
     /// holds for router-detached work too.
     pub principal_id: Option<String>,
+    /// The calling run's compartment, stamped onto a detached call's task
+    /// (see `AsyncToolConfig::compartment`).
+    pub compartment: peko_tools_core::Compartment,
     /// The calling principal's executor. When set, the call's routing task
     /// — and so any detached work — registers in that principal's task
     /// registry; otherwise the router's own transport is used.
     pub executor: Option<std::sync::Arc<crate::async_exec::executor::AsyncExecutor>>,
+    /// Sends `true` to the running tool when its task is cancelled.
+    pub cancel_signal: Option<tokio::sync::watch::Sender<bool>>,
 }
 
 impl ToolExecutionContext {
@@ -488,7 +495,9 @@ impl ToolExecutionContext {
             run_id: run_id.into(),
             workspace: ".".to_string(),
             principal_id: None,
+            compartment: peko_tools_core::Compartment::Detached,
             executor: None,
+            cancel_signal: None,
         }
     }
 
@@ -506,6 +515,13 @@ impl ToolExecutionContext {
         self
     }
 
+    /// Set the calling run's compartment
+    #[must_use]
+    pub fn with_compartment(mut self, compartment: peko_tools_core::Compartment) -> Self {
+        self.compartment = compartment;
+        self
+    }
+
     /// Route through the calling principal's executor.
     #[must_use]
     pub fn with_executor(
@@ -513,6 +529,13 @@ impl ToolExecutionContext {
         executor: Option<std::sync::Arc<crate::async_exec::executor::AsyncExecutor>>,
     ) -> Self {
         self.executor = executor;
+        self
+    }
+
+    /// Tell the running tool through `signal` when its task is cancelled.
+    #[must_use]
+    pub fn with_cancel_signal(mut self, signal: Option<tokio::sync::watch::Sender<bool>>) -> Self {
+        self.cancel_signal = signal;
         self
     }
 }
@@ -708,6 +731,7 @@ mod tests {
             _session_key: String,
             _workspace: std::path::PathBuf,
             _config: crate::async_exec::executor::AsyncToolConfig,
+            _cancel_signal: Option<tokio::sync::watch::Sender<bool>>,
             _execution_fn: crate::extensions::framework::transport::async_transport::BoxedExecutionFn,
         ) -> Result<crate::async_exec::executor::AsyncTaskReceipt> {
             Ok(crate::async_exec::executor::AsyncTaskReceipt {

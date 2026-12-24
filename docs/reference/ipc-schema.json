@@ -62,6 +62,29 @@
       ],
       "type": "object"
     },
+    "AccessUnshown": {
+      "description": "Someone with rules in a peko's `ACCESS.toml` that a sharing screen has\nno place for, such as tags, a budget or a rule about one file.",
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "cleared": {
+          "description": "They have the owner's clearance: they reach what the owner does.",
+          "type": "boolean"
+        },
+        "display_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "address",
+        "cleared"
+      ],
+      "type": "object"
+    },
     "ActorInfo": {
       "description": "Public, addressable identity in contact lists and channel rosters.",
       "properties": {
@@ -3255,7 +3278,7 @@
           "type": "object"
         },
         {
-          "description": "Replace what visitors reach: `visitors` for everyone, and\n`people` as the whole set of per-person sections (one left out is\nremoved). The file keeps its comments and `own` settings; nothing\nis written unless the result is valid. Owner only. Answered with\n`PrincipalAccess` as the file now is.",
+          "description": "Replace what visitors reach: `visitors` for everyone, and\n`people` as everyone with rules of their own (one left out goes\nback to `visitors`). The file keeps its comments and what these\nrules cannot say (`unshown` in the answer); nothing is written\nunless the result is valid. Owner only. Answered with\n`PrincipalAccess` as the file now is.",
           "properties": {
             "name": {
               "type": "string"
@@ -11767,7 +11790,7 @@
           "x-stability": "internal"
         },
         {
-          "description": "Replace what visitors reach: `visitors` for everyone, and\n`people` as the whole set of per-person sections (one left out is\nremoved). The file keeps its comments and `own` settings; nothing\nis written unless the result is valid. Owner only. Answered with\n`PrincipalAccess` as the file now is.",
+          "description": "Replace what visitors reach: `visitors` for everyone, and\n`people` as everyone with rules of their own (one left out goes\nback to `visitors`). The file keeps its comments and what these\nrules cannot say (`unshown` in the answer); nothing is written\nunless the result is valid. Owner only. Answered with\n`PrincipalAccess` as the file now is.",
           "properties": {
             "name": {
               "type": "string"
@@ -18838,6 +18861,13 @@
               "const": "principal_access",
               "type": "string"
             },
+            "unshown": {
+              "description": "The people `people` does not say everything about. Setting\n`people` leaves those rules as they are.",
+              "items": {
+                "$ref": "#/$defs/AccessUnshown"
+              },
+              "type": "array"
+            },
             "visitors": {
               "$ref": "#/$defs/Shared"
             },
@@ -19703,7 +19733,7 @@
       "type": "object"
     },
     "Shared": {
-      "description": "What a sharing screen edits of one section of `ACCESS.toml`: the\nlists and the `ask_owner` switch. `own` and `own_max_bytes` are kept\nas the file has them.",
+      "description": "What a sharing screen edits of one section of `ACCESS.toml`: the\nlists and the `ask_owner` switch. The rest of the section is kept as\nthe file has it.",
       "properties": {
         "ask_owner": {
           "default": false,

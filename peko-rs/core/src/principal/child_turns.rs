@@ -1014,6 +1014,14 @@ impl PeerChildTurns {
             Some((port, id)) => crate::principal::channel_digest::channel_tip(port, id).await,
             None => None,
         };
+        // What an earlier turn staged and never posted is not this turn's.
+        // An empty message continues a parked run, which keeps its own, and
+        // a run already in the session keeps its own: this turn is refused.
+        if let (Some((_, id)), false) = (channel, message.is_empty()) {
+            if !self.executor.has_active_run_for_child(session_id).await {
+                crate::principal::reply_options::clear(id, &self.principal_id);
+            }
+        }
         let mut outcome = self
             .drive_turn_streaming_with_media(
                 session_id,
@@ -1496,6 +1504,7 @@ impl PeerChildTurns {
             conversation_channel,
             acting_for: Some(acting_for),
             media,
+            final_text_unposted: !final_text_posted(),
             ..ExecutionConfig::default()
         };
         let executor = self
@@ -1690,7 +1699,8 @@ pub(crate) async fn with_final_text_posted<F: std::future::Future>(
     FINAL_TEXT_POSTED.scope(posted, turn).await
 }
 
-fn final_text_posted() -> bool {
+/// What [`with_final_text_posted`] said, `true` when nothing did.
+pub(crate) fn final_text_posted() -> bool {
     FINAL_TEXT_POSTED.try_with(|posted| *posted).unwrap_or(true)
 }
 
@@ -2540,6 +2550,103 @@ mod tests {
             .map(str::to_string)
             .collect();
         assert_eq!(lines, vec!["BeforeTurn", "AfterTurn"], "{lines:?}");
+    }
+
+    /// While a turn runs whose final text is posted nowhere, its session
+    /// says so to the tools it calls; and a turn starts with nothing staged
+    /// by an earlier one.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_turn_says_whether_its_final_text_is_posted() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("PEKO_HOME", tmp.path());
+        peko_identity::init_test_env();
+        let (llm, adapter) = peko_providers::resolver::LlmResolver::mock(
+            peko_providers::mock::MockAdapter::new(),
+            tmp.path().join("models.toml"),
+        )
+        .await;
+        let manager = crate::principal::PrincipalManager::with_path_resolver(
+            crate::common::paths::PathResolver::with_dirs(
+                tmp.path().join("config"),
+                tmp.path().join("data"),
+                tmp.path().join("cache"),
+            ),
+            Arc::new(crate::principal::DefaultPrincipalMemoryFactory),
+            Arc::new(crate::principal::DefaultPrincipalRouterFactory),
+            crate::async_exec::executor::standalone_inbox_registry(),
+        )
+        .with_resolver(llm.clone());
+        let principal = manager
+            .create(test_config(
+                "unposted-turns",
+                PrincipalRoutingConfig::default(),
+            ))
+            .await
+            .unwrap();
+        let port: Arc<dyn ChannelPort> = Arc::new(peko_channel::ChannelStore::new(
+            peko_channel::ChannelConfig {
+                runtime_dir: tmp.path().join("channels"),
+                shared_dir: None,
+            },
+        ));
+        let tooling = crate::tools::runtime::ToolingRuntime::standalone();
+        tooling.services().set_channel_port(Arc::clone(&port));
+        let turns = PeerChildTurns::build(
+            &principal,
+            &llm,
+            Arc::new(Observability::new("test")),
+            Some(manager.shared_inbox_registry()),
+            tooling,
+        )
+        .await
+        .unwrap()
+        .with_channel_port(Some(Arc::clone(&port)));
+        let ingress = turns
+            .ensure_child_ingress(&ActorRef::User("test-owner".into()))
+            .await
+            .unwrap();
+        let (child, channel) = (ingress.child_id, ingress.dm_channel.unwrap());
+        for posted in [true, false] {
+            crate::principal::reply_options::stage(
+                port.as_ref(),
+                &channel,
+                &principal.id,
+                vec!["A".into(), "B".into()],
+            )
+            .await;
+            adapter.queue_text("done");
+            let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let (seen, session) = (Arc::clone(&said), child.clone());
+            let stamp = turns
+                .root_stamp(
+                    None,
+                    &child,
+                    peko_tools_core::Origin::Ingress { channel: None },
+                )
+                .await;
+            let turn = turns.drive_conversation_turn(
+                Some((&port, &channel)),
+                &child,
+                "go",
+                Vec::new(),
+                Arc::new(move |_| {
+                    seen.lock()
+                        .unwrap()
+                        .push(crate::agents::unposted_turns::is_unposted(&session));
+                }),
+                None,
+                None,
+                stamp,
+            );
+            with_final_text_posted(posted, turn).await.unwrap();
+            let said = said.lock().unwrap().clone();
+            assert!(!said.is_empty());
+            assert!(said.iter().all(|unposted| *unposted != posted), "{said:?}");
+            let staged =
+                crate::principal::reply_options::take(port.as_ref(), &channel, &principal.id).await;
+            assert!(staged.options.is_empty(), "{staged:?}");
+        }
     }
 
     /// ADR-141 D8: a visitor whose budget is spent gets no model call.

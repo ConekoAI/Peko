@@ -67,6 +67,7 @@ impl LendingEnv for FakeEnv {
 struct Pair {
     host: Arc<LendingService>,
     lender: Arc<LendingService>,
+    host_env: Arc<FakeEnv>,
     lender_env: Arc<FakeEnv>,
     _dir: tempfile::TempDir,
     root: std::path::PathBuf,
@@ -180,7 +181,12 @@ fn pair_losing(hang: bool, lose: Lose) -> Pair {
         seen: Mutex::default(),
         hang,
     });
-    let (host, host_rx) = service(&host_key, "Server", &dir.path().join("host"), host_env);
+    let (host, host_rx) = service(
+        &host_key,
+        "Server",
+        &dir.path().join("host"),
+        Arc::clone(&host_env),
+    );
     let (lender, lender_rx) = service(
         &lender_key,
         "Mac mini",
@@ -191,6 +197,7 @@ fn pair_losing(hang: bool, lose: Lose) -> Pair {
     pump(lender_rx, Arc::clone(&host), lose_nothing);
     Pair {
         host,
+        host_env,
         lender,
         lender_env,
         root: root.canonicalize().unwrap(),
@@ -262,6 +269,35 @@ impl Pair {
             .map(|w| w["call_id"].as_str().unwrap().to_string())
             .collect()
     }
+}
+
+#[tokio::test]
+async fn two_computers_of_one_name_are_told_apart_by_id() {
+    let p = pair(false);
+    p.lend(&["Read"], &[]).await;
+    let lender = p.host.list(ADA, "run_1").await.remove(1).id;
+    *p.host_env.computers.lock().unwrap() = vec![
+        ("did:key:zOther".into(), Some("Ana\u{2019}s Mac".into())),
+        (lender.clone(), Some("Ana\u{2019}s Mac".into())),
+    ];
+    let refused = p
+        .host
+        .use_machine(ADA, "run_1", "sess_1", "Ana's Mac")
+        .await
+        .unwrap_err();
+    assert!(
+        refused.message.contains("More than one computer"),
+        "{}",
+        refused.message
+    );
+    assert!(refused.message.contains(&lender), "{}", refused.message);
+    assert!(p.host.route(Some("run_1"), "Read").is_none());
+    let row = p
+        .host
+        .use_machine(ADA, "run_1", "sess_1", &lender)
+        .await
+        .unwrap();
+    assert_eq!(row.id, lender);
 }
 
 #[tokio::test]

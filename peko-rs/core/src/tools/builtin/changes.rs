@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use peko_tools_core::{Tool, ToolContext};
 use serde_json::json;
 
-use crate::tools::changes::{ChangeLog, KEEP_DAYS};
+use crate::tools::changes::{ChangeLog, KEEP_DAYS, MAX_SAVED_BYTES, MAX_SCANNED_FILES};
 
 /// Wire name.
 pub const CHANGES_TOOL_NAME: &str = "Changes";
@@ -41,12 +41,13 @@ impl Tool for ChangesTool {
             r#"The files your recent turns changed, and undoing a turn when your owner asks ("undo that", "put my notes back").
 
 - `list`: recent turns that changed files, newest first; in a conversation, those in this conversation unless `all`. Each names its files (`added` / `modified` / `deleted`), whether it ran shell commands, and whether it was undone. Your current turn is marked `current`.
-- `undo` with `turn`: puts each file that turn changed (and the tasks it delegated changed) back as it was, if it is still as the turn left it; a file changed since is left alone and named (`restored` / `skipped`). Unless your owner said otherwise, only when they ask for it.
+- `undo` with `turn`: puts each file that turn changed (and the tasks it delegated changed) back as it was, if it is still as the turn left it; a file changed since is left alone and named (`restored` / `skipped`). An undo is final.
 
-Recorded: what `Write` and `Edit` changed anywhere, and what shell commands changed inside your workspace. Not recorded: what shell commands changed outside it. Turns are kept {KEEP_DAYS} days.
+Recorded: what `Write` and `Edit` changed anywhere, and what shell commands changed inside your workspace, except in `.git`, `node_modules`, `target`, `.triage` and `.venv`, or when it holds over {MAX_SCANNED_FILES} files. Files over {mb} MB are named but cannot be put back. Turns are kept {KEEP_DAYS} days.
 
 ## Result
-`list`: `{{turns: [{{turn, current, updated_at, files: [{{path, change}}], shell, undone_at?}}]}}`. `undo`: `{{restored: [path], skipped: [{{path, why}}]}}`."#
+`list`: `{{turns: [{{turn, current, updated_at, files: [{{path, change}}], shell, undone_at?}}]}}`. `undo`: `{{restored: [path], skipped: [{{path, why}}]}}`."#,
+            mb = MAX_SAVED_BYTES / (1024 * 1024)
         )
     }
 
@@ -56,22 +57,21 @@ Recorded: what `Write` and `Edit` changed anywhere, and what shell commands chan
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["list", "undo"],
-                    "description": "`list` recent turns' changes; `undo` one turn."
+                    "enum": ["list", "undo"]
                 },
                 "turn": {
                     "type": "string",
-                    "description": "undo: the turn, from `list`."
+                    "description": "undo: the turn, from `list`"
                 },
                 "all": {
                     "type": "boolean",
-                    "description": "list: every conversation, not only this one."
+                    "description": "list: every conversation"
                 },
                 "limit": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": MAX_LIMIT,
-                    "description": "list: how many turns (default 5)."
+                    "description": "list: how many turns (default 5)"
                 }
             },
             "required": ["action"]
@@ -81,6 +81,18 @@ Recorded: what `Write` and `Edit` changed anywhere, and what shell commands chan
     fn parallelizable(&self) -> bool {
         // Undo writes files: calls apply in order.
         false
+    }
+
+    async fn resolve_call(
+        &self,
+        params: &serde_json::Value,
+        _ctx: &ToolContext,
+    ) -> anyhow::Result<Option<serde_json::Value>> {
+        anyhow::ensure!(
+            params["action"] != "undo" || params["turn"].is_string(),
+            "Changes undo needs `turn` (from `list`)"
+        );
+        Ok(None)
     }
 
     async fn execute(&self, _params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
@@ -137,14 +149,21 @@ Recorded: what `Write` and `Edit` changed anywhere, and what shell commands chan
                     .to_string();
                 let log = Arc::clone(&self.log);
                 let undone = tokio::task::spawn_blocking(move || log.undo(&turn)).await??;
-                Ok(json!({
+                let mut result = json!({
                     "success": true,
                     "restored": undone.restored.iter().map(|p| self.log.shown_path(p)).collect::<Vec<_>>(),
                     "skipped": undone.skipped.iter().map(|s| json!({
                         "path": self.log.shown_path(&s.path),
                         "why": s.why,
                     })).collect::<Vec<_>>(),
-                }))
+                });
+                if undone.restored.is_empty() && !undone.skipped.is_empty() {
+                    result["note"] = json!(
+                        "Nothing was undone; the turn can still be undone once what `skipped` \
+                         names is settled"
+                    );
+                }
+                Ok(result)
             }
             other => anyhow::bail!("Changes: unknown action `{other}` (list or undo)"),
         }

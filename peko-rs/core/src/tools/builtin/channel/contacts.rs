@@ -31,7 +31,7 @@ impl ContactsTool {
                 "resolve",
                 json!({"type":"object", "properties":{
                 "reference":{"type":"string", "minLength":1,
-                    "description":"An address (principal:hub:<id>, peko:hub:<id>, user:hub:<id>, kind:local:<id>), a name you share a conversation with (ada, @ada), a person by their PekoHub handle (@maya), or a peko by its owner's PekoHub handle (@frank/ada). People listed with a handle go by their name; the handle tells apart two of one name."}
+                    "description":"An address (principal:hub:<id>, user:hub:<id>, principal:local:<id>), a name (ada, @ada), a person by their PekoHub handle (@maya), or a peko by its owner's handle (@frank/ada)."}
             }, "required":["reference"], "additionalProperties":false}),
             ),
         ])
@@ -113,10 +113,14 @@ impl ContactsTool {
                 actors.insert(actor.address.clone(), json!(actor));
             }
             let binding = self.port.binding_for(&channel, id).await?;
-            channels.push(json!({"channel":channel,"participants":participants,
-                "kind":self.port.conversation_kind(&channel).await?,
-                "binding":binding.as_ref().map(|b| &b.session),
-                "wake":binding.map(|b| b.wake)}));
+            let kind = self.port.conversation_kind(&channel).await?;
+            let participants: Vec<_> = participants.into_iter().map(|p| p.address).collect();
+            let mut row = json!({"channel":channel,"participants":participants,
+                "kind":kind,"wake":binding.map(|b| b.wake)});
+            if kind == peko_channel::ConversationKind::Group {
+                row["name"] = json!(self.port.membership(&channel).await?.name);
+            }
+            channels.push(row);
         }
         Ok((actors, channels))
     }
@@ -159,9 +163,9 @@ impl ContactsTool {
         stamp: &ActingFor,
         subject: ActorRef,
     ) -> anyhow::Result<Value> {
-        let route = subject
-            .route()
-            .ok_or_else(|| anyhow::anyhow!("Use kind:local:<id> or kind:hub:<id>"))?;
+        let route = subject.route().ok_or_else(|| {
+            anyhow::anyhow!("Use an address such as principal:hub:<id> or user:local:<id>")
+        })?;
         let reference = subject.canonical_address();
         let (scope, identifier) = (route.scope(), route.id());
         if let Some(actor) = self.visible(id, stamp).await?.into_iter().find(|actor| {
@@ -199,7 +203,7 @@ impl ContactsTool {
             return Ok(json!({"actor":actor}));
         }
         let hub_id = reference.strip_prefix("principal:hub:").ok_or_else(|| {
-            anyhow::anyhow!("Unknown local actor; use kind:local:<id> or principal:hub:<id>")
+            anyhow::anyhow!("Unknown local actor; use principal:local:<id> or principal:hub:<id>")
         })?;
         let caller = self.caller_did(&context, id).await?;
         let result = match &caller {
@@ -286,6 +290,25 @@ impl ContactsTool {
         )
     }
 
+    /// ADR-098 D1: an address in either spelling, a name, or a peko by its
+    /// owner's handle.
+    pub(super) async fn resolve_reference(
+        &self,
+        id: &PrincipalId,
+        stamp: &ActingFor,
+        reference: &str,
+    ) -> anyhow::Result<Value> {
+        let reference = reference.trim();
+        let address = reference.strip_prefix('@').unwrap_or(reference);
+        if let Ok(subject) = ActorRef::parse_scoped(address) {
+            return self.resolve_address(id, stamp, subject).await;
+        }
+        if let Some((owner, name)) = address.split_once('/') {
+            return self.resolve_owned(id, stamp, owner, name).await;
+        }
+        self.resolve_name(id, stamp, address).await
+    }
+
     /// ADR-098 D1: `ada` / `@ada` — the one actor the run sees by that
     /// name. An owner run also finds the principals hosted here.
     async fn resolve_name(
@@ -298,21 +321,7 @@ impl ContactsTool {
             !name.is_empty(),
             "Contacts resolve needs a name or an address"
         );
-        let named = |actor: &Value| {
-            actor["name"]
-                .as_str()
-                .is_some_and(|n| n.eq_ignore_ascii_case(name))
-                // ADR-124: a person by their PekoHub handle (@maya).
-                || actor["handle"]
-                    .as_str()
-                    .is_some_and(|h| h.eq_ignore_ascii_case(name))
-                // ADR-142 D7: a peko by the name it shows.
-                || actor["display_name"]
-                    .as_str()
-                    .is_some_and(|d| d.eq_ignore_ascii_case(name))
-                || actor["hub_id"].as_str() == Some(name)
-                || actor["local_id"].as_str() == Some(name)
-        };
+        let named = |actor: &Value| is_named(actor, name);
         let mut found: Vec<Value> = self
             .visible(id, stamp)
             .await?
@@ -342,23 +351,10 @@ impl ContactsTool {
                  public), by its Hub ID (principal:hub:<id>) from its owner, or by sharing a \
                  group with it (Channel join with an invite link)."
             ),
-            _ => {
-                let candidates: Vec<String> = found
-                    .iter()
-                    .map(|a| {
-                        format!(
-                            "{} ({} {})",
-                            a["address"].as_str().unwrap_or_default(),
-                            a["kind"].as_str().unwrap_or_default(),
-                            a["name"].as_str().unwrap_or_default()
-                        )
-                    })
-                    .collect();
-                anyhow::bail!(
-                    "Several actors are called {name}: {}. Resolve one by its address.",
-                    candidates.join(", ")
-                )
-            }
+            _ => anyhow::bail!(
+                "Several actors are called {name}: {}. Name one by its address.",
+                candidates(&found)
+            ),
         }
     }
 
@@ -421,7 +417,8 @@ impl ContactsTool {
             crate::tunnel::hub_directory::DirectoryError::NotFound => anyhow::anyhow!(
                 "PekoHub shows you no peko @{owner}/{name}. A private peko is found by handle \
                  only by its owner and by people in a group with its owner; otherwise ask \
-                 {owner} for its Hub ID or for a group's invite link."
+                 {owner} for its Hub ID, or invite it by link to a group your owner owns \
+                 (making a link is your owner's decision)."
             ),
             other => anyhow::anyhow!(other),
         })?;
@@ -435,6 +432,35 @@ impl ContactsTool {
         self.learn(id, &context, &result).await
     }
 }
+
+/// Whether `actor` goes by `name`: its name, handle, display name or id.
+pub(super) fn is_named(actor: &Value, name: &str) -> bool {
+    // ADR-124: a person by their PekoHub handle (@maya). ADR-142 D7: a
+    // peko by the name it shows.
+    ["name", "handle", "display_name"].iter().any(|field| {
+        actor[*field]
+            .as_str()
+            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+    }) || actor["hub_id"].as_str() == Some(name)
+        || actor["local_id"].as_str() == Some(name)
+}
+
+/// The actors a name could mean, for the error that refuses it.
+pub(super) fn candidates(found: &[Value]) -> String {
+    found
+        .iter()
+        .map(|a| {
+            format!(
+                "{} ({} {})",
+                a["address"].as_str().unwrap_or_default(),
+                a["kind"].as_str().unwrap_or_default(),
+                a["name"].as_str().unwrap_or_default()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 #[async_trait]
 impl Tool for ContactsTool {
     fn parallelizable(&self) -> bool {
@@ -444,7 +470,14 @@ impl Tool for ContactsTool {
         "Contacts"
     }
     fn description(&self) -> String {
-        "Discover your contacts and conversations. list returns your own actor, current participants of your channels, and principals you explicitly learned (a run acting for anyone but the owner sees only its own conversation), with canonical addresses, known names and mention tokens. resolve accepts an address (principal: and peko: are the same), a name (ada or @ada) of someone in your contacts or conversations, or a peko by its owner's PekoHub handle (@frank/ada: found when its owner shares a group with yours, or it is public); several matches come back as candidates to pick by address. Use its canonical address with ChannelSend.to. You can learn a locally hosted principal by its exact local ID or a registered principal by its Hub ID. User/visitor resolution is limited to your channel participants; their opaque IDs are never inferred from names. Learned contacts are private to each principal, survive restarts, and travel with it; a contact this runtime cannot route to is listed with reachable: false.".into()
+        "Who you know and where you talk. `list`: yourself, the members of your conversations and \
+         pekos you learned, with their addresses, and your channels (`channel` id, kind, name of a \
+         group, participants, your wake policy). A run not acting for your owner sees only its own \
+         conversation. `resolve`: one of them by address, name or handle, or a peko elsewhere by \
+         its owner's PekoHub handle or its Hub ID, which adds it to your contacts. When several \
+         share a name the call fails and lists them. Use the `address` in ChannelSend `to`. \
+         `reachable: false`: this computer cannot route to them."
+            .into()
     }
     fn parameters(&self) -> Value {
         Self::tool_parameters()
@@ -474,18 +507,8 @@ impl Tool for ContactsTool {
                 let reference = params
                     .get("reference")
                     .and_then(Value::as_str)
-                    .ok_or_else(|| anyhow::anyhow!("Contacts resolve requires reference"))?
-                    .trim();
-                // ADR-098 D1: an address in either spelling, a name, or a
-                // peko by its owner's handle.
-                let address = reference.strip_prefix('@').unwrap_or(reference);
-                if let Ok(subject) = ActorRef::parse_scoped(address) {
-                    return self.resolve_address(&id, &stamp, subject).await;
-                }
-                if let Some((owner, name)) = address.split_once('/') {
-                    return self.resolve_owned(&id, &stamp, owner, name).await;
-                }
-                self.resolve_name(&id, &stamp, address).await
+                    .ok_or_else(|| anyhow::anyhow!("Contacts resolve requires reference"))?;
+                self.resolve_reference(&id, &stamp, reference).await
             }
             _ => anyhow::bail!("Contacts action must be list or resolve"),
         }

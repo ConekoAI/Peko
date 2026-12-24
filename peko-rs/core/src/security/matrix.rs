@@ -15,9 +15,12 @@
 //! names a resource decides.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+use super::path_rows::{self, PathRow};
 
 /// What a cell says (D5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -87,6 +90,21 @@ impl CellRule {
             cell,
             until: None,
             in_: Vec::new(),
+        }
+    }
+
+    /// The stricter of two cells for one row, wherever and as long as either
+    /// holds.
+    fn stricter(&self, other: &Self) -> Self {
+        let mut in_ = Vec::new();
+        if !self.in_.is_empty() && !other.in_.is_empty() {
+            in_.clone_from(&self.in_);
+            in_.extend(other.in_.iter().filter(|c| !self.in_.contains(c)).cloned());
+        }
+        Self {
+            cell: self.cell.min(other.cell),
+            until: self.until.zip(other.until).map(|(a, b)| a.max(b)),
+            in_,
         }
     }
 
@@ -233,6 +251,26 @@ impl Budget {
         match self.amount {
             BudgetAmount::Usd { cents } => format!("${}.{:02}", cents / 100, cents % 100),
             BudgetAmount::Tokens(tokens) => format!("{} tokens", short_count(tokens)),
+        }
+    }
+
+    /// Whether it may let someone spend more than `other` does. Two units
+    /// cannot be compared, so another unit counts as more.
+    #[must_use]
+    pub fn exceeds(self, other: Self) -> bool {
+        // How many of these periods one of `other`'s can touch.
+        let times = match (self.per, other.per) {
+            (BudgetPeriod::Day, BudgetPeriod::Week) => 7,
+            (BudgetPeriod::Day, BudgetPeriod::Month) => 31,
+            (BudgetPeriod::Week, BudgetPeriod::Month) => 6,
+            _ => 1,
+        };
+        match (self.amount, other.amount) {
+            (BudgetAmount::Usd { cents: new }, BudgetAmount::Usd { cents: old })
+            | (BudgetAmount::Tokens(new), BudgetAmount::Tokens(old)) => {
+                new.saturating_mul(times) > old
+            }
+            _ => true,
         }
     }
 
@@ -415,6 +453,12 @@ pub struct Matrix {
     /// ADR-144 D3: the rank as written, highest first; empty when the file
     /// has none. [`Matrix::ranked`] gives the full order.
     pub rank: Vec<String>,
+    /// The peko whose file this is ([`super::owners::peko_at`]), whose
+    /// owner `[mine]` is about. `None` for text not read from a workspace.
+    pub peko: Option<String>,
+    /// The workspace the file is in, where its paths may be links. `None`
+    /// for text not read from one: a path is then what it is called.
+    pub workspace: Option<std::path::PathBuf>,
 }
 
 /// ADR-144 D2: the facts' names in a rank. `member` stands for every
@@ -455,6 +499,9 @@ pub fn check_label(name: &str) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// The address of a visitor no column names.
+pub const ANYONE: &str = "\u{0}visitor";
 
 /// Where a column came from, as `Access show` names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -501,10 +548,58 @@ pub struct Who<'a> {
     pub actor: &'a str,
     /// The run's conversation, if any.
     pub conversation: Option<&'a str>,
-    /// Whether the actor is one of the owner's other pekos.
-    pub mine: bool,
+    /// Whether the actor is one of the owner's other pekos; set by
+    /// [`Matrix::who`], so no caller has to know.
+    mine: bool,
+    /// For someone no column names: the one label they carry.
+    label: Option<&'a str>,
     /// The runtime's identity comparison (ADR-081 D1).
     pub same_actor: &'a dyn Fn(&str, &str) -> bool,
+}
+
+impl<'a> Who<'a> {
+    /// One of the owner's other pekos that no column names.
+    #[must_use]
+    pub fn any_own_peko(
+        conversation: Option<&'a str>,
+        same_actor: &'a dyn Fn(&str, &str) -> bool,
+    ) -> Self {
+        Self {
+            actor: ANYONE,
+            conversation,
+            mine: true,
+            label: None,
+            same_actor,
+        }
+    }
+
+    /// Someone with no rules of their own who carries `label`.
+    #[must_use]
+    pub fn anyone_tagged(
+        label: &'a str,
+        conversation: Option<&'a str>,
+        same_actor: &'a dyn Fn(&str, &str) -> bool,
+    ) -> Self {
+        Self {
+            actor: ANYONE,
+            conversation,
+            mine: false,
+            label: Some(label),
+            same_actor,
+        }
+    }
+
+    /// The same actor as one of the owner's other pekos.
+    #[must_use]
+    pub fn as_own_peko(self) -> Self {
+        Self { mine: true, ..self }
+    }
+
+    /// Whether the actor is one of the owner's other pekos.
+    #[must_use]
+    pub fn is_mine(&self) -> bool {
+        self.mine
+    }
 }
 
 /// The settings keys a column table may hold; everything else is an error.
@@ -564,6 +659,18 @@ impl Column {
             self.order.push(resource.clone());
         }
         self.cells.insert(resource, rule);
+    }
+
+    /// Take `resource`'s cell out.
+    pub fn unset(&mut self, resource: &str) {
+        self.order.retain(|key| key != resource);
+        self.cells.remove(resource);
+    }
+
+    /// Whether it says nothing at all.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
     }
 
     /// The cells in the file's order.
@@ -626,6 +733,16 @@ impl Matrix {
         self.labels.iter().find(|(n, _)| n == name).map(|(_, c)| c)
     }
 
+    /// Every column, the owner's included.
+    pub fn columns(&self) -> impl Iterator<Item = &Column> {
+        [&self.owner, &self.visitors]
+            .into_iter()
+            .chain(self.actors.iter().map(|(_, c)| c))
+            .chain(self.members.iter().map(|(_, c)| c))
+            .chain(self.mine.iter())
+            .chain(self.labels.iter().map(|(_, c)| c))
+    }
+
     /// The actors carrying `label`, by address as written.
     #[must_use]
     pub fn holders(&self, label: &str) -> Vec<String> {
@@ -634,6 +751,27 @@ impl Matrix {
             .filter(|(_, c)| c.tags.iter().any(|t| t == label))
             .map(|(a, _)| a.clone())
             .collect()
+    }
+
+    /// `actor` as this peko's columns name it.
+    #[must_use]
+    pub fn who<'a>(
+        &self,
+        actor: &'a str,
+        conversation: Option<&'a str>,
+        same_actor: &'a dyn Fn(&str, &str) -> bool,
+    ) -> Who<'a> {
+        let mine = self
+            .peko
+            .as_deref()
+            .is_some_and(|me| super::owners::is_mine(me, actor, same_actor));
+        Who {
+            actor,
+            conversation,
+            mine,
+            label: None,
+            same_actor,
+        }
     }
 
     /// The layers that name `who`, highest first (ADR-144 D4): their own
@@ -654,7 +792,9 @@ impl Matrix {
                 return chain;
             }
         }
-        let carries = |label: &str| own.is_some_and(|(_, c)| c.tags.iter().any(|t| t == label));
+        let carries = |label: &str| {
+            who.label == Some(label) || own.is_some_and(|(_, c)| c.tags.iter().any(|t| t == label))
+        };
         for name in self.ranked() {
             match name.as_str() {
                 FACT_MEMBER => {
@@ -739,19 +879,6 @@ impl Matrix {
         for_.is_empty()
     }
 
-    /// ADR-144 D4 rule 5: the layers that resolve a cell, stopping after
-    /// the highest one that sets `clearance` (below it, the owner's column
-    /// stands in).
-    fn reading(&self, who: &Who<'_>) -> (Vec<(Selector, &Column)>, bool) {
-        let mut chain = self.chain(who);
-        if let Some(at) = chain.iter().position(|(_, c)| c.clearance.is_some()) {
-            let owner = chain[at].1.clearance == Some(Clearance::Owner);
-            chain.truncate(at + 1);
-            return (chain, owner);
-        }
-        (chain, false)
-    }
-
     /// How `resource` resolves for `who`, layer by layer (ADR-144 D6): what
     /// each layer sets, and which one decided. `None` in `sets` passes.
     #[must_use]
@@ -791,7 +918,8 @@ impl Matrix {
 
     /// The cell `resource` resolves to for `who`, and the column that
     /// decided it. `kind` is the resource's kind cell (`Workflow` for
-    /// `Workflow:triage`), tried after the exact one in each column.
+    /// `Workflow:triage`), tried after the exact one in each column; for a
+    /// path, the row that covers it does ([`path_rows`]).
     /// `None` when no column names it: the caller applies `unlisted`.
     #[must_use]
     pub fn cell(
@@ -801,16 +929,15 @@ impl Matrix {
         kind: Option<&str>,
         now: DateTime<Utc>,
     ) -> Option<(Cell, Selector)> {
-        for (selector, column) in self.chain(who) {
-            for key in std::iter::once(resource).chain(kind) {
-                if let Some(rule) = column.cells.get(key) {
-                    if rule.holds(now, who.conversation) {
-                        return Some((rule.cell, selector));
-                    }
-                }
-            }
-        }
-        None
+        self.meets(who, now)
+            .cell(resource, kind)
+            .map(|(cell, from)| (cell, from.clone()))
+    }
+
+    /// What `who` meets now, to ask about many resources.
+    #[must_use]
+    pub fn meets<'a>(&'a self, who: &Who<'a>, now: DateTime<Utc>) -> Meets<'a> {
+        Meets::new(self.chain(who), who.conversation, now)
     }
 
     /// The budget for `who`: the most specific column that names one
@@ -840,26 +967,12 @@ impl Matrix {
             .unwrap_or(Cell::Deny)
     }
 
-    /// Whether `actor` has owner clearance (ADR-134 D6, ADR-144 D4 rule
+    /// Whether `who` has owner clearance (ADR-134 D6, ADR-144 D4 rule
     /// 6): the highest of its layers that sets `clearance` says `owner`.
     /// A group's members never carry it.
     #[must_use]
-    pub fn has_owner_clearance(
-        &self,
-        actor: &str,
-        mine: bool,
-        same_actor: &dyn Fn(&str, &str) -> bool,
-    ) -> bool {
-        let who = Who {
-            actor,
-            conversation: None,
-            mine,
-            same_actor,
-        };
-        self.chain(&who)
-            .into_iter()
-            .find_map(|(_, column)| column.clearance.clone())
-            == Some(Clearance::Owner)
+    pub fn has_owner_clearance(&self, who: &Who<'_>) -> bool {
+        owner_clearance(&self.chain(who))
     }
 
     /// The cap a conversation sets (D9).
@@ -870,6 +983,21 @@ impl Matrix {
             .find(|(c, _)| c == channel)
             .map(|(_, cap)| *cap)
             .unwrap_or_default()
+    }
+
+    /// The columns a run with owner trust meets, highest first: the owner's
+    /// own, or, for an actor with owner clearance, their layers down to the
+    /// highest one that sets `clearance` (ADR-144 D4 rule 5: below it, the
+    /// owner's column stands in).
+    #[must_use]
+    pub fn owner_layers(&self, actor_is_owner: bool, who: &Who<'_>) -> Vec<(Selector, &Column)> {
+        if actor_is_owner {
+            return vec![(Selector::Owner, &self.owner)];
+        }
+        let mut chain = self.chain(who);
+        let own = cleared_layers(&chain).len();
+        chain.truncate(own);
+        chain
     }
 
     /// For a run with owner trust: the cell that refuses `resource`, if
@@ -885,32 +1013,163 @@ impl Matrix {
         kind: Option<&str>,
         now: DateTime<Utc>,
     ) -> Option<(Cell, Selector)> {
-        if actor_is_owner {
-            for key in std::iter::once(resource).chain(kind) {
-                if let Some(rule) = self.owner.cells.get(key) {
-                    if rule.holds(now, who.conversation) && !rule.cell.runs() {
-                        return Some((rule.cell, Selector::Owner));
-                    }
-                }
-            }
-            return None;
-        }
-        if resource == "Access:set" {
+        if !actor_is_owner && resource == "Access:set" {
             return Some((Cell::Deny, Selector::Actor(who.actor.to_string())));
         }
-        // ADR-144 D4: the layers above the clearance, and the one that
-        // holds it, decide first; the owner's column stands in below.
-        let (layers, _) = self.reading(who);
-        for (selector, column) in layers {
-            for key in std::iter::once(resource).chain(kind) {
-                if let Some(rule) = column.cells.get(key) {
-                    if rule.holds(now, who.conversation) {
-                        return (!rule.cell.runs()).then_some((rule.cell, selector));
-                    }
-                }
-            }
+        let layers = self.owner_layers(actor_is_owner, who);
+        first_cell(&layers, resource, kind, who.conversation, now)
+            .filter(|(cell, _)| !cell.runs())
+            .map(|(cell, from)| (cell, from.clone()))
+    }
+
+    /// What the owner meets in their own column.
+    #[must_use]
+    pub fn owner_meets<'a>(
+        &'a self,
+        conversation: Option<&'a str>,
+        now: DateTime<Utc>,
+    ) -> Meets<'a> {
+        Meets::new(vec![(Selector::Owner, &self.owner)], conversation, now)
+    }
+}
+
+/// The cell of the first of `layers` that names `resource`, or `kind`, the
+/// whole it is a part of.
+fn first_cell<'l>(
+    layers: &'l [(Selector, &Column)],
+    resource: &str,
+    kind: Option<&str>,
+    conversation: Option<&str>,
+    now: DateTime<Utc>,
+) -> Option<(Cell, &'l Selector)> {
+    layers.iter().find_map(|(selector, column)| {
+        std::iter::once(resource)
+            .chain(kind)
+            .filter_map(|key| column.cells.get(key))
+            .find(|rule| rule.holds(now, conversation))
+            .map(|rule| (rule.cell, selector))
+    })
+}
+
+/// Whether an actor these layers name has the owner's clearance. A group's
+/// members never carry it.
+fn owner_clearance(layers: &[(Selector, &Column)]) -> bool {
+    layers
+        .iter()
+        .filter(|(selector, _)| !matches!(selector, Selector::Members(_)))
+        .find_map(|(_, column)| column.clearance.clone())
+        == Some(Clearance::Owner)
+}
+
+/// The layers down to the highest one that sets `clearance`.
+fn cleared_layers<'l, 'a>(layers: &'l [(Selector, &'a Column)]) -> &'l [(Selector, &'a Column)] {
+    let at = layers.iter().position(|(_, c)| c.clearance.is_some());
+    &layers[..at.map_or(layers.len(), |at| at + 1)]
+}
+
+/// The layers that name one actor in one place, and what they say at one
+/// moment ([`Matrix::meets`]).
+pub struct Meets<'a> {
+    pub layers: Vec<(Selector, &'a Column)>,
+    conversation: Option<&'a str>,
+    now: DateTime<Utc>,
+    /// The path rows in force.
+    pub paths: Vec<PathRow>,
+}
+
+impl<'a> Meets<'a> {
+    fn new(
+        layers: Vec<(Selector, &'a Column)>,
+        conversation: Option<&'a str>,
+        now: DateTime<Utc>,
+    ) -> Self {
+        Self {
+            paths: path_rows::in_force(&layers, conversation, now),
+            layers,
+            conversation,
+            now,
         }
-        None
+    }
+
+    /// See [`Matrix::cell`].
+    #[must_use]
+    pub fn cell(&self, resource: &str, kind: Option<&str>) -> Option<(Cell, &Selector)> {
+        if let Some((write, path)) = path_rows::parse(resource) {
+            return path_rows::deciding(&self.paths, Path::new(""), Path::new(path), write)
+                .map(|(row, _)| (row.cell, &row.from));
+        }
+        first_cell(&self.layers, resource, kind, self.conversation, self.now)
+    }
+
+    /// Every row of the layers, highest first.
+    pub fn keys(&self) -> impl Iterator<Item = &'a String> + '_ {
+        self.layers
+            .iter()
+            .flat_map(|(_, column)| column.ordered().map(|(key, _)| key))
+    }
+
+    /// The highest layer's say in a setting.
+    pub fn setting<T>(&self, of: impl Fn(&Column) -> Option<T>) -> Option<T> {
+        self.layers.iter().find_map(|(_, column)| of(column))
+    }
+
+    /// The cell of the first column with a row for `key` itself, and how
+    /// far down that column is.
+    #[must_use]
+    pub fn names(&self, key: &str) -> Option<(Cell, usize)> {
+        self.layers
+            .iter()
+            .enumerate()
+            .find_map(|(at, (_, column))| {
+                let rule = column.cells.get(key)?;
+                rule.holds(self.now, self.conversation)
+                    .then_some((rule.cell, at))
+            })
+    }
+
+    /// What a call no row names meets.
+    #[must_use]
+    pub fn unlisted(&self) -> Cell {
+        self.setting(|c| c.unlisted).unwrap_or(Cell::Deny)
+    }
+
+    /// The cell that decides `resource`, else `unlisted`.
+    #[must_use]
+    pub fn listed(&self, resource: &str) -> Cell {
+        self.cell(resource, kind_of(resource))
+            .map_or_else(|| self.unlisted(), |(cell, _)| cell)
+    }
+
+    /// The path rows an actor with the owner's clearance meets with it.
+    #[must_use]
+    pub fn owner_paths(&self) -> Vec<PathRow> {
+        path_rows::in_force(cleared_layers(&self.layers), self.conversation, self.now)
+    }
+
+    /// Whether the actor has the owner's clearance.
+    #[must_use]
+    pub fn cleared(&self) -> bool {
+        owner_clearance(&self.layers)
+    }
+
+    /// With the owner's standing: everything the rows down to the clearance
+    /// do not refuse.
+    #[must_use]
+    pub fn as_owner(&self, resource: &str) -> Cell {
+        let cell = if let Some((write, path)) = path_rows::parse(resource) {
+            path_rows::deciding(&self.owner_paths(), Path::new(""), Path::new(path), write)
+                .map(|(row, _)| row.cell)
+        } else {
+            first_cell(
+                cleared_layers(&self.layers),
+                resource,
+                kind_of(resource),
+                self.conversation,
+                self.now,
+            )
+            .map(|(cell, _)| cell)
+        };
+        cell.filter(|cell| !cell.runs()).unwrap_or(Cell::Allow)
     }
 }
 
@@ -927,8 +1186,58 @@ pub struct TraceStep {
     pub clearance: Option<Clearance>,
 }
 
-/// The resources one call touches, most specific first, with each one's
-/// kind: `(resource, kind)`. The tool itself is always last.
+/// The row for the whole that `resource` is a part of: `Workflow` for
+/// `Workflow:triage`, `mcp:orders` for `mcp:orders/refund`. `None` for a
+/// whole tool or server, a path and a conversation.
+#[must_use]
+pub fn kind_of(resource: &str) -> Option<&str> {
+    match resource.split_once(':')? {
+        ("read" | "write" | "post", _) => None,
+        ("mcp", _) => resource.split_once('/').map(|(server, _)| server),
+        (tool, _) => Some(tool),
+    }
+}
+
+/// `mcp:<server>/<tool>` in the one form rows and calls are compared in. A
+/// tool may be named as its server names it or as a call does
+/// (`mcp__orders__refund`); a name calls cannot carry is kept as they
+/// shorten it. With no tool after the `/` it is the server's row. Any other
+/// resource is returned as it is.
+#[must_use]
+pub fn mcp_row(resource: &str) -> String {
+    use crate::extensions::mcp::service::registered_name;
+    let Some((server, tool)) = resource
+        .strip_prefix("mcp:")
+        .and_then(|rest| rest.split_once('/'))
+    else {
+        return resource.to_string();
+    };
+    if tool.is_empty() {
+        return format!("mcp:{server}");
+    }
+    let prefix = format!("mcp__{server}__");
+    let short = |called: &str| {
+        called
+            .strip_prefix(&prefix)
+            .filter(|short| registered_name(server, short) == called)
+            .map(str::to_string)
+    };
+    let shortened = tool.starts_with("mcp__")
+        && tool.rsplit_once("__").is_some_and(|(_, digest)| {
+            digest.len() == 20 && digest.bytes().all(|b| b.is_ascii_hexdigit())
+        });
+    let row = short(tool).unwrap_or_else(|| {
+        if shortened {
+            return tool.to_string();
+        }
+        let called = registered_name(server, tool);
+        short(&called).unwrap_or(called)
+    });
+    format!("mcp:{server}/{row}")
+}
+
+/// The resources one call touches, each with its kind ([`kind_of`]): what
+/// it uses, then the MCP server a call of the `MCP` tool names.
 #[must_use]
 pub fn resource_keys(
     tool: &str,
@@ -938,14 +1247,15 @@ pub fn resource_keys(
     let mut keys = Vec::new();
     if let Some((server, method)) = mcp {
         keys.push((
-            format!("mcp:{server}/{method}"),
+            mcp_row(&format!("mcp:{server}/{method}")),
             Some(format!("mcp:{server}")),
         ));
         return keys;
     }
     let part = match tool {
         "Workflow" => params["path"].as_str().map(|path| {
-            std::path::Path::new(path)
+            // Trimmed as the tool trims it.
+            std::path::Path::new(path.trim())
                 .file_stem()
                 .map_or_else(|| path.to_string(), |s| s.to_string_lossy().into_owned())
         }),
@@ -958,6 +1268,11 @@ pub fn resource_keys(
         keys.push((format!("{tool}:{part}"), Some(tool.to_string())));
     } else {
         keys.push((tool.to_string(), None));
+    }
+    if tool == "MCP" {
+        if let Some(server) = params["server"].as_str() {
+            keys.push((format!("mcp:{server}"), None));
+        }
     }
     keys
 }
@@ -1336,8 +1651,9 @@ fn column(
         let cells = cells
             .as_table()
             .ok_or_else(|| format!("{section}: `cells` is a table"))?;
-        for (resource, value) in cells {
-            let resource = normalise_resource(section, resource, clean)?;
+        let mut seen: Vec<String> = Vec::new();
+        for (given, value) in cells {
+            let resource = normalise_resource(section, given, clean)?;
             let rule = match value {
                 toml::Value::String(s) => CellRule::plain(
                     Cell::parse(s).map_err(|e| format!("{section} `{resource}`: {e}"))?,
@@ -1379,13 +1695,22 @@ fn column(
                     ))
                 }
             };
+            // A cell replaces a list entry for the same row. Older versions
+            // wrote a second spelling of a row beside the first, so `cells`
+            // may hold both.
+            let rule = match col.cells.get(&resource) {
+                Some(other) if seen.contains(&resource) => other.stricter(&rule),
+                _ => rule,
+            };
+            seen.push(resource.clone());
             col.set(resource, rule);
         }
     }
     Ok(col)
 }
 
-/// A cell key as stored: paths cleaned (`read:./public/` → `read:public`).
+/// A cell key as stored: paths cleaned (`read:./public/` → `read:public`),
+/// a tool of an MCP server as [`mcp_row`] has it.
 fn normalise_resource(
     section: &str,
     resource: &str,
@@ -1399,7 +1724,7 @@ fn normalise_resource(
     if resource.trim().is_empty() {
         return Err(format!("{section}: an empty resource"));
     }
-    Ok(resource.to_string())
+    Ok(mcp_row(resource))
 }
 
 #[cfg(test)]
@@ -1420,6 +1745,7 @@ mod tests {
             actor,
             conversation,
             mine: false,
+            label: None,
             same_actor: &same,
         }
     }
@@ -1492,8 +1818,8 @@ cap = "driver"
     fn owner_clearance_caps_and_self_denies() {
         let m = parse(V2, &clean, &own).unwrap();
         let now = Utc::now();
-        assert!(m.has_owner_clearance("principal:hub:lead", false, &same));
-        assert!(!m.has_owner_clearance("user:hub:ana", false, &same));
+        assert!(m.has_owner_clearance(&who("principal:hub:lead", None)));
+        assert!(!m.has_owner_clearance(&who("user:hub:ana", None)));
         assert_eq!(m.cap("group:fixers"), Cap::Driver);
         assert_eq!(m.cap("group:other"), Cap::Least);
         let lead = who("principal:hub:lead", None);
@@ -1554,14 +1880,21 @@ cap = "driver"
     #[test]
     fn calls_name_their_resources() {
         let keys = |tool, params: serde_json::Value| resource_keys(tool, None, &params);
-        assert_eq!(
-            keys(
-                "Workflow",
-                serde_json::json!({"path": "workflows/triage.py"})
-            )[0]
-            .0,
-            "Workflow:triage"
-        );
+        // Every spelling the tool takes for one file is one resource.
+        for path in [
+            "triage.py",
+            "triage",
+            " triage ",
+            "workflows/triage.py",
+            "workflows/triage",
+            "/home/ada/workspace/workflows/triage.py",
+        ] {
+            assert_eq!(
+                keys("Workflow", serde_json::json!({ "path": path }))[0].0,
+                "Workflow:triage",
+                "{path:?}"
+            );
+        }
         assert_eq!(
             keys("Channel", serde_json::json!({"action": "remove"}))[0].0,
             "Channel:remove"
@@ -1663,8 +1996,8 @@ tags = ["lead"]
         let m = parse(V3, &clean, &own).unwrap();
         let now = Utc::now();
         let lead = who("principal:hub:lead", None);
-        assert!(m.has_owner_clearance("principal:hub:lead", false, &same));
-        assert!(!m.has_owner_clearance("user:hub:ana", false, &same));
+        assert!(m.has_owner_clearance(&who("principal:hub:lead", None)));
+        assert!(!m.has_owner_clearance(&who("user:hub:ana", None)));
         assert_eq!(
             m.owner_trust_denial(false, &lead, "Bash", None, now),
             Some((Cell::Ask, Selector::Actor("principal:hub:lead".into())))

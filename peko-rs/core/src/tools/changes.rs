@@ -32,7 +32,7 @@ const SKIPPED_DIRS: &[&str] = &[".git", "node_modules", "target", ".triage", ".v
 
 /// A scan gives up past this many files and records nothing for the
 /// call (a workspace that large is not the peko's own notes).
-const MAX_SCANNED_FILES: usize = 20_000;
+pub const MAX_SCANNED_FILES: usize = 20_000;
 
 /// What a file was at one moment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -454,11 +454,12 @@ impl ChangeLog {
     }
 
     /// Put back what turn `run_id` (and the runs it delegated) changed,
-    /// where each file is still as it left it.
+    /// where each file is still as it left it. A turn none of whose files
+    /// could be put back is not marked undone.
     pub fn undo(&self, run_id: &str) -> Result<Undone> {
-        let turn = self
-            .turn(run_id)
-            .with_context(|| format!("no recorded changes for turn {run_id}"))?;
+        let turn = self.turn(run_id).with_context(|| {
+            format!("no recorded changes for turn {run_id}; `list` shows the turns that have some")
+        })?;
         anyhow::ensure!(turn.undone.is_none(), "turn {run_id} was already undone");
         let mut ids = vec![turn.id.clone()];
         let mut queue = turn.delegated.clone();
@@ -503,6 +504,10 @@ impl ChangeLog {
             restored,
             skipped,
         };
+        // Nothing was put back: the turn can still be undone.
+        if undone.restored.is_empty() && !undone.skipped.is_empty() {
+            return Ok(undone);
+        }
         for turn in &turns {
             let key = TurnKey {
                 run_id: turn.id.clone(),
@@ -802,6 +807,12 @@ mod tests {
         assert!(undone.restored.is_empty());
         assert_eq!(undone.skipped[0].why, "changed since");
         assert_eq!(std::fs::read_to_string(&notes).unwrap(), "the owner's edit");
+
+        // Nothing was put back, so the turn can still be undone.
+        assert!(log.turn("run1").unwrap().undone.is_none());
+        std::fs::write(&notes, "new").unwrap();
+        assert_eq!(log.undo("run1").unwrap().restored.len(), 1);
+        assert_eq!(std::fs::read_to_string(&notes).unwrap(), "old");
     }
 
     #[test]

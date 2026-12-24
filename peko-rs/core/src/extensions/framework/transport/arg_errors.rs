@@ -15,6 +15,12 @@ use serde_json::Value;
 /// Most distinct problems reported for one call.
 const MAX_PROBLEMS: usize = 5;
 
+/// Most characters of a refused value quoted back to the caller, who sent it.
+const MAX_ECHO: usize = 100;
+
+/// Most values an enum has for all of them to be named.
+const MAX_CHOICES: usize = 15;
+
 /// Describe why `args` failed `schema` for `tool`, e.g.
 /// `Invalid arguments for Session action 'find': missing required 'query'`.
 pub(crate) fn explain(schema: &Value, args: &Value, tool: &str) -> Option<String> {
@@ -40,7 +46,7 @@ pub(crate) fn explain(schema: &Value, args: &Value, tool: &str) -> Option<String
     let stray = problems.iter().any(|p| p.contains("is not a parameter"));
     // A failed variant pick is reported through the action field itself.
     if problems.is_empty() {
-        problems.extend(errors.iter().map(ToString::to_string));
+        problems.extend(errors.iter().map(stated));
     }
     let mut unique = Vec::new();
     for problem in problems {
@@ -141,8 +147,22 @@ fn describe(
                 .unwrap_or_default();
             out.push(format!(
                 "unknown action {} — valid actions: {}",
-                error.instance(),
+                echo(error.instance()),
                 names.join(", ")
+            ));
+        }
+        // The validator names only the first two or three.
+        ValidationErrorKind::Enum {
+            options: Value::Array(options),
+        } if options.len() <= MAX_CHOICES => {
+            let choices: Vec<String> = options.iter().map(Value::to_string).collect();
+            out.push(at_field(
+                error,
+                &format!(
+                    "{} is not one of {}",
+                    echo(error.instance()),
+                    choices.join(", ")
+                ),
             ));
         }
         ValidationErrorKind::Required { property } => {
@@ -155,8 +175,21 @@ fn describe(
             out.push(problem);
         }
         ValidationErrorKind::AdditionalProperties { unexpected } => {
+            // Inside a field, such as an item of a list: name what it takes.
+            let within = error.instance_path().as_str().trim_start_matches('/');
+            let takes = path
+                .strip_suffix("/additionalProperties")
+                .filter(|_| !within.is_empty())
+                .and_then(|item| top_level_fields(schema.pointer(item)?));
             for field in unexpected {
-                out.push(format!("'{field}' is not a parameter here"));
+                out.push(match &takes {
+                    Some(takes) => format!(
+                        "'{field}' is not a field of '{}', which takes: {}",
+                        within.replace('/', "."),
+                        takes.join(", ")
+                    ),
+                    None => format!("'{field}' is not a parameter here"),
+                });
             }
         }
         ValidationErrorKind::AnyOf { .. } => match required_groups(schema, &path) {
@@ -259,15 +292,38 @@ fn quoted(property: &Value) -> String {
 
 /// The validator's own message, prefixed with the offending field.
 fn at(error: &ValidationError<'_>) -> String {
+    at_field(error, &stated(error))
+}
+
+/// `problem`, prefixed with the offending field.
+fn at_field(error: &ValidationError<'_>, problem: &str) -> String {
     let field = error
         .instance_path()
         .as_str()
         .trim_start_matches('/')
         .replace('/', ".");
     if field.is_empty() {
-        error.to_string()
+        problem.to_string()
     } else {
-        format!("'{field}': {error}")
+        format!("'{field}': {problem}")
+    }
+}
+
+/// The validator's message, which quotes the refused value: a long one cut.
+fn stated(error: &ValidationError<'_>) -> String {
+    let message = error.to_string();
+    let whole = error.instance().to_string();
+    match message.strip_prefix(&whole) {
+        Some(rest) => format!("{}{rest}", echo(error.instance())),
+        None => message,
+    }
+}
+
+fn echo(value: &Value) -> String {
+    let whole = value.to_string();
+    match whole.char_indices().nth(MAX_ECHO) {
+        Some((cut, _)) => format!("{}…", &whole[..cut]),
+        None => whole,
     }
 }
 
@@ -327,6 +383,24 @@ mod tests {
         assert!(
             message.ends_with("Accepted fields: action, taskId"),
             "{message}"
+        );
+    }
+
+    #[test]
+    fn a_stray_field_in_a_list_item_names_what_the_item_takes() {
+        let schema = json!({
+            "type": "object",
+            "properties": {"nodes": {"type": "array", "items": {
+                "type": "object",
+                "properties": {"step": {}, "dependsOn": {}},
+                "additionalProperties": false
+            }}}
+        });
+        let args = json!({"nodes": [{"step": "a"}, {"step": "b", "depends_on": []}]});
+        assert_eq!(
+            explain(&schema, &args, "Plan").unwrap(),
+            "Invalid arguments for Plan: 'depends_on' is not a field of 'nodes.1', which takes: \
+             dependsOn, step"
         );
     }
 
@@ -397,7 +471,32 @@ mod tests {
     }
 
     #[test]
+    fn a_long_refused_value_is_quoted_in_part() {
+        let schema = json!({"type": "object", "properties": {"nodes": {"type": "array"}}});
+        let message = explain(&schema, &json!({"nodes": "é".repeat(5000)}), "Plan").unwrap();
+        assert!(message.contains("'nodes': \"éé"), "{message}");
+        assert!(message.contains("… is not of type \"array\""), "{message}");
+        assert!(message.chars().count() < 200, "{message}");
+        let action = json!({"action": "x".repeat(5000)});
+        let message = explain(&tool_schema(), &action, "Task").unwrap();
+        assert!(message.chars().count() < 300, "{message}");
+    }
+
+    #[test]
     fn valid_arguments_need_no_explanation() {
         assert!(explain(&tool_schema(), &json!({"action": "list"}), "Task").is_none());
+    }
+
+    /// Every value an enum takes is named, not the first few.
+    #[test]
+    fn a_wrong_choice_names_all_the_right_ones() {
+        let schema = json!({"type": "object", "properties": {
+            "status": {"enum": ["pending", "in_progress", "completed", "blocked", "failed"]}
+        }});
+        assert_eq!(
+            explain(&schema, &json!({"status": "done"}), "Plan").unwrap(),
+            "Invalid arguments for Plan: 'status': \"done\" is not one of \"pending\", \
+             \"in_progress\", \"completed\", \"blocked\", \"failed\""
+        );
     }
 }

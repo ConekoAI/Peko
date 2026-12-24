@@ -495,6 +495,7 @@ impl EngineHooks for ToolingRuntime {
             crate::computer::run_ended(run_id);
             // ADR-145 D5: the computer a run used is forgotten with it.
             crate::lending::run_ended(run_id);
+            crate::browser::run_ended(run_id);
         }
     }
 
@@ -586,8 +587,51 @@ mod tests {
             .await
             .get_mut(&task)
             .unwrap()
-            .completed_at = Some(chrono::Utc::now() - chrono::Duration::minutes(10));
-        assert_eq!(tooling.purge_finished_tasks().await, 1);
+            .completed_at = Some(chrono::Utc::now() - chrono::Duration::hours(23));
+        assert_eq!(
+            tooling.purge_finished_tasks().await,
+            0,
+            "a background result stays readable for a day"
+        );
+
+        let age = |minutes: i64, delivered: bool| {
+            let (tooling, principal, task) = (&tooling, &principal, &task);
+            async move {
+                let registry = tooling.task_registry_for(principal);
+                let mut registry = registry.write().await;
+                let entry = registry.get_mut(task).unwrap();
+                entry.completed_at = Some(chrono::Utc::now() - chrono::Duration::minutes(minutes));
+                entry.config.deliver_completion = delivered;
+                drop(registry);
+                tooling.purge_finished_tasks().await
+            }
+        };
+        assert_eq!(age(4, false).await, 0, "a waited-for call, within its time");
+        assert_eq!(
+            age(10, false).await,
+            1,
+            "a waited-for call is dropped sooner"
+        );
+
+        executor
+            .execute(
+                task.clone(),
+                "tool",
+                serde_json::json!({}),
+                "session",
+                AsyncToolConfig {
+                    principal_id: principal.clone(),
+                    ..Default::default()
+                },
+                || async { Ok(serde_json::json!("done")) },
+            )
+            .await
+            .unwrap();
+        executor
+            .wait_for_completion(&task, std::time::Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(age(25 * 60, true).await, 1);
         assert!(tooling
             .task_registry_for(&principal)
             .read()

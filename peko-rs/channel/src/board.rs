@@ -574,15 +574,22 @@ pub fn validate_op(op: &BoardOp, now: DateTime<Utc>) -> std::result::Result<Boar
         };
         let when = parse_time(Some(raw))
             .ok_or_else(|| format!("check_at {raw:?} is not an RFC 3339 time"))?;
-        if when < now + Duration::minutes(MIN_CHECK_IN_MINUTES) {
-            return Err(format!(
-                "a check-in must be at least {MIN_CHECK_IN_MINUTES} minutes ahead"
-            ));
+        let outside = |bound: String| {
+            // The time now as the value writes it, so the two compare.
+            let now = DateTime::parse_from_rfc3339(raw)
+                .map_or_else(|_| now.fixed_offset(), |at| now.with_timezone(at.offset()));
+            format!(
+                "a check-in must be {bound} ahead; {raw} is not: it is {} now",
+                now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            )
+        };
+        // Half a minute less than it says: "in 10 minutes" was counted a
+        // moment ago.
+        if when < now + Duration::seconds(MIN_CHECK_IN_MINUTES * 60 - 30) {
+            return Err(outside(format!("at least {MIN_CHECK_IN_MINUTES} minutes")));
         }
         if when > now + Duration::days(MAX_CHECK_IN_DAYS) {
-            return Err(format!(
-                "a check-in must be at most {MAX_CHECK_IN_DAYS} days ahead"
-            ));
+            return Err(outside(format!("at most {MAX_CHECK_IN_DAYS} days")));
         }
         Ok(Some(when.to_rfc3339()))
     };
@@ -603,9 +610,10 @@ pub fn validate_op(op: &BoardOp, now: DateTime<Utc>) -> std::result::Result<Boar
             if title.contains(['\n', '\r']) {
                 return Err("an item's title is one line".to_string());
             }
-            if title.chars().count() > MAX_TITLE_CHARS {
+            let length = title.chars().count();
+            if length > MAX_TITLE_CHARS {
                 return Err(format!(
-                    "an item's title is at most {MAX_TITLE_CHARS} characters"
+                    "an item's title is at most {MAX_TITLE_CHARS} characters; this one is {length}"
                 ));
             }
             BoardOp::Add {
@@ -1144,5 +1152,42 @@ mod tests {
             r#"{"kind":"posted","channel":"c","author":"a","parent":null,"text":"hi","at":"t"}"#;
         let old: ChannelEvent = serde_json::from_str(old).unwrap();
         assert!(matches!(old, ChannelEvent::Posted { board: None, .. }));
+    }
+
+    /// A check-in outside the allowed range says what time it is now, in
+    /// the offset the value was written in.
+    #[test]
+    fn a_refused_check_in_says_the_time_now() {
+        let now = DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        for (at, bound) in [
+            ("2026-12-01T18:05:00+08:00", "at least 10 minutes"),
+            ("2027-02-01T18:05:00+08:00", "at most 30 days"),
+        ] {
+            let op = BoardOp::Claim {
+                item: "abc123".into(),
+                check_at: Some(at.into()),
+            };
+            let refused = validate_op(&op, now).unwrap_err();
+            assert!(refused.contains(bound), "{refused}");
+            assert!(
+                refused.contains("it is 2026-12-01T18:00:00+08:00 now"),
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_long_title_is_refused_with_its_length() {
+        let op = BoardOp::Add {
+            title: "x".repeat(MAX_TITLE_CHARS + 7),
+            for_member: None,
+        };
+        let refused = validate_op(&op, Utc::now()).unwrap_err();
+        assert!(
+            refused.contains(&format!("this one is {}", MAX_TITLE_CHARS + 7)),
+            "{refused}"
+        );
     }
 }

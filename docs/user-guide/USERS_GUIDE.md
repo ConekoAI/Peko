@@ -472,7 +472,17 @@ matrix of people and tools; the layout below is still read. Both are in
 In Peko Chat, the **Sharing** section of a peko's profile changes this
 file for you: files to read and change, public web pages, each connected
 service, whether requests come to you, and rules of their own for someone
-the peko has talked with. The file keeps its comments.
+the peko has talked with. The file keeps its comments. In the newer layout
+only what you change there is written, so rules the section does not show
+(a denied tool of a service, a tag, a budget, a rule for one group or until
+some day) stay. People with rules of their own keep what they had when you
+change Everyone's; when that cannot be kept, nothing is saved and the page
+says why. Someone who may change a folder can read it too.
+
+If you edit the file yourself and the edit gives someone more, it waits for
+your answer in Peko Chat or with `peko approve <name> <id>`. Until then the
+rules from before stay in force and nothing else can change them.
+`peko deny <name> <id>` puts the file back as it was.
 
 ```toml
 [visitors]
@@ -508,8 +518,9 @@ ask_owner = true                       # this person's requests do
 - **`ask_owner`** decides whether that visitor's requests reach you. When
   `true`, a call the section does not list, a call your `POLICY.md` leaves
   unclear, and a change to a protected file each come to you as an approval
-  request or a proposal. Approving runs that one call; **Always** adds the
-  tool, server or path to that person's section of this file. When `false`
+  request or a proposal. Approving runs that one call; **Always** allows
+  that person the tool or path from then on; for one workflow or one tool of
+  a server, only that one. When `false`
   (the default), each is refused and you are not asked, which is what a
   customer-facing peko wants. At most 5 requests per conversation wait at
   once.

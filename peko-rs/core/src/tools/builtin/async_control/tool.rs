@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use peko_tools_core::{Tool, ToolContext};
 use serde_json::Value;
 
-/// Run tools in the background and manage their receipts: spawn, output, status, list, or stop. Spawn returns task_id; use it for subsequent actions. Completion wakes the spawning session by default.
+/// Runs tools in the background and looks after what runs there.
 pub struct AsyncTool {
     spawn: AsyncSpawnAction,
     output: AsyncOutputAction,
@@ -47,18 +47,23 @@ impl Tool for AsyncTool {
         "Async"
     }
     fn description(&self) -> String {
-        let mut description = "Run tools in the background and manage their receipts: spawn, output, status, list, or stop. Spawn returns task_id; use it for subsequent actions. Completion wakes the spawning session by default.".to_string();
-        description.push_str(&format!("\n\nAction spawn:\n{}", self.spawn.description()));
-        description.push_str(&format!(
-            "\n\nAction output:\n{}",
-            self.output.description()
-        ));
-        description.push_str(&format!(
-            "\n\nAction status:\n{}",
-            self.status.description()
-        ));
-        description.push_str(&format!("\n\nAction list:\n{}", self.list.description()));
-        description.push_str(&format!("\n\nAction stop:\n{}", self.stop.description()));
+        let mut description =
+            "Run a tool in the background, or look after what runs there.\n".to_string();
+        for (action, handler) in [
+            ("spawn", &self.spawn as &dyn Tool),
+            ("output", &self.output),
+            ("status", &self.status),
+            ("list", &self.list),
+            ("stop", &self.stop),
+        ] {
+            description.push_str(&format!("- {action}: {}\n", handler.description()));
+        }
+        description.push_str(
+            "\nAny call still running after 10 minutes, or when someone writes to you while it \
+             runs, moves to the background: you get a receipt with a `task_id`, and its result \
+             comes to this session. A long result arrives cut; `output` gives all of it for about \
+             a day. Outside owner runs only this conversation's tasks are there.",
+        );
         description
     }
     fn parameters(&self) -> Value {

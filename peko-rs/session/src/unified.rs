@@ -889,7 +889,7 @@ impl Session {
         limit: usize,
     ) -> Result<String> {
         let events = self.storage.load_events(&self.id).await?;
-        Ok(crate::pages::read_page(&events, page_number, offset, limit))
+        crate::pages::read_page(&events, 0, page_number, offset, limit)
     }
 
     /// Substring search across all pages including the live one
@@ -897,10 +897,10 @@ impl Session {
     pub async fn search_pages(
         &self,
         pattern: &str,
-        max_results: usize,
+        limit: usize,
     ) -> Result<Vec<crate::pages::SearchHit>> {
         let events = self.storage.load_events(&self.id).await?;
-        Ok(crate::pages::search_pages(&events, pattern, max_results))
+        Ok(crate::pages::search_pages(&events, 0, pattern, limit))
     }
 
     /// ADR-051 D4: the `<archived-pages>` catalog footer for the

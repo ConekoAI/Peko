@@ -136,7 +136,9 @@ fn fresh(at: Heard) -> bool {
 }
 
 fn same_name(a: &str, b: &str) -> bool {
-    a.trim().eq_ignore_ascii_case(b.trim())
+    // macOS writes a curly apostrophe in a computer's name.
+    let plain = |s: &str| s.trim().replace('\u{2019}', "'").to_lowercase();
+    plain(a) == plain(b)
 }
 
 impl LendingService {
@@ -297,14 +299,35 @@ impl LendingService {
             return Ok(rows.into_iter().next().expect("here is always listed"));
         }
         let computers = self.env.own_computers().await.unwrap_or_default();
-        let found = computers.iter().find(|(id, name)| {
-            id == machine
-                || name.as_deref().is_some_and(|n| same_name(n, machine))
+        let called = |id: &str, name: Option<&str>| {
+            name.is_some_and(|n| same_name(n, machine))
                 || self
                     .offer_for(id)
                     .is_some_and(|o| same_name(&o.statement.name, machine))
-        });
-        let Some((id, _)) = found.cloned() else {
+        };
+        let mut found: Vec<&str> = computers
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .filter(|id| *id == machine.trim())
+            .collect();
+        if found.is_empty() {
+            found.extend(
+                computers
+                    .iter()
+                    .filter(|(id, name)| called(id, name.as_deref()))
+                    .map(|(id, _)| id.as_str()),
+            );
+        }
+        if found.len() > 1 {
+            return Err(Refusal::new(
+                "unknown",
+                format!(
+                    "More than one computer is called {machine:?}: pass its `id` from `list` ({}).",
+                    found.join(", ")
+                ),
+            ));
+        }
+        let Some(id) = found.first().map(ToString::to_string) else {
             let known: Vec<String> = self
                 .list(peko, run)
                 .await

@@ -157,6 +157,13 @@ impl ActingFor {
         self.trust == Trust::Owner
     }
 
+    /// Whether what this run writes is marked as written for the owner
+    /// (ADR-134 D9): it acts for them, and no visitor started it.
+    #[must_use]
+    pub fn writes_for_owner(&self) -> bool {
+        self.is_owner() && self.origin_actor.is_none()
+    }
+
     #[must_use]
     pub fn is_untrusted(&self) -> bool {
         self.trust == Trust::Untrusted

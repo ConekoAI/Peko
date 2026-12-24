@@ -46,7 +46,7 @@ impl Tool for PageTool {
             "action":{"type":"string","enum":["list","publish","remove","history","restore"],"description":"What to do."},
             "spa":{"type":"boolean","description":"For publish, serve index.html on unmatched extensionless navigation."},
             "version":{"type":"string","description":"Release UUID from history to restore."},
-            "path":{"type":"string","description":"Workspace-relative source for publish."},
+            "path":{"type":"string","description":"Source for publish, inside your workspace."},
             "slug":{"type":"string","description":"New URL prefix, up to 40 lowercase letters, digits and single hyphens."},
             "replace":{"type":"string","description":"Existing URL to update instead of creating a page."},
             "address":{"type":"string","description":"Page URL for history, restore or remove."}
@@ -54,6 +54,12 @@ impl Tool for PageTool {
     }
     fn parallelizable(&self) -> bool {
         false
+    }
+    async fn resolve_call(&self, params: &Value, _ctx: &ToolContext) -> Result<Option<Value>> {
+        let mut params = params.clone();
+        params.as_object_mut().and_then(|o| o.remove(DIGEST_PARAM));
+        serde_json::from_value::<Action>(params)?;
+        Ok(None)
     }
     async fn execute(&self, _params: Value) -> Result<Value> {
         anyhow::bail!("Page needs a ToolContext")

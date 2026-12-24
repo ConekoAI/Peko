@@ -6,8 +6,8 @@
 //! against a running job returns the in-flight run id instead of
 //! double-firing) and land in the same run history.
 
-use crate::tools::delete::{resolve_id_by_label, verify_id_belongs_to_principal};
-use crate::tools::RuntimeBinding;
+use crate::tools::delete::resolve_job;
+use crate::tools::{RuntimeBinding, ID_TEXT, LABEL_TEXT};
 use async_trait::async_trait;
 use peko_tools_core::exec::ToolContext;
 use peko_tools_core::traits::Tool;
@@ -51,14 +51,8 @@ impl Tool for CronTriggerAction {
         json!({
             "type": "object",
             "properties": {
-                "id": {
-                    "type": "string",
-                    "description": "Job id"
-                },
-                "label": {
-                    "type": "string",
-                    "description": "Job label (instead of id)"
-                }
+                "id": {"type": "string", "description": ID_TEXT},
+                "label": {"type": "string", "description": LABEL_TEXT}
             },
             "oneOf": [
                 { "required": ["id"] },
@@ -93,23 +87,20 @@ impl Tool for CronTriggerAction {
         let args: CronTriggerArgs = serde_json::from_value(params.clone())
             .map_err(|e| anyhow::anyhow!("Invalid Cron action trigger arguments: {e}"))?;
 
-        let job_id = if let Some(id) = args.id.filter(|s| !s.is_empty()) {
-            verify_id_belongs_to_principal(&*runtime, &id, &principal_id, &ctx.acting_for())
-                .await?;
-            id
-        } else if let Some(label) = args.label {
-            resolve_id_by_label(&*runtime, &label, &principal_id, &ctx.acting_for()).await?
-        } else {
-            return Err(anyhow::anyhow!(
-                "Either id or label is required for Cron action trigger"
-            ));
-        };
+        let job_id = resolve_job(
+            runtime.list_jobs().await?,
+            args.id.as_deref(),
+            args.label.as_deref(),
+            &principal_id,
+            &ctx.acting_for(),
+        )?
+        .id;
 
         let owner = peko_subject::PrincipalId(principal_id);
         let run_id = runtime.trigger_job(&owner, &job_id).await?;
         Ok(json!({
             "triggered": true,
-            "job_id": job_id,
+            "id": job_id,
             "run_id": run_id,
             "note": "the job is running in the background; check the outcome with Cron action history",
         }))

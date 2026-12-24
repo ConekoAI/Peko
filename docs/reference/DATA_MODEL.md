@@ -953,7 +953,7 @@ registered to, while the computer is on their device list; the answer is
   `version = 2` holds:
   - `[owner.cells]` (the owner's self-denies), `[visitors]`,
     `[actor."<address>"]`, `[members."<channel>"]` (cells hold only in that
-    group's turns), `[mine]` (the owner's other pekos hosted here),
+    group's turns), `[mine]` (the owner's other pekos, here or on their other computers),
     `[conversation."<channel>"] cap = "least" | "driver"`, and v1
     `[contact."<address>"]` sections, which still replace `[visitors]` whole.
   - Column settings: `clearance` (`owner` | `visitors`), `unlisted` / `unclear`
@@ -961,15 +961,52 @@ registered to, while the computer is on their device list; the answer is
     `ask`), `own`, `own_max_bytes`. Cells go in `[<column>.cells]`, as
     `"<resource>" = "allow" | "review" | "ask" | "propose" | "deny"`, or as
     `{cell, until?, in?}`. The v1 lists (`tools`, `mcp`, `read`, `write`) are
-    shorthand for `review` cells.
+    shorthand for `review` cells; a cell for the same resource replaces the
+    entry. Of two cells of one column that name the same resource in
+    different spellings, the stricter holds, wherever and as long as either
+    would.
   - Resources: a tool (`Fetch`), a part (`Workflow:<file stem>`,
     `Skill:<name>`, `Channel:<action>`, `Agent:as_owner`, `Access:<action>`),
     `mcp:<server>` / `mcp:<server>/<tool>`, `read:<path>`, `write:<path>`,
-    `post:<channel or address>`.
+    `post:<channel or address>`. An MCP tool may be named as its server
+    names it (`refund`) or as a call does (`mcp__orders__refund`); both are
+    the same row. `mcp:<server>` also covers the `MCP` tool's calls that name
+    that server, beside the row for `MCP` itself.
   - Resolution: the actor's column, then `members` in that group, then `mine`,
     then `visitors`; in each, the exact cell, then the kind's. The first that
     names the resource decides, and otherwise the most specific `unlisted`
-    applies.
+    applies. A `deny` cell refuses; it is not a call `unlisted` puts to the
+    owner. The reviewer is skipped only where the cell that decides the call
+    is `allow`.
+  - Path rows: a `read:` or `write:` row covers the path it names and what is
+    below it. A row that does not run also holds where its path leads; one
+    that shares does not follow a link, so share the real folder. The first
+    column with a row covering a path decides; in it the longest such row. So
+    a folder allowed in a higher column also opens what a lower one keeps
+    back in it: *Always*, an approved `Access request` and the sharing screen
+    write what was kept back in it into the actor's column too, with the
+    `until` and `in` it had. Where that would take more than one cell for one
+    thing, they write the strictest, everywhere and for good. For an actor
+    with the owner's clearance a row that keeps something back would take it
+    away, so there they refuse. When everyone's rules change on the sharing
+    screen, what a person it lists had is written into their column the same
+    way; where one row for each thing cannot say it, nothing is saved.
+    `Access set` writes only the row it is given and says what else that
+    opens. An actor has one column, the first one under any of their
+    addresses, and changes by another address go there. Path rows hold for
+    `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Attach` and the memory files a
+    prompt shows. A `write:` row that runs gives reading too, and one that
+    does not says nothing about reading. A path a closer `read:` row keeps
+    from a run cannot be written either; at the same path each row says its
+    own, so `write` with `read` denied is a folder to hand things in to.
+    `ask` puts the call to the owner whatever `unlisted` says, `propose` on a
+    `write:` row files the change in `kb/inbox/`, and on a `read:` row
+    refuses. A protected file is only ever proposed to: a `write:` row that
+    covers it may refuse that (`deny`) or take proposals where `unlisted` is
+    `deny` (`propose`, `ask`). A conversation's own folder and the folders
+    of other conversations are not decided by rows. In `[owner.cells]` and in
+    a column with owner clearance a row that does not run refuses those
+    tools; `Bash` can still open the file.
   - A column with `clearance = "owner"` gives that actor owner trust: its runs
     get the owner's standing, except the cells its column denies, and never
     `Access:set`. Owner-only tools reach a non-owner only through that
@@ -1042,14 +1079,24 @@ registered to, while the computer is on their device list; the answer is
     file. Importing under another owner keeps tags without `clearance` or a
     risk-table power.
   - Beside the sessions (`<local>/`): `access_pending.json` (cards waiting:
-    `{id: "acc_…", kind: change|request|hand_edit|hook, by, changes, summary,
-    risks, why, text?, words?}`; a `hook` card's `text` is the hook id),
+    `{id: "acc_…", kind: change|request|hand_edit|hook|undo, by, changes, summary,
+    risks, why, text?, words?}`; a `hook` card's `text` is the hook id, an
+    `undo` card's the id of the change it takes back),
     `access_log.jsonl` (applied changes with the text before and after, for
     `undo`, plus `words` (the owner's sentence) and `touched` (`layer|resource`
     keys) for `Access show`'s explanation), and `access_last.toml` (the last copy the runtime
-    accepted). A hand edit that widens someone's reach, or a file that does
-    not parse, leaves `access_last.toml` in force and files a `hand_edit`
-    card. No file tool writes any of these, or `ACCESS.toml`, for any run.
+    accepted). A `change` or `request` card is judged again when it is
+    confirmed: where it has a risk or opens a row it does not name, nothing
+    is written and a card with a new id takes its place. A hand edit that
+    widens someone's reach, or a file that does not parse, leaves `access_last.toml` in force and files a `hand_edit`
+    card, whose id is made from the file's text. While it waits, every other
+    change of the file is refused with a message that names the card. Confirm
+    accepts the file only with the text the card was made from, and only if
+    it parses; deny puts `access_last.toml` back. The card goes when the file
+    is as it was accepted, or gives no one more. A file taken away counts as
+    the seeded one. An import writes the file and `access_last.toml` together.
+    No file tool writes any of these, or `ACCESS.toml`, for
+    any run.
   - `board_stamps.json` (also `<local>/`): the stamp of the run that last
     claimed or updated each board item, `{"<channel>|<item>": {…ActingFor,
     at?}}`, the newest 500 by `at` (when it was recorded; an entry without
@@ -1156,8 +1203,10 @@ registered to, while the computer is on their device list; the answer is
   (`call`, `reason`, `created_at`, `expires_at` (24 h), `status`:
   `pending`|`approved`|`denied`, `digest` of tool + arguments, and optional
   `grant: {kind: "tool"|"mcp"|"read"|"write"|"part", value}` when the call was not
-  listed in `ACCESS.toml` (ADR-113 D10): *always* adds it to the actor's
-  `[contact]` section there). Removed 30 days after `expires_at`, decided or
+  listed in `ACCESS.toml` (ADR-113 D10), or a row there says `ask`: *always*
+  allows it for that actor there. For a call that uses a part (one workflow,
+  one tool of an MCP server) the grant is that part. One for a whole server
+  or tool keeps the rows that hold parts of it back). Removed 30 days after `expires_at`, decided or
   not. At most 5 pending per conversation, tasks handed
   to the owner (ADR-100) not counted. The owner
   lists and decides them over IPC: `approval_list {name}` →
@@ -1710,7 +1759,8 @@ IDs the engine mints carry a prefix that says what they name:
 | `run_…` | Run |
 | `cron_` + 32 hex characters | Scheduled job |
 | `chan_` + 8 base36 characters | Channel (`dm_` + 64 hex characters for a pair DM, §5¾.½) |
-| `plan_` / `node_` + 8 base36 characters | Plan, and a node in a plan |
+| `plan_` + 8 base36 characters | Plan |
+| `node_` + 8 base36 characters, or the caller's own 1–64 letters, digits, `-` and `_` | A step (node) in a plan, unique in it. Engines up to 0.19 read a plan file with a caller's own id as corrupt |
 | `apr_` / `sec_` + 12 hex characters | Approval request, secret request |
 
 Session ids are plain UUIDs. A tool call keeps the id the model gave it.
@@ -2458,7 +2508,7 @@ Planning todos created with the `Task` tool (`create` / `get` / `list` / `update
 | `taskId` | string | `todo:` + 32 hex characters |
 | `subject` | string | Short imperative title |
 | `description` | string? | Longer details |
-| `activeForm` | string? | Present-continuous form for UI spinners |
+| `activeForm` | string? | Kept as given; nothing shows it |
 | `status` | string | `pending`, `in_progress`, or `completed` |
 | `owner` | string? | Owner/agent name |
 | `created_at` | string | ISO 8601 creation timestamp |

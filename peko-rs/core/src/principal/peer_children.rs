@@ -176,7 +176,7 @@ pub async fn ensure_channel_child(
         };
         match manager.set_session_slug(&id, Some(slug)).await {
             Ok(()) => break,
-            Err(e) if e.to_string().contains("unique per parent") => continue,
+            Err(e) if e.to_string().contains("already exists; use another name") => continue,
             Err(e) => return Err(e),
         }
     }

@@ -36,6 +36,7 @@ use crate::tools::builtin::messaging::subagent_runtime::SubagentRuntime;
 use crate::tools::builtin::messaging::subagent_runtime::{
     SharedSubagentRuntime, SpawnAuditEvent, SpawnRequest,
 };
+use crate::tools::builtin::messaging::SubagentRunView;
 
 /// The role a run takes when the call names none: the seeded `worker`
 /// (`roles/worker.md`), whose job is one delegated task reported back.
@@ -43,10 +44,11 @@ use crate::tools::builtin::messaging::subagent_runtime::{
 pub const DEFAULT_ROLE: &str = "worker";
 
 /// Agent calls select new/resume/compact/branch; omitted action means new.
-/// Every action requires prompt and path; role defaults to [`DEFAULT_ROLE`]. New and branch accept a
+/// Every action requires prompt and path; the role of new and resume defaults to [`DEFAULT_ROLE`],
+/// and compact and branch run with the caller's. New and branch accept a
 /// single caller-relative slug or an absolute session path; resume and compact
 /// address existing sessions. Source/overwrite are branch-only, retention is
-/// new/branch-only, and compact keeps the target session's model.
+/// new/branch-only, and compact runs with the caller's model.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentArgs {
@@ -65,7 +67,7 @@ pub struct AgentArgs {
     /// with after compacting).
     #[serde(default)]
     pub prompt: String,
-    /// Role template: name of the role definition under
+    /// Role template (`new` and `resume` only): name of the role definition under
     /// `<workspace>/roles/<role>.md` (flat layout) or
     /// `<workspace>/roles/<role>/ROLE.md` (directory layout). The role
     /// template supplies the spawned subagent's system prompt.
@@ -334,18 +336,16 @@ pub struct AgentTool {
 
 impl AgentTool {
     pub(crate) fn tool_description() -> String {
-        r#"Run model work in a session. Actions: "new" (the default) starts a sub-agent or continues one you spawned; "resume" re-attaches to a session you spawned; "compact" summarizes a session's older messages, then runs `prompt` on it; "branch" runs `prompt` on a copy of a session's context. Every action needs `prompt` and `path`. `role` is a RoleCatalog id; omit it for `worker`, the role for one delegated task.
-
-`path` is a slug path like `sess:/user-bob/writer-1` (Session `list` gives them; yours is in the runtime context). For new and branch a bare slug (`writer-1`, 1-64 chars, no `/`) means a session under yours. Raw session ids are refused.
-- new: continues the addressed session if you spawned it, else creates it, so repeating one call (e.g. from cron) keeps one session. Only a bare slug or a one-segment absolute path can create one. `title` names the new session in a few words.
-- resume: an existing spawned session at an absolute path.
-- compact: any session except yours and your ancestors (those compact on their own). It keeps the session's model, so `model` is refused.
+        r#"Run model work in a session. Every action needs `prompt` and `path`, a slug path like `sess:/user-bob/writer-1` (Session `list` gives them; yours is in the runtime context). For new and branch a bare slug (`writer-1`, 1-64 chars, no `/`) means a session directly under yours. Raw session ids are refused.
+- new (the default): starts a sub-agent at `path`, or continues the session there if Agent started it, so repeating one call (e.g. from cron) keeps one session. Only a bare slug or a one-segment absolute path can create one.
+- resume: continues an existing session that Agent started.
+- compact: summarizes a session's older messages, then runs `prompt` on it with your role and model. Any session except yours and those above it (they compact on their own).
+- branch: copies the live context of `source` (default: your session) into `path` and runs `prompt` there with your role; the source is never changed. If `path` holds a session that Agent started, `overwrite: true` replaces its live context in place; without it the call is refused. For a recurring side task that needs a main session's context without adding to it.
 - as_owner: true (new only): hand the task to your owner when they asked for it in a conversation others share, or another peko asked you for it in a group, and it needs your owner's full access (the shell, their files). `prompt` is then the whole brief (at most 4000 characters): what to do, where, and what to report back, since the run sees nothing else. Your owner approves it on their computer; then it runs as them and its report reaches this conversation. In a group, name the board item it serves in `item`, by the id the board gave it (add the item first, not in the same batch): if by then someone else has done or is doing that work, it doesn't run, and you hear why.
-- branch: copies the live context of `source` (default: your session) into `path`; the source is never changed. If `path` holds a spawned session, `overwrite: true` replaces its live context in place; without it the call is refused. For a recurring side task that needs a main session's context without adding to it.
 
-The call returns at once with `{status: "running", task_id, path}` and the run goes on in the background, with no time limit. Its result, `{status, success, run_id, role, output | error}`, reaches your session when the run ends, starting a turn if you are idle. `wait: true` makes the call wait and return that result itself; a run still going after 10 minutes then returns a receipt and finishes in the background. In a delegated task, a run you start without `wait` may end after your own report: its result is then not part of yours. A run that needs an answer first has `needs_input: true` and its `questions` in its result: it continues with `new` on the same `path` and the answers as `prompt`. Check a run with Async `output` or `status`; cancel it with Async `stop`.
+The call returns at once with `{status: "running", task_id, path}` and the run goes on in the background, with no time limit. Its result, `{status, path, run_id, role, output}`, reaches your session when the run ends, starting a turn if you are idle; a failed run gives its error. `wait: true` makes the call wait and return that result itself; a run still going after 10 minutes then returns a receipt and finishes in the background. In a delegated task, a run you start without `wait` may end after your own report: its result is then not part of yours. A run that needs an answer first has `needs_input: true` and its `questions` in its result: it continues with `new` on the same `path` and the answers as `prompt`. Session `history` on its `path` shows what a run has done so far; Async `stop` ends it.
 
-Refused: your own session or an ancestor, a session with an active run, and (resume) one that is missing or was not spawned. Without `wait`, a refusal is the run's result. All your live runs share one limit: at it the run fails with `error_type: "ConcurrentLimitExceeded"`; retry after a run ends instead of polling."#
+Refused: your own session or one above it, and a session with an active run. Without `wait`, a refusal is the run's result. All your live runs share one limit: at it the run fails with `error_type: "ConcurrentLimitExceeded"`; try again when one ends."#
             .to_string()
     }
 
@@ -362,55 +362,55 @@ Refused: your own session or an ancestor, a session with an active run, and (res
                 "prompt": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "The task (compact: run after compacting; branch: run on the copy)"
+                    "description": "The task"
                 },
                 "role": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "RoleCatalog id; omit for worker"
+                    "description": "new, resume: a RoleCatalog id (default worker, the role for one delegated task)"
                 },
                 "path": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Absolute slug path ('sess:/a/b'), or for new/branch a bare slug under your session"
+                    "description": "The session: 'sess:/a/b', or for new and branch a bare slug"
                 },
                 "model": {
                     "type": "string",
-                    "description": "Catalog model id to run with (see ModelList); not for compact"
+                    "description": "new, resume, branch: a ModelList id (default: your model)"
                 },
                 "source": {
                     "type": "string",
-                    "description": "branch: absolute path of the session to copy (default: yours)"
+                    "description": "branch: path of the session to copy"
                 },
                 "overwrite": {
                     "type": "boolean",
                     "default": false,
-                    "description": "branch: replace the live context of an existing spawned session at path (default false: refuse)"
+                    "description": "branch: replace the session at `path`"
                 },
                 "as_owner": {
                     "type": "boolean",
-                    "description": "new: hand the task to your owner for approval; prompt is the whole brief"
+                    "description": "new: ask your owner to approve running it as them"
                 },
                 "item": {
                     "type": "string",
-                    "description": "with as_owner, in a group: the board item the task serves"
+                    "description": "with as_owner: the board item it serves"
                 },
                 "title": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 80,
-                    "description": "new: a few words naming the session it creates, e.g. 'Direct device connections' (default: the prompt's first line)"
+                    "description": "new: a few words naming the session it creates (default: the prompt's first line)"
                 },
                 "wait": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Wait for the run and return its result (default false: start it in the background and return a receipt)"
+                    "description": "Return the result itself"
                 },
                 "page_limit": {
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 10000,
-                    "description": "new/branch: keep at most this many closed compaction pages (0 = unlimited); older pages are deleted permanently. Omit to keep the current setting (unlimited for a new session)"
+                    "description": "new, branch: keep at most this many closed pages, deleting older ones for good (0 = unlimited; default: as it is, unlimited for a new session)"
                 }
             },
         });
@@ -430,12 +430,11 @@ Refused: your own session or an ancestor, a session with an active run, and (res
                 ][..],
             ),
             ("resume", &["prompt", "role", "path", "model", "wait"][..]),
-            ("compact", &["prompt", "role", "path", "wait"][..]),
+            ("compact", &["prompt", "path", "wait"][..]),
             (
                 "branch",
                 &[
                     "prompt",
-                    "role",
                     "path",
                     "model",
                     "source",
@@ -482,6 +481,7 @@ Refused: your own session or an ancestor, a session with an active run, and (res
     /// to wait, it is already a task's body, or the caller has no way to
     /// start a task. The task re-enters this tool with `wait: true`.
     async fn start_in_background(
+        &self,
         args: &AgentArgs,
         mut params: serde_json::Value,
         ctx: &ToolContext,
@@ -505,11 +505,20 @@ Refused: your own session or an ancestor, a session with an active run, and (res
                 ctx,
             )
             .await?;
+        // A bare slug is a session under the caller's.
+        let caller_path = match ctx.session_id.as_deref() {
+            Some(caller) if !args.path.contains('/') => self.runtime.session_path(caller).await,
+            _ => None,
+        };
+        let path = match caller_path {
+            Some(caller) => format!("{}/{}", caller.trim_end_matches('/'), args.path),
+            None => args.path.clone(),
+        };
         Ok(Some(json!({
             "status": "running",
             "task_id": task_id,
             "tool_name": "Agent",
-            "path": args.path,
+            "path": path,
             "note": "The run is going on in the background. Its result reaches this session \
                      when it ends, starting a turn if the session is idle.",
         })))
@@ -598,7 +607,7 @@ Refused: your own session or an ancestor, a session with an active run, and (res
                 // adapter so Phase 1's model resolution can
                 // populate this without touching this call
                 // site.
-                cost_estimate_usd: self.runtime.spawn_cost_estimate_usd(),
+                cost_estimate_usd: self.runtime.spawn_cost_estimate_usd(model.as_deref()).await,
             })
             .await;
 
@@ -637,41 +646,44 @@ Refused: your own session or an ancestor, a session with an active run, and (res
             })
             .await
         {
-            Ok(run) => {
-                let status_str = run.status.as_str();
-                let success = matches!(
-                    run.status,
-                    peko_tools_core::AsyncTaskStatus::Completed { .. }
-                );
-
-                let mut result = json!({
-                    "status": status_str,
-                    "run_id": run.run_id,
-                    "child_session_key": run.child_session_key,
-                    "success": success,
-                    "role": agent,
-                });
-
-                // Include output or error if available
-                if let Some(ref subagent_result) = run.result {
-                    if let Some(ref output) = subagent_result.output {
-                        result["output"] = json!(output);
-                    }
-                    if let Some(ref error) = subagent_result.error {
-                        result["error"] = json!(error);
-                    }
-                    // ADR-114 D4: the run asked something; answer by
-                    // continuing its session with `new` on the same path.
-                    if let Some(ref ask) = subagent_result.ask {
-                        result["needs_input"] = json!(true);
-                        result["questions"] = json!(ask.questions);
-                    }
-                }
-
-                Ok(result)
-            }
+            Ok(run) => Ok(self.run_result(run, path, Some(agent)).await),
             Err(e) => Err(Self::refusal(&e)),
         }
+    }
+
+    /// What a finished run gives the caller. A failed one is an error
+    /// ([`Self::refusal`]). `status` and `run_id` are read by the
+    /// dispatcher, which links the run's file changes to the calling turn.
+    async fn run_result(
+        &self,
+        run: SubagentRunView,
+        path: &str,
+        role: Option<&str>,
+    ) -> serde_json::Value {
+        let session_path = match run.child_session_id.as_deref() {
+            Some(id) => self.runtime.session_path(id).await,
+            None => None,
+        };
+        let mut result = json!({
+            "status": run.status.as_str(),
+            "path": session_path.as_deref().unwrap_or(path),
+            "run_id": run.run_id,
+        });
+        if let Some(role) = role {
+            result["role"] = json!(role);
+        }
+        if let Some(done) = run.result {
+            if let Some(output) = done.output {
+                result["output"] = json!(output);
+            }
+            // ADR-114 D4: the run asked something; answer by continuing
+            // its session with `new` on the same path.
+            if let Some(ask) = done.ask {
+                result["needs_input"] = json!(true);
+                result["questions"] = json!(ask.questions);
+            }
+        }
+        result
     }
 
     /// The tool error for a failed or refused run. Typed refusals carry
@@ -768,7 +780,7 @@ Refused: your own session or an ancestor, a session with an active run, and (res
                 "ceiling_cost_usd": ceiling,
                 "model_id": model_id,
                 "error": spawn_err.to_string(),
-                "note": "Per-spawn cost ceiling exceeded. The chosen model is too expensive for this peko."
+                "note": "Pick another `model` (ModelList shows prices), or ask your owner to raise the limit."
             }),
             crate::tools::builtin::messaging::dto::SpawnError::SpecGateFailed {
                 model_id,
@@ -823,46 +835,13 @@ Refused: your own session or an ancestor, a session with an active run, and (res
             .compact_and_execute(
                 &args.path,
                 &args.prompt,
-                &args.role,
                 &caller,
                 ctx.and_then(|ctx| ctx.acting_for.clone()),
                 parent_cancel,
             )
             .await
         {
-            Ok(run) => {
-                let status_str = run.status.as_str();
-                let success = matches!(
-                    run.status,
-                    peko_tools_core::AsyncTaskStatus::Completed { .. }
-                );
-
-                let mut result = json!({
-                    "status": status_str,
-                    "run_id": run.run_id,
-                    "child_session_key": run.child_session_key,
-                    "success": success,
-                    "role": args.role,
-                });
-
-                // Include output or error if available
-                if let Some(ref subagent_result) = run.result {
-                    if let Some(ref output) = subagent_result.output {
-                        result["output"] = json!(output);
-                    }
-                    if let Some(ref error) = subagent_result.error {
-                        result["error"] = json!(error);
-                    }
-                    // ADR-114 D4: the run asked something; answer by
-                    // continuing its session with `new` on the same path.
-                    if let Some(ref ask) = subagent_result.ask {
-                        result["needs_input"] = json!(true);
-                        result["questions"] = json!(ask.questions);
-                    }
-                }
-
-                Ok(result)
-            }
+            Ok(run) => Ok(self.run_result(run, &args.path, None).await),
             Err(e) => Err(Self::refusal(&e)),
         }
     }
@@ -919,48 +898,16 @@ Refused: your own session or an ancestor, a session with an active run, and (res
                 args.source.as_deref(),
                 &args.path,
                 &task,
-                &args.role,
                 args.overwrite.unwrap_or(false),
                 args.page_limit.map(|v| v as u32),
+                args.model.clone(),
                 &caller,
                 ctx.and_then(|ctx| ctx.acting_for.clone()),
                 parent_cancel,
             )
             .await
         {
-            Ok(run) => {
-                let status_str = run.status.as_str();
-                let success = matches!(
-                    run.status,
-                    peko_tools_core::AsyncTaskStatus::Completed { .. }
-                );
-
-                let mut result = json!({
-                    "status": status_str,
-                    "run_id": run.run_id,
-                    "child_session_key": run.child_session_key,
-                    "success": success,
-                    "role": args.role,
-                });
-
-                // Include output or error if available
-                if let Some(ref subagent_result) = run.result {
-                    if let Some(ref output) = subagent_result.output {
-                        result["output"] = json!(output);
-                    }
-                    if let Some(ref error) = subagent_result.error {
-                        result["error"] = json!(error);
-                    }
-                    // ADR-114 D4: the run asked something; answer by
-                    // continuing its session with `new` on the same path.
-                    if let Some(ref ask) = subagent_result.ask {
-                        result["needs_input"] = json!(true);
-                        result["questions"] = json!(ask.questions);
-                    }
-                }
-
-                Ok(result)
-            }
+            Ok(run) => Ok(self.run_result(run, &args.path, None).await),
             Err(e) => Err(Self::refusal(&e)),
         }
     }
@@ -1068,7 +1015,7 @@ impl Tool for AgentTool {
             self.resolve_subagent_config(&args.role, args.model.as_deref())
                 .await?;
         }
-        if let Some(receipt) = Self::start_in_background(&args, params, ctx).await? {
+        if let Some(receipt) = self.start_in_background(&args, params, ctx).await? {
             return Ok(receipt);
         }
 
@@ -1148,12 +1095,12 @@ struct TestSubagentState {
     /// Whether `execute_and_wait` should succeed (true) or fail with
     /// an error (false).
     succeed_on_execute: bool,
-    /// Every `compact_and_execute(target, prompt, agent, caller)` call
+    /// Every `compact_and_execute(target, prompt, caller)` call
     /// seen, in order.
-    compaction_requests: Vec<(String, String, String, String)>,
+    compaction_requests: Vec<(String, String, String)>,
     /// Every `branch_and_execute(...)` call seen, in order —
-    /// `(source, target, prompt, agent, overwrite, caller)`.
-    branch_requests: Vec<(Option<String>, String, String, String, bool, String)>,
+    /// `(source, target, prompt, model, overwrite, caller)`.
+    branch_requests: Vec<(Option<String>, String, String, Option<String>, bool, String)>,
     /// Principal id used in audit events.
     principal_id: String,
     /// Principal display name used in audit events.
@@ -1258,10 +1205,10 @@ impl TestSubagentRuntime {
             .clone()
     }
 
-    /// Every `compact_and_execute(target, prompt, agent, caller)` call
+    /// Every `compact_and_execute(target, prompt, caller)` call
     /// seen (cloned).
     #[must_use]
-    pub fn compaction_requests(&self) -> Vec<(String, String, String, String)> {
+    pub fn compaction_requests(&self) -> Vec<(String, String, String)> {
         self.inner
             .lock()
             .expect("TestSubagentRuntime mutex poisoned")
@@ -1270,9 +1217,11 @@ impl TestSubagentRuntime {
     }
 
     /// Every `branch_and_execute(...)` call seen (cloned) —
-    /// `(source, target, prompt, agent, overwrite, caller)`.
+    /// `(source, target, prompt, model, overwrite, caller)`.
     #[must_use]
-    pub fn branch_requests(&self) -> Vec<(Option<String>, String, String, String, bool, String)> {
+    pub fn branch_requests(
+        &self,
+    ) -> Vec<(Option<String>, String, String, Option<String>, bool, String)> {
         self.inner
             .lock()
             .expect("TestSubagentRuntime mutex poisoned")
@@ -1371,8 +1320,12 @@ impl SubagentRuntime for TestSubagentRuntime {
         None
     }
 
-    fn spawn_cost_estimate_usd(&self) -> Option<f64> {
+    async fn spawn_cost_estimate_usd(&self, _model: Option<&str>) -> Option<f64> {
         None
+    }
+
+    async fn session_path(&self, session_id: &str) -> Option<String> {
+        Some(format!("sess:/{session_id}"))
     }
 
     async fn execute_and_wait(
@@ -1418,7 +1371,6 @@ impl SubagentRuntime for TestSubagentRuntime {
         &self,
         target: &str,
         prompt: &str,
-        agent: &str,
         caller_session_key: &str,
         _acting_for: Option<peko_tools_core::ActingFor>,
         parent_cancel: Option<tokio_util::sync::CancellationToken>,
@@ -1431,7 +1383,6 @@ impl SubagentRuntime for TestSubagentRuntime {
             .push((
                 target.to_string(),
                 prompt.to_string(),
-                agent.to_string(),
                 caller_session_key.to_string(),
             ));
         Ok(crate::tools::builtin::messaging::dto::SubagentRunView {
@@ -1466,9 +1417,9 @@ impl SubagentRuntime for TestSubagentRuntime {
         source: Option<&str>,
         target: &str,
         prompt: &str,
-        agent: &str,
         overwrite: bool,
         _page_limit: Option<u32>,
+        model: Option<String>,
         caller_session_key: &str,
         _acting_for: Option<peko_tools_core::ActingFor>,
         parent_cancel: Option<tokio_util::sync::CancellationToken>,
@@ -1482,7 +1433,7 @@ impl SubagentRuntime for TestSubagentRuntime {
                 source.map(str::to_string),
                 target.to_string(),
                 prompt.to_string(),
-                agent.to_string(),
+                model,
                 overwrite,
                 caller_session_key.to_string(),
             ));
@@ -1995,7 +1946,6 @@ mod tests {
                 "action": "compact",
                 "path": "target-sess",
                 "prompt": "summarize and continue",
-                "role": "writer",
             }))
             .await
             .expect("compact should succeed against the test runtime");
@@ -2003,17 +1953,16 @@ mod tests {
         // The compact action returns the run outcome, like resume.
         assert_eq!(result["status"], "completed");
         assert_eq!(result["run_id"], "test-compact-run");
-        assert_eq!(result["child_session_key"], "target-sess");
+        assert_eq!(result["path"], "target-sess");
         assert_eq!(result["output"], "compacted and continued");
         assert_eq!(
             runtime.compaction_requests(),
             vec![(
                 "target-sess".to_string(),
                 "summarize and continue".to_string(),
-                "writer".to_string(),
                 "caller:sess".to_string()
             )],
-            "compact must route to the port with path + prompt + agent + caller session id"
+            "compact must route to the port with path + prompt + caller session id"
         );
         // No spawn ran, so nothing was audited.
         assert!(runtime.audits().is_empty());
@@ -2026,7 +1975,7 @@ mod tests {
         let tool = AgentTool::new(runtime.clone() as SharedSubagentRuntime);
         let err = tool
             .execute(serde_json::json!({
-                "action": "compact", "prompt": "continue", "role": "writer"
+                "action": "compact", "prompt": "continue"
             }))
             .await
             .expect_err("compact without path must refuse");
@@ -2035,7 +1984,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_compact_requires_prompt_and_defaults_the_role() {
+    async fn test_compact_requires_prompt() {
         let runtime = Arc::new(TestSubagentRuntime::new());
         runtime.set_session_id("caller:sess");
         let tool = AgentTool::new(runtime.clone() as SharedSubagentRuntime);
@@ -2045,7 +1994,6 @@ mod tests {
             .execute(serde_json::json!({
                 "action": "compact",
                 "path": "/target-sess",
-                "role": "writer",
             }))
             .await
             .expect_err("compact without prompt must refuse");
@@ -2055,18 +2003,27 @@ mod tests {
             runtime.compaction_requests().is_empty(),
             "validation failures must not reach the runtime"
         );
+    }
 
-        // No role: the run takes `worker`.
-        let _ = tool
-            .execute(serde_json::json!({
-                "action": "compact",
-                "path": "/target-sess",
-                "prompt": "continue",
-            }))
-            .await;
-        let requests = runtime.compaction_requests();
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].2, DEFAULT_ROLE);
+    /// `compact` and `branch` run with the caller's role, so a call that
+    /// names one is refused and told which fields there are.
+    #[tokio::test]
+    async fn compact_and_branch_refuse_a_role() {
+        let runtime = Arc::new(TestSubagentRuntime::new());
+        runtime.set_session_id("caller:sess");
+        let tool = AgentTool::new(runtime.clone() as SharedSubagentRuntime);
+        for action in ["compact", "branch"] {
+            let error = tool
+                .execute(json!({
+                    "action": action, "path": "sess:/a", "prompt": "p", "role": "writer"
+                }))
+                .await
+                .expect_err(action)
+                .to_string();
+            assert!(error.contains("role") && error.contains("wait"), "{error}");
+        }
+        assert!(runtime.compaction_requests().is_empty());
+        assert!(runtime.branch_requests().is_empty());
     }
 
     /// ADR-053: `branch` routes to `branch_and_execute` with the raw
@@ -2112,7 +2069,6 @@ mod tests {
                 "action": "branch",
                 "path": "briefing",
                 "prompt": "p",
-                "role": "writer",
                 "page_limit": 10001,
             }))
             .await
@@ -2130,7 +2086,7 @@ mod tests {
         let result = tool
             .execute(serde_json::json!({
                 "action": "branch", "path": "briefing", "prompt": "work",
-                "role": "writer", "page_limit": 1.0
+                "page_limit": 1.0
             }))
             .await
             .expect("schema-valid integral JSON numbers must execute");
@@ -2149,7 +2105,7 @@ mod tests {
                 "action": "branch",
                 "path": "briefing",
                 "prompt": "Write today's briefing",
-                "role": "writer",
+                "model": "haiku",
                 "source": "/main",
                 "overwrite": true,
             }))
@@ -2161,10 +2117,11 @@ mod tests {
         assert_eq!(result["output"], "branched and ran");
         let requests = runtime.branch_requests();
         assert_eq!(requests.len(), 1, "exactly one branch request");
-        let (source, target, prompt, agent, overwrite, caller) = &requests[0];
+        let (source, target, prompt, model, overwrite, caller) = &requests[0];
         assert_eq!(source.as_deref(), Some("/main"));
         assert_eq!(target, "briefing");
-        assert_eq!(agent, "writer");
+        assert_eq!(model.as_deref(), Some("haiku"));
+        assert_eq!(result.get("role"), None, "{result}");
         assert!(*overwrite);
         assert_eq!(caller, "caller:sess");
         // The composed prompt carries the branch notice (source, target,
@@ -2195,14 +2152,13 @@ mod tests {
             "action": "branch",
             "path": "briefing",
             "prompt": "Write today's briefing",
-            "role": "writer",
         }))
         .await
         .expect("branch without source should default to the caller");
 
         let requests = runtime.branch_requests();
         assert_eq!(requests.len(), 1);
-        let (source, _target, prompt, _agent, overwrite, _caller) = &requests[0];
+        let (source, _target, prompt, _model, overwrite, _caller) = &requests[0];
         assert!(source.is_none(), "omitted source must forward as None");
         assert!(!overwrite);
         assert!(
@@ -2217,7 +2173,7 @@ mod tests {
         runtime.set_session_id("caller:sess");
         let tool = AgentTool::new(runtime.clone() as SharedSubagentRuntime);
         let err = tool
-            .execute(serde_json::json!({ "action": "branch", "prompt": "x", "role": "writer" }))
+            .execute(serde_json::json!({ "action": "branch", "prompt": "x" }))
             .await
             .expect_err("branch without path must refuse");
         assert!(err.to_string().contains("path"), "{err}");
@@ -2248,26 +2204,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_branch_requires_prompt_and_defaults_the_role() {
+    async fn test_branch_requires_prompt() {
         let runtime = Arc::new(TestSubagentRuntime::new());
         runtime.set_session_id("caller:sess");
         let tool = AgentTool::new(runtime.clone() as SharedSubagentRuntime);
 
         let err = tool
-            .execute(serde_json::json!({ "action": "branch", "path": "briefing", "role": "w" }))
+            .execute(serde_json::json!({ "action": "branch", "path": "briefing" }))
             .await
             .expect_err("branch without prompt must refuse");
         assert!(err.to_string().contains("prompt"), "{err}");
 
         assert!(runtime.branch_requests().is_empty());
-
-        // No role: the run takes `worker`.
-        let _ = tool
-            .execute(serde_json::json!({ "action": "branch", "path": "briefing", "prompt": "x" }))
-            .await;
-        let requests = runtime.branch_requests();
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].3, DEFAULT_ROLE);
     }
 
     /// ADR-053: `source` / `overwrite` are branch-only — a stray value
@@ -2285,7 +2233,6 @@ mod tests {
                     "action": action,
                     "path": "/target",
                     "prompt": "x",
-                    "role": "writer",
                     "source": "/main",
                 }))
                 .await
@@ -2297,7 +2244,6 @@ mod tests {
                     "action": action,
                     "path": "/target",
                     "prompt": "x",
-                    "role": "writer",
                     "overwrite": true,
                 }))
                 .await

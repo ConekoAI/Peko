@@ -648,3 +648,299 @@ async fn the_board_is_changed_and_read_through_the_tool() {
         .to_string();
     assert!(err.contains("boards are for groups"), "{err}");
 }
+
+/// People and pekos are named the way Contacts names them, or as `owner`;
+/// when one cannot be resolved, no group is made.
+#[tokio::test]
+async fn a_group_is_made_with_members_by_name() {
+    let fx = Fixture::new().await;
+    fx.learn(&fx.friend).await;
+    let owner = fx.owner_address().await;
+    let friend = fx.address(&fx.friend).await;
+    crate::security::owners::register(
+        &fx.caller.id.0,
+        &fx.caller.config.read().await.owner.clone(),
+    );
+
+    let err = fx
+        .call(
+            json!({"action": "create", "name": "launch", "slug": "launch",
+            "members": ["friend", "nobody"]}),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.starts_with("Channel: create: nothing was created. "),
+        "{err}"
+    );
+    assert!(err.contains("nobody"), "{err}");
+    let channel = ChannelId::for_group("launch");
+    assert!(fx.port.list_members(&channel).await.is_err(), "not created");
+
+    let created = fx
+        .call(
+            json!({"action": "create", "name": "launch", "slug": "launch",
+            "members": ["owner", "@friend"]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created["invited"], json!([owner, friend]));
+    assert!(created.get("not_invited").is_none(), "{created}");
+}
+
+/// `invite` takes `members` as `create` does; without anyone to add it
+/// says so.
+#[tokio::test]
+async fn invite_adds_several_by_name() {
+    let fx = Fixture::new().await;
+    fx.learn(&fx.friend).await;
+    fx.learn(&fx.stranger).await;
+    fx.call(json!({"action": "create", "name": "team", "slug": "team"}))
+        .await
+        .unwrap();
+    let invited = fx
+        .call(json!({"action": "invite", "channel": "group:team",
+            "members": ["friend", "stranger"]}))
+        .await
+        .unwrap();
+    assert_eq!(
+        invited["invited"],
+        json!([fx.address(&fx.friend).await, fx.address(&fx.stranger).await])
+    );
+    let err = fx
+        .call(json!({"action": "invite", "channel": "group:team"}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("name who to add in `members`"), "{err}");
+}
+
+/// A member is removed by name; the name is looked up in the group, not
+/// among everyone the peko knows.
+#[tokio::test]
+async fn remove_looks_a_name_up_in_the_group() {
+    let fx = Fixture::new().await;
+    fx.learn(&fx.friend).await;
+    fx.learn(&fx.stranger).await;
+    fx.call(json!({"action": "create", "name": "crew", "slug": "crew",
+        "members": ["friend"]}))
+        .await
+        .unwrap();
+    let remove = |actor: &str| json!({"action": "remove", "channel": "group:crew", "actor": actor});
+    let err = fx.call(remove("stranger")).await.unwrap_err().to_string();
+    assert!(
+        err.contains("no member of group:crew is called stranger"),
+        "{err}"
+    );
+    let out = fx.call(remove("@friend")).await.unwrap();
+    assert_eq!(out["removed"], fx.address(&fx.friend).await);
+}
+
+/// An item added with a check-in, or as `doing`, is the caller's at once;
+/// what an add cannot carry is refused before anything is posted.
+#[tokio::test]
+async fn an_item_can_be_added_and_taken_in_one_call() {
+    let fx = Fixture::new().await;
+    fx.learn(&fx.friend).await;
+    fx.call(json!({"action": "create", "name": "stats", "slug": "stats",
+        "members": ["friend"]}))
+        .await
+        .unwrap();
+    let board = |more: Value| {
+        let mut call = json!({"action": "board", "channel": "group:stats", "op": "add"});
+        for (key, value) in more.as_object().unwrap() {
+            call[key] = value.clone();
+        }
+        call
+    };
+    let me = fx.address(&fx.caller).await;
+
+    // A length and a local date and time are both a check-in.
+    let tomorrow = (chrono::Local::now() + chrono::Duration::days(1))
+        .format("%Y-%m-%dT09:00")
+        .to_string();
+    for (title, check_at) in [("one", "90m"), ("two", tomorrow.as_str())] {
+        let added = fx
+            .call(board(json!({"title": title, "check_at": check_at})))
+            .await
+            .unwrap();
+        assert_eq!(added["item"]["state"], "doing", "{added}");
+        assert_eq!(added["item"]["claimant"], json!(me), "{added}");
+        assert!(added["item"]["check_at"].is_string(), "{added}");
+    }
+    let doing = fx
+        .call(board(json!({"title": "three", "state": "doing"})))
+        .await
+        .unwrap();
+    assert_eq!(doing["item"]["claimant"], json!(me), "{doing}");
+
+    let events = || async {
+        fx.port
+            .peek(
+                &ChannelId::for_group("stats"),
+                &peko_channel::Checkpoint::zero(),
+            )
+            .await
+            .unwrap()
+            .len()
+    };
+    let before = events().await;
+    for (call, expected) in [
+        (
+            json!({"title": "x", "for": "friend", "check_at": "90m"}),
+            "someone else",
+        ),
+        (json!({"title": "x", "state": "blocked"}), "`update` sets"),
+        (json!({"title": "x", "note": "soon"}), "goes with `update`"),
+        (json!({"title": "x", "check_at": "1m"}), "10 minutes"),
+        (json!({"title": "x", "check_at": "9m"}), "10 minutes"),
+        (json!({"title": "x".repeat(130)}), "130"),
+    ] {
+        let err = fx.call(board(call.clone())).await.unwrap_err().to_string();
+        assert!(err.contains(expected), "{call}: {err}");
+        assert!(!err.contains("adapter"), "{err}");
+    }
+    assert_eq!(events().await, before, "nothing was posted");
+
+    // Whoever holds an item is named, with their address.
+    let held = fx
+        .tool
+        .execute_with_context(
+            json!({"action": "board", "channel": "group:stats", "op": "claim",
+                "item": doing["item"]["id"]}),
+            &fx.owner_ctx_of(&fx.friend),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(held.contains(&format!("caller ({me})")), "{held}");
+}
+
+/// Records the calls put to the owner.
+#[derive(Default)]
+struct Asked(std::sync::Mutex<Vec<Value>>);
+
+#[async_trait]
+impl crate::security::judge::PolicyGate for Asked {
+    async fn review(
+        &self,
+        _call: &crate::security::judge::GatedCall,
+    ) -> crate::security::judge::Verdict {
+        crate::security::judge::Verdict::AskOwner("asked".into())
+    }
+    async fn ask_owner(
+        &self,
+        call: &crate::security::judge::GatedCall,
+        _reason: &str,
+    ) -> anyhow::Result<String> {
+        self.0.lock().unwrap().push(call.params.clone());
+        Ok("apr_test".into())
+    }
+    async fn is_approved_replay(&self, _call: &crate::security::judge::GatedCall) -> bool {
+        false
+    }
+}
+
+/// A name is looked up, and whoever it finds remembered, only for a call
+/// the owner's rules let through. The owner is then asked about addresses.
+#[tokio::test]
+async fn names_are_looked_up_once_the_rules_let_the_call_through() {
+    let fx = Fixture::new().await;
+    let workspace = fx._temp.path().join("caller-ws");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let rules = |text: &str| std::fs::write(workspace.join("ACCESS.toml"), text).unwrap();
+    let dispatcher = fx._tooling.dispatcher();
+    dispatcher.bind_workspace(fx.caller.id.clone(), workspace.clone());
+    let ledger = fx._temp.path().join("caller-ledger");
+    dispatcher.bind_ledger(&fx.caller.id, &ledger).unwrap();
+    let asked = Arc::new(Asked::default());
+    dispatcher.set_policy_gate(asked.clone());
+    fx._tooling
+        .catalog()
+        .register_system(
+            Arc::new(ChannelTool::new(
+                Arc::clone(&fx.port),
+                Arc::downgrade(fx._tooling.services()),
+            )),
+            crate::tools::metadata::ToolSource::BuiltIn,
+        )
+        .await;
+    let send = |params: Value, ctx: ToolContext| async move {
+        let mut call = peko_engine::ToolCallSpec::new("Channel", params);
+        call.principal_id = ctx.principal_id;
+        call.acting_for = ctx.acting_for;
+        dispatcher.execute(call).await.unwrap()
+    };
+    let known = || {
+        crate::principal::contacts::ContactBook::of(&fx.caller)
+            .list()
+            .unwrap()
+            .len()
+    };
+    let create = json!({"action": "create", "name": "x", "slug": "x", "members": ["friend"]});
+
+    rules("version = 2\n[owner.cells]\n\"Channel:create\" = \"deny\"\n");
+    let (text, _, success) = send(create.clone(), fx.owner_ctx()).await;
+    assert!(!success && text.contains("is turned off"), "{text}");
+    assert_eq!(known(), 0, "a refused call remembers no one");
+
+    rules("version = 2\n");
+    let (text, made, success) = send(create, fx.owner_ctx()).await;
+    assert!(success, "{text}");
+    let friend = fx.address(&fx.friend).await;
+    assert!(
+        made["invited"].as_array().unwrap().contains(&json!(friend)),
+        "{made}"
+    );
+    assert_eq!(known(), 1);
+    let calls = crate::security::ledger::read::load_calls(&ledger, None).unwrap();
+    assert_eq!(calls.len(), 2, "both calls are in the ledger");
+
+    rules("[visitors]\ntools = [\"Channel\"]\nask_owner = true\n");
+    let owner = fx.caller.config.read().await.owner.clone();
+    crate::security::owners::register(&fx.caller.id.0, &owner);
+    let guest = fx.guest_ctx(&ChannelId::for_group("x"), Trust::Untrusted);
+    let invite = json!({"action": "invite", "channel": "group:x", "members": ["owner", "@friend"]});
+    let (text, waiting, _) = send(invite, guest).await;
+    assert_eq!(waiting["pending_approval"], "apr_test", "{text}");
+    let asked = asked.0.lock().unwrap();
+    assert_eq!(asked[0]["members"][1], json!(friend), "{asked:?}");
+    assert!(
+        asked[0]["members"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("user:"),
+        "{asked:?}"
+    );
+}
+
+/// The shortest check-in the schema names is taken by every op.
+#[tokio::test]
+async fn ten_minutes_is_a_check_in() {
+    let fx = Fixture::new().await;
+    fx.call(json!({"action": "create", "name": "stats", "slug": "stats"}))
+        .await
+        .unwrap();
+    let me = fx.address(&fx.caller).await;
+    let board = |more: Value| {
+        let mut call = json!({"action": "board", "channel": "group:stats", "check_at": "10m"});
+        call.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        call
+    };
+    let added = fx
+        .call(board(json!({"op": "add", "title": "one"})))
+        .await
+        .unwrap();
+    assert_eq!(added["item"]["claimant"], json!(me), "{added}");
+    let item = added["item"]["id"].clone();
+    for op in [
+        json!({"op": "claim", "item": item}),
+        json!({"op": "update", "item": item, "state": "doing"}),
+    ] {
+        let done = fx.call(board(op.clone())).await.unwrap();
+        assert!(done["item"]["check_at"].is_string(), "{op}: {done}");
+    }
+}

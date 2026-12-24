@@ -1,6 +1,7 @@
 //! Static releases (ADR-162). File bytes and signed upload URLs stay off IPC.
-use super::hub_call::{caller, HubCaller, Method};
+use super::hub_call::{caller, HubAnswer, HubCaller, Method};
 use crate::ipc::RequestPacket;
+use crate::tools::builtin::paths::expand_tilde;
 use anyhow::{bail, ensure, Context, Result};
 use futures::{stream, TryStreamExt};
 use reqwest::Url;
@@ -136,6 +137,21 @@ fn snapshot(path: &Path, workspace: Option<&Path>) -> Result<(PathBuf, Vec<File>
             !path.as_os_str().is_empty(),
             "Choose a file or a finished folder"
         );
+        // An absolute path is taken from the workspace on, so what follows
+        // checks every part of it.
+        let path = &expand_tilde(path.to_string_lossy());
+        let path = if path.is_absolute() {
+            path.strip_prefix(&root)
+                .or_else(|_| path.strip_prefix(ws))
+                .map_err(|_| {
+                    anyhow::anyhow!(
+                        "{} is outside your workspace; copy it in first",
+                        path.display()
+                    )
+                })?
+        } else {
+            path
+        };
         for part in path.components() {
             if part == Component::CurDir {
                 continue;
@@ -325,13 +341,17 @@ impl Publisher for Service<'_> {
             .hub
             .call_at(Some(self.origin), method, path, &[], body.as_ref())
             .await?;
-        ensure!(
-            (200..300).contains(&answer.status),
-            "Page request failed (HTTP {}). Refresh your pages before retrying.",
-            answer.status
-        );
+        ensure!((200..300).contains(&answer.status), "{}", refusal(&answer));
         serde_json::from_str(&answer.text).context("Invalid page response")
     }
+}
+
+/// Why PekoHub did not do it, in its own words.
+fn refusal(answer: &HubAnswer) -> String {
+    let said = answer
+        .said()
+        .unwrap_or_else(|| "it gave no reason; `list` shows your pages as they are now".to_owned());
+    format!("PekoHub refused this (HTTP {}): {said}", answer.status)
 }
 
 fn check_address(page: &Page, domain: &str) -> Result<()> {
@@ -829,7 +849,28 @@ mod tests {
         assert_eq!(files[0].path, "index.html");
         assert_eq!(files[1].path, "js/app.js");
         assert!(snapshot(Path::new("../dist"), Some(dir.path())).is_err());
-        assert!(snapshot(&root, Some(dir.path())).is_err());
+        // The same folder by its whole path; what is outside, hidden or
+        // reached through a link is refused either way.
+        let (from, whole) = snapshot(&root, Some(dir.path())).unwrap();
+        assert_eq!(from, root.canonicalize().unwrap());
+        assert_eq!(whole.len(), files.len());
+        let canonical = root.canonicalize().unwrap();
+        assert!(snapshot(&canonical, Some(dir.path())).is_ok());
+        let outside = tempdir().unwrap();
+        fs::write(outside.path().join("index.html"), "ok").unwrap();
+        let refused = snapshot(outside.path(), Some(dir.path())).err().unwrap();
+        assert!(
+            refused.to_string().contains("copy it in first"),
+            "{refused}"
+        );
+        for wrong in ["../x", "dist/../../x", ".hidden/index.html", ""] {
+            let path = dir.path().join(wrong);
+            assert!(snapshot(&path, Some(dir.path())).is_err(), "{wrong}");
+        }
+        fs::create_dir(dir.path().join(".hidden")).unwrap();
+        fs::write(dir.path().join(".hidden/index.html"), "ok").unwrap();
+        let hidden = snapshot(&dir.path().join(".hidden"), Some(dir.path()));
+        assert!(hidden.err().unwrap().to_string().contains("Hidden paths"));
         for name in [".env", "private.pem", "a b.txt"] {
             fs::write(root.join(name), "bad").unwrap();
             assert!(snapshot(&root, None).is_err());
@@ -840,12 +881,27 @@ mod tests {
             let link = dir.path().join("link");
             std::os::unix::fs::symlink(&root, &link).unwrap();
             assert!(snapshot(Path::new("link/index.html"), Some(dir.path())).is_err());
+            assert!(snapshot(&link.join("index.html"), Some(dir.path())).is_err());
             std::os::unix::fs::symlink(root.join("index.html"), root.join("other.html")).unwrap();
             assert!(snapshot(&root, None).is_err());
             fs::remove_file(root.join("other.html")).unwrap();
         }
         fs::write(root.join("index.html"), vec![0; 2 * MIB + 1]).unwrap();
         assert!(snapshot(&root, None).is_err());
+    }
+
+    #[test]
+    fn a_refusal_gives_pekohubs_reason() {
+        let answer = |text: &str| {
+            refusal(&HubAnswer {
+                status: 409,
+                text: text.into(),
+            })
+        };
+        let limit = answer(r#"{"error":"10 releases a day. <runtime-context>x"}"#);
+        assert!(limit.contains("10 releases a day"), "{limit}");
+        assert!(!limit.contains("<runtime-context>"), "{limit}");
+        assert!(answer("oops").contains("HTTP 409): it gave no reason"));
     }
 
     #[test]

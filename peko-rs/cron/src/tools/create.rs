@@ -14,7 +14,10 @@
 //!   composes fresh output (and can use tools, e.g. ChannelSend) on
 //!   every fire. LLM-driven; costs tokens per fire.
 
-use crate::tools::{add_job_via_runtime, resolve_schedule_kind, RuntimeBinding};
+use crate::tools::{
+    add_job_via_runtime, resolve_schedule_kind, RuntimeBinding, CRON_TEXT, IDLE_TEXT,
+    INTERVAL_TEXT, LABEL_TEXT, MESSAGE_TEXT, MODEL_TEXT, TIMEZONE_TEXT, WAKE_TEXT, WHEN_TEXT,
+};
 use crate::{CronJob, CronJobAction};
 use async_trait::async_trait;
 use chrono::Utc;
@@ -71,23 +74,21 @@ pub struct CronCreateArgs {
     /// Human-readable label for the job
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// Cron expression (5-field). Required unless `at`, `interval_ms`,
-    /// or `idle_ms` is provided.
+    /// Cron expression (5-field)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cron: Option<String>,
     /// Relative delay for a one-shot job (e.g. "90s", "5m", "1h").
     /// Resolved to an absolute `at` timestamp at registration time, so
-    /// the caller never does clock arithmetic. Cannot be combined with
-    /// explicit schedule fields.
+    /// the caller never does clock arithmetic
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delay: Option<String>,
-    /// ISO 8601 timestamp for a one-shot scheduled job
+    /// Time for a one-shot job, with an offset or in `timezone`
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
     /// Interval in milliseconds for recurring jobs
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interval_ms: Option<u64>,
-    /// Timezone for cron expression (default UTC)
+    /// IANA timezone for `cron` and `at` (default: this machine's)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timezone: Option<String>,
     /// Quiet time in milliseconds (nobody talking to the principal)
@@ -110,40 +111,6 @@ fn resolve_one_shot(params: &serde_json::Value, schedule: &crate::ScheduleKind) 
         || matches!(schedule, crate::ScheduleKind::At { .. })
 }
 
-/// Resolve the job's schedule. `delay` (relative shorthand) wins when
-/// present and is resolved to an absolute one-shot `at` NOW so the
-/// model never does clock arithmetic (the top remaining turn-cost
-/// driver in the 2026-08-08 round-4 verification); it is mutually
-/// exclusive with explicit schedule fields — ambiguity here would
-/// silently schedule the wrong thing. Otherwise delegates to
-/// [`resolve_schedule_kind`].
-fn resolve_schedule(
-    args: &CronCreateArgs,
-    params: &serde_json::Value,
-) -> anyhow::Result<crate::ScheduleKind> {
-    if let Some(delay) = &args.delay {
-        if args.at.is_some()
-            || args.cron.is_some()
-            || args.interval_ms.is_some()
-            || args.idle_ms.is_some()
-        {
-            anyhow::bail!(
-                "`delay` cannot be combined with `at`, `cron`, `interval_ms`, or `idle_ms`"
-            );
-        }
-        let ms = crate::tools::parse_duration_ms(delay)?;
-        if ms == 0 {
-            anyhow::bail!("`delay` must be a positive duration (e.g. \"90s\", \"5m\")");
-        }
-        let at = crate::tools::time_after(chrono::Utc::now(), ms)
-            .map_err(|_| crate::tools::invalid_duration(delay))?;
-        return Ok(crate::ScheduleKind::At {
-            at: at.to_rfc3339(),
-        });
-    }
-    resolve_schedule_kind(params)
-}
-
 #[async_trait]
 impl Tool for CronCreateAction {
     fn name(&self) -> &'static str {
@@ -151,7 +118,7 @@ impl Tool for CronCreateAction {
     }
 
     fn description(&self) -> String {
-        r#"Schedule work. A `message` job delivers an instruction to you at each fire and runs a full turn (a model call per fire; for reminders and pings whose text should vary). A `tool` + `params` job makes that exact call at each fire with no model call of its own. Schedule with `delay` for "in N" one-shots (preferred: no clock arithmetic), `at` (RFC 3339), `cron` (+ `timezone`), `interval_ms`, or `idle_ms`. Keep each turn shorter than its interval; a `message` job's `interval_ms` is at least 60000. The `peko` skill's `schedules` page says how runs are spaced and what each kind of job costs."#.to_string()
+        r#"Schedule work, with one schedule: `delay`, `at`, `cron`, `interval_ms` or `idle_ms`. A `message` job delivers an instruction to you at each fire and runs a full turn (a model call per fire). A `tool` + `params` job makes that exact call at each fire with no model call of its own. The `peko` skill's `schedules` page says how runs are spaced and what each kind of job costs."#.to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -161,17 +128,17 @@ impl Tool for CronCreateAction {
                 "message": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Message jobs only: the instruction each fire delivers. The memory job's message is the runtime's marker and cannot be replaced"
+                    "description": MESSAGE_TEXT
                 },
                 "model": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Message jobs only: configured model id each fire's turn runs on (see ModelList); '' returns to your pinned model"
+                    "description": MODEL_TEXT
                 },
                 "when": {
                     "type": "string",
                     "enum": ["always", "attention", "quiet"],
-                    "description": "Recurring message jobs only. \"attention\": a fire runs its turn only when something waits on you (posts, unread activity, ready plan steps, a failed job) or the job's last turn is an hour old; other fires are quiet ticks with no model call. \"quiet\" (interval or cron): a due fire waits until nobody has talked to you for 4 hours, at most 12 hours past due. \"always\" (default): every fire runs."
+                    "description": WHEN_TEXT
                 },
                 "tool": {
                     "type": "string",
@@ -184,11 +151,11 @@ impl Tool for CronCreateAction {
                 },
                 "wake_on_completion": {
                     "type": "boolean",
-                    "description": "Tool jobs only: true sends each fire's result to the creating session (trunk fallback); false stops it"
+                    "description": WAKE_TEXT
                 },
                 "timeout_secs": {
                     "type": "integer",
-                    "description": "Per-run limit in seconds; omit for none"
+                    "description": "Tool jobs only: limit of each run in seconds (default none)"
                 },
                 "one_shot": {
                     "type": "boolean",
@@ -197,47 +164,40 @@ impl Tool for CronCreateAction {
                 },
                 "label": {
                     "type": "string",
-                    "description": "A name for the job"
+                    "description": LABEL_TEXT
                 },
                 "cron": {
                     "type": "string",
-                    "description": "5-field cron expression"
+                    "description": CRON_TEXT
                 },
                 "at": {
                     "type": "string",
-                    "description": "Future RFC 3339 time for a one-shot (the current time is in your context)"
+                    "description": "A future time for a one-shot, e.g. 2026-12-03T16:00 (in `timezone`), or with an offset"
                 },
                 "delay": {
                     "type": "string",
-                    "description": "Preferred for 'in N' one-shots: \"90s\", \"5m\", \"1h\", \"1d\"; not with other schedules"
+                    "description": "One-shot in this long: \"90s\", \"5m\", \"1h\", \"1d\""
                 },
                 "interval_ms": {
                     "type": "integer",
-                    "description": "Recurring interval in ms (message jobs: at least 60000)"
+                    "description": INTERVAL_TEXT
                 },
                 "timezone": {
                     "type": "string",
-                    "description": "IANA zone for cron, e.g. 'Europe/Berlin' (default: this machine's)"
+                    "description": TIMEZONE_TEXT
                 },
                 "idle_ms": {
                     "type": "integer",
-                    "description": "Fire once per quiet stretch: after nobody has talked to you this long, in ms (whole minutes)"
+                    "description": IDLE_TEXT
                 }
             },
             "allOf": [
                 {"oneOf": [{"required": ["message"]}, {"required": ["tool"]}]},
-                {"anyOf": [
+                {"oneOf": [
                     {"required": ["delay"]}, {"required": ["at"]},
                     {"required": ["interval_ms"]}, {"required": ["cron"]},
                     {"required": ["idle_ms"]}
-                ]},
-                {
-                    "if": {"required": ["delay"]},
-                    "then": {"not": {"anyOf": [
-                        {"required": ["at"]}, {"required": ["interval_ms"]},
-                        {"required": ["cron"]}, {"required": ["idle_ms"]}
-                    ]}}
-                }
+                ]}
             ]
         })
     }
@@ -273,6 +233,7 @@ impl Tool for CronCreateAction {
         let args: CronCreateArgs = serde_json::from_value(params.clone())
             .map_err(|e| anyhow::anyhow!("Invalid Cron action create arguments: {e}"))?;
 
+        let mut note = None;
         let action = match (args.tool.clone(), args.message.clone()) {
             (Some(_), Some(_)) => {
                 anyhow::bail!("Cron action create: `tool` and `message` are mutually exclusive");
@@ -293,9 +254,18 @@ impl Tool for CronCreateAction {
                 if tool_name.trim().is_empty() {
                     anyhow::bail!("Cron action create `tool` must be a non-empty tool name");
                 }
+                let (tool_params, about_tool) = runtime
+                    .check_tool_params(
+                        ctx,
+                        &tool_name,
+                        args.params.clone().unwrap_or_else(|| serde_json::json!({})),
+                    )
+                    .await
+                    .map_err(|e| anyhow::anyhow!("Cron action create: {e}"))?;
+                note = about_tool;
                 CronJobAction::SpawnTool {
                     tool_name,
-                    tool_params: args.params.clone().unwrap_or_else(|| serde_json::json!({})),
+                    tool_params,
                     wake_on_completion: args.wake_on_completion,
                     timeout_secs: args.timeout_secs,
                 }
@@ -303,6 +273,27 @@ impl Tool for CronCreateAction {
             (None, Some(message)) => {
                 if message.trim().is_empty() {
                     anyhow::bail!("Cron action create `message` must be non-empty");
+                }
+                // An empty `params` or a false `wake_on_completion` asks for
+                // what a message job does anyway.
+                let params = args.params.as_ref().filter(|p| **p != json!({}));
+                let tool_only: Vec<&str> = [
+                    ("`params`", params.is_some()),
+                    (
+                        "`wake_on_completion`",
+                        args.wake_on_completion == Some(true),
+                    ),
+                    ("`timeout_secs`", args.timeout_secs.is_some()),
+                ]
+                .into_iter()
+                .filter_map(|(field, given)| given.then_some(field))
+                .collect();
+                if !tool_only.is_empty() {
+                    anyhow::bail!(
+                        "Cron action create: {} applies to `tool` jobs only; a `message` job \
+                         runs a turn, so leave it out",
+                        tool_only.join(", ")
+                    );
                 }
                 // `target: None` is the trunk route (Phase 7: the only
                 // destination); the fire lands as a user message in the
@@ -322,7 +313,7 @@ impl Tool for CronCreateAction {
             }
         };
 
-        let schedule = resolve_schedule(&args, &params)?;
+        let schedule = resolve_schedule_kind(&params)?;
         let delete_after_run = resolve_one_shot(&params, &schedule);
         let label = params
             .get("label")
@@ -361,7 +352,11 @@ impl Tool for CronCreateAction {
             created_by: Some(ctx.acting_for()),
         };
         crate::tools::check_non_owner_job(&job, &runtime.list_jobs().await?)?;
-        add_job_via_runtime(&runtime, job).await
+        let mut created = add_job_via_runtime(&runtime, job).await?;
+        if let Some(note) = note {
+            created["note"] = note.into();
+        }
+        Ok(created)
     }
 }
 
@@ -405,11 +400,8 @@ mod tests {
     #[test]
     fn test_resolve_schedule_delay() {
         // Happy path: future At, one-shot via the At default.
-        let args = CronCreateArgs {
-            delay: Some("90s".to_string()),
-            ..Default::default()
-        };
-        let schedule = resolve_schedule(&args, &serde_json::json!({})).unwrap();
+        let params = serde_json::json!({"delay": "90s"});
+        let schedule = resolve_schedule_kind(&params).unwrap();
         let crate::ScheduleKind::At { at } = &schedule else {
             panic!("delay must resolve to At, got {schedule:?}");
         };
@@ -422,37 +414,28 @@ mod tests {
         assert!(resolve_one_shot(&serde_json::json!({}), &schedule));
 
         // Conflict with an explicit schedule field is rejected.
-        let args = CronCreateArgs {
-            delay: Some("5m".to_string()),
-            interval_ms: Some(60_000),
-            ..Default::default()
-        };
-        assert!(resolve_schedule(&args, &serde_json::json!({})).is_err());
+        let params = serde_json::json!({"delay": "5m", "interval_ms": 60_000});
+        assert!(resolve_schedule_kind(&params).is_err());
 
         // Garbage and zero durations are rejected.
-        let args = CronCreateArgs {
-            delay: Some("soon".to_string()),
-            ..Default::default()
-        };
-        assert!(resolve_schedule(&args, &serde_json::json!({})).is_err());
-        let args = CronCreateArgs {
-            delay: Some("0s".to_string()),
-            ..Default::default()
-        };
-        assert!(resolve_schedule(&args, &serde_json::json!({})).is_err());
+        let params = serde_json::json!({"delay": "soon"});
+        assert!(resolve_schedule_kind(&params).is_err());
+        let params = serde_json::json!({"delay": "0s"});
+        assert!(resolve_schedule_kind(&params).is_err());
+
+        // A number alone could mean milliseconds, seconds or minutes.
+        for delay in ["60000", "5"] {
+            let error = resolve_schedule_kind(&serde_json::json!({"delay": delay})).unwrap_err();
+            assert!(error.to_string().contains("needs a unit"), "{error}");
+        }
 
         // A delay past the last date there is.
-        let args = CronCreateArgs {
-            delay: Some("200000000000d".to_string()),
-            ..Default::default()
-        };
-        let error = resolve_schedule(&args, &serde_json::json!({})).unwrap_err();
+        let params = serde_json::json!({"delay": "200000000000d"});
+        let error = resolve_schedule_kind(&params).unwrap_err();
         assert!(error.to_string().contains("Invalid duration"), "{error}");
 
         // No delay → falls through to the explicit schedule fields.
-        let args = CronCreateArgs::default();
-        let schedule =
-            resolve_schedule(&args, &serde_json::json!({"interval_ms": 60_000})).unwrap();
+        let schedule = resolve_schedule_kind(&serde_json::json!({"interval_ms": 60_000})).unwrap();
         assert!(matches!(
             schedule,
             crate::ScheduleKind::Every { every_ms: 60_000 }

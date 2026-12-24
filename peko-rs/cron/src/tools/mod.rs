@@ -5,18 +5,15 @@
 
 use anyhow::Result;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use peko_subject::PrincipalId;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, OnceLock};
 
 use crate::CronRun;
 
-/// Default retry budget for cron jobs that have `max_retries: None` on
-/// disk (legacy records serialized before this field was added) or
-/// that have not opted into a custom limit. The engine disables a job
-/// after this many consecutive failed runs. `None` on the job means
-/// unlimited and preserves the legacy retry-forever behavior.
+/// How many failed runs in a row pause a job whose `max_retries` is
+/// `None`.
 pub const DEFAULT_MAX_RETRIES: u32 = 3;
 
 /// The only accepted value for [`CronJobAction::Send`]'s `target`
@@ -382,10 +379,9 @@ pub struct CronJob {
     /// so on-disk v2 records without the field deserialize unchanged.
     #[serde(default)]
     pub consecutive_failures: u32,
-    /// Optional retry budget. `None` means unlimited (legacy behavior).
-    /// When `consecutive_failures >= max_retries`, the engine disables
-    /// the job via [`crate::CronScheduler::set_job_enabled`]. Default
-    /// applied by the engine when this is `None`.
+    /// How many failed runs in a row pause the job (the engine disables
+    /// it via [`crate::CronScheduler::set_job_enabled`]). `None` means
+    /// [`DEFAULT_MAX_RETRIES`].
     #[serde(default)]
     pub max_retries: Option<u32>,
     /// The session the job was created from (2026-09-08). At fire
@@ -579,6 +575,16 @@ pub trait CronRuntime: Send + Sync {
         limit: usize,
     ) -> Result<Vec<CronRun>>;
 
+    /// `params` in the form `tool` takes, or why a call with them from
+    /// where `ctx` is would be refused. With them comes what the job's maker
+    /// should know about the tool, if anything.
+    async fn check_tool_params(
+        &self,
+        ctx: &peko_tools_core::ToolContext,
+        tool: &str,
+        params: serde_json::Value,
+    ) -> Result<(serde_json::Value, Option<String>)>;
+
     /// Whether `principal_id` owns `job_id`'s run history: the job is live
     /// in that principal's schedule, or it was deleted (a fired one-shot
     /// job reaps itself) and its runs remain there. Live-job listings
@@ -588,32 +594,107 @@ pub trait CronRuntime: Send + Sync {
 
 // ─── Public helpers used by the cron tools ────────────────────────
 
-/// Normalize a 5-field cron expression to the 7-field format required
-/// by the `cron` crate.
+/// Turn a 5-field crontab expression (`min hour day month weekday`) into
+/// the 7 fields the `cron` crate reads (`sec min hour day month weekday
+/// year`).
 ///
-/// The `cron` crate v0.12 expects: `sec min hour day month weekday year`.
-/// Standard crontab uses: `min hour day month weekday`. This helper
-/// adds `0` for seconds and `*` for year when a 5-field expression
-/// is detected. Expressions with 6 or 7 fields are left unchanged.
+/// Crontab numbers weekdays 0-7 with 0 and 7 both Sunday; the crate
+/// numbers them 1-7 from Sunday, so a numeric weekday is renumbered.
+/// Expressions with 6 or 7 fields are the crate's own form and are left
+/// unchanged.
 pub fn normalize_cron_expr(expr: &str) -> String {
     let trimmed = expr.trim();
     let parts: Vec<&str> = trimmed.split_whitespace().collect();
-    match parts.len() {
-        5 => format!("0 {trimmed} *"),
+    match parts.as_slice() {
+        [minute, hour, day, month, weekday] => {
+            let weekday: Vec<String> = weekday
+                .split(',')
+                .map(|item| renumber_weekdays(item).unwrap_or_else(|| item.to_string()))
+                .collect();
+            format!("0 {minute} {hour} {day} {month} {} *", weekday.join(","))
+        }
         _ => trimmed.to_string(),
     }
 }
 
-/// Resolve a schedule kind from `Cron action create` tool parameters.
+/// One item of a crontab weekday list (`1`, `1-5`, `1-5/2`, `1/2`) in the
+/// `cron` crate's numbering. `None` for anything else: `*` and names mean
+/// the same there, and a number that is no weekday is refused there.
+fn renumber_weekdays(item: &str) -> Option<String> {
+    let number = |text: &str| -> Option<u32> {
+        text.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| text.parse().ok())
+            .flatten()
+            .filter(|n| *n <= 7)
+    };
+    let (days, step) = match item.split_once('/') {
+        Some((days, step)) => (days, Some(number(step).filter(|step| *step > 0)?)),
+        None => (item, None),
+    };
+    let (first, last) = match days.split_once('-') {
+        Some((first, last)) => (number(first)?, number(last)?),
+        None => {
+            let day = number(days)?;
+            (day, if step.is_some() { day.max(6) } else { day })
+        }
+    };
+    if first > last {
+        return None;
+    }
+    let days: Vec<String> = (first..=last)
+        .step_by(step.unwrap_or(1) as usize)
+        .map(|day| (day % 7 + 1).to_string())
+        .collect();
+    Some(days.join(","))
+}
+
+/// The fields that each set a schedule; a job has exactly one.
+const SCHEDULE_FIELDS: [&str; 5] = ["delay", "at", "interval_ms", "cron", "idle_ms"];
+
+/// The schedule in the parameters of `Cron` `create` or `update`.
 pub fn resolve_schedule_kind(params: &serde_json::Value) -> Result<ScheduleKind> {
     use std::str::FromStr;
 
-    // 'at' takes precedence
-    if let Some(time_str) = params.get("at").and_then(|v| v.as_str()) {
-        let _at_time = DateTime::parse_from_rfc3339(time_str)
-            .map_err(|e| anyhow::anyhow!("Invalid 'at' time format (use RFC3339): {e}"))?;
+    let given: Vec<String> = SCHEDULE_FIELDS
+        .iter()
+        .filter(|field| params.get(**field).is_some_and(|v| !v.is_null()))
+        .map(|field| format!("`{field}`"))
+        .collect();
+    if given.len() > 1 {
+        anyhow::bail!("give one schedule: {} were given", given.join(" and "));
+    }
+    let timezone = params.get("timezone").and_then(|v| v.as_str());
+    if let (Some(_), [field]) = (timezone, given.as_slice()) {
+        if !matches!(field.as_str(), "`at`" | "`cron`") {
+            anyhow::bail!("`timezone` applies to `at` and `cron`: leave it out with {field}");
+        }
+    }
+
+    // Resolved to a time now, so the caller does no clock arithmetic.
+    if let Some(delay) = params.get("delay").and_then(|v| v.as_str()) {
+        let invalid = || {
+            anyhow::anyhow!(
+                "Invalid duration '{delay}': `delay` takes a number and a unit, e.g. 90s, 5m, \
+                 1h, 1d"
+            )
+        };
+        if !delay.trim().ends_with(['s', 'm', 'h', 'd', 'w']) {
+            anyhow::bail!("`delay` '{delay}' needs a unit: 60s, 5m, 1h or 1d");
+        }
+        let ms = parse_duration_ms(delay).map_err(|_| invalid())?;
+        if ms == 0 {
+            anyhow::bail!("`delay` must be a positive duration (e.g. \"90s\", \"5m\")");
+        }
+        let at = time_after(Utc::now(), ms).map_err(|_| invalid())?;
         return Ok(ScheduleKind::At {
-            at: time_str.to_string(),
+            at: at.with_timezone(&machine_zone()).to_rfc3339(),
+        });
+    }
+
+    if let Some(at) = params.get("at").and_then(|v| v.as_str()) {
+        return Ok(ScheduleKind::At {
+            at: resolve_at(at, timezone)?,
         });
     }
 
@@ -627,12 +708,15 @@ pub fn resolve_schedule_kind(params: &serde_json::Value) -> Result<ScheduleKind>
     // 'cron' expression
     if let Some(expr) = params.get("cron").and_then(|v| v.as_str()) {
         let normalized = normalize_cron_expr(expr);
-        let _ = cron::Schedule::from_str(&normalized)
-            .map_err(|e| anyhow::anyhow!("Invalid cron expression: {e}"))?;
-        let tz = match params.get("timezone").and_then(|v| v.as_str()) {
+        cron::Schedule::from_str(&normalized).map_err(|_| {
+            anyhow::anyhow!(
+                "Invalid cron expression '{expr}': use 5 fields, minute hour day month weekday, \
+                 e.g. `0 9 * * mon-fri`"
+            )
+        })?;
+        let tz = match timezone {
             Some(tz) => {
-                tz.parse::<chrono_tz::Tz>()
-                    .map_err(|e| anyhow::anyhow!("Invalid timezone '{tz}': {e}"))?;
+                parse_timezone(tz)?;
                 Some(tz.to_string())
             }
             // "Every day at 9" means 9 where the user is: default to the
@@ -654,8 +738,36 @@ pub fn resolve_schedule_kind(params: &serde_json::Value) -> Result<ScheduleKind>
     }
 
     Err(anyhow::anyhow!(
-        "No schedule provided. Supply one of: cron, at, interval_ms, idle_ms."
+        "No schedule provided. Supply one of: delay, at, interval_ms, cron, idle_ms."
     ))
+}
+
+pub(crate) fn parse_timezone(tz: &str) -> Result<chrono_tz::Tz> {
+    tz.parse()
+        .map_err(|e| anyhow::anyhow!("Invalid timezone '{tz}': {e}"))
+}
+
+/// The RFC 3339 time for a one-shot's `at`. A time without an offset is
+/// read in `timezone`, or in this machine's.
+fn resolve_at(text: &str, timezone: Option<&str>) -> Result<String> {
+    let now = Utc::now();
+    let zone = match timezone {
+        Some(tz) => parse_timezone(tz)?,
+        None => machine_zone(),
+    };
+    let at = parse_when(text, now, &zone, When::Ahead).map_err(|e| anyhow::anyhow!("`at`: {e}"))?;
+    // Only a time without an offset depends on the zone it is read in.
+    let hour_east = chrono::FixedOffset::east_opt(3600).expect("one hour is an offset");
+    let fixed = parse_when(text, now, &Utc, When::Ahead)?
+        == parse_when(text, now, &hour_east, When::Ahead)?;
+    let local = at.with_timezone(&zone);
+    if fixed && timezone.is_some() {
+        anyhow::bail!("`at` '{text}' already names one moment: leave out `timezone`");
+    }
+    if !fixed && zone.from_local_datetime(&local.naive_local()).latest() != Some(local) {
+        anyhow::bail!("`at` '{text}' happens twice, as clocks go back: add the offset you mean");
+    }
+    Ok(local.to_rfc3339())
 }
 
 /// The machine's IANA timezone, when it is known and `chrono-tz` can
@@ -664,6 +776,13 @@ fn local_timezone() -> Option<String> {
     iana_time_zone::get_timezone()
         .ok()
         .filter(|tz| tz.parse::<chrono_tz::Tz>().is_ok())
+}
+
+/// The machine's timezone, or UTC when it is not known.
+fn machine_zone() -> chrono_tz::Tz {
+    local_timezone()
+        .and_then(|tz| tz.parse().ok())
+        .unwrap_or(chrono_tz::UTC)
 }
 
 /// Parse a human duration into milliseconds. Accepts a bare number
@@ -679,6 +798,7 @@ pub fn parse_duration_ms(input: &str) -> Result<u64> {
         Some('m') => (&input[..input.len() - 1], 60_000),
         Some('h') => (&input[..input.len() - 1], 3_600_000),
         Some('d') => (&input[..input.len() - 1], 86_400_000),
+        Some('w') => (&input[..input.len() - 1], 604_800_000),
         _ => (input, 1),
     };
     let value: u64 = digits.trim().parse().map_err(|_| invalid_duration(input))?;
@@ -689,6 +809,97 @@ pub fn parse_duration_ms(input: &str) -> Result<u64> {
 
 pub(crate) fn invalid_duration(input: &str) -> anyhow::Error {
     anyhow::anyhow!("Invalid duration '{input}' (use e.g. 60000, 30s, 5m, 1h, 1d)")
+}
+
+/// How [`parse_when`] reads a length of time and a date without a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum When {
+    /// A length counts forward from now; a date is its first moment.
+    Ahead,
+    /// A length counts back from now; a date is its first moment.
+    Since,
+    /// A length counts back from now; a date is its last moment.
+    Until,
+}
+
+/// A time as a model writes one: RFC 3339 with or without seconds, a
+/// date with or without a time and no offset (read in `zone`), or a length
+/// of time from now with its unit (`90m`, `2d`, `1w`).
+pub fn parse_when<Z: TimeZone>(
+    text: &str,
+    now: DateTime<Utc>,
+    zone: &Z,
+    when: When,
+) -> Result<DateTime<Utc>> {
+    let text = text.trim();
+    let invalid = || {
+        anyhow::anyhow!(
+            "'{text}' is not a time: use a date (2026-01-31), a date and time \
+             (2026-01-31T09:00, with an offset such as Z or +01:00 or in local time), \
+             or a length with its unit (90m, 2h, 2d, 1w)"
+        )
+    };
+    if let Ok(at) = DateTime::parse_from_rfc3339(text) {
+        return Ok(at.with_timezone(&Utc));
+    }
+    // RFC 3339 wants seconds; people and models leave them out.
+    let offset = text.strip_suffix(['Z', 'z']).map(|t| format!("{t}+00:00"));
+    let offset = offset.as_deref().unwrap_or(text);
+    for format in [
+        "%Y-%m-%dT%H:%M%:z",
+        "%Y-%m-%d %H:%M%:z",
+        "%Y-%m-%d %H:%M:%S%:z",
+    ] {
+        if let Ok(at) = DateTime::parse_from_str(offset, format) {
+            return Ok(at.with_timezone(&Utc));
+        }
+    }
+    let local = |at: NaiveDateTime| {
+        zone.from_local_datetime(&at)
+            .earliest()
+            .map(|at| at.with_timezone(&Utc))
+            .ok_or_else(|| anyhow::anyhow!("'{text}' does not exist: clocks skip that hour"))
+    };
+    for format in [
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+    ] {
+        if let Ok(at) = NaiveDateTime::parse_from_str(text, format) {
+            return local(at);
+        }
+    }
+    if let Ok(day) = NaiveDate::parse_from_str(text, "%Y-%m-%d") {
+        if when == When::Until {
+            let next = day.succ_opt().ok_or_else(invalid)?;
+            return Ok(
+                day_start(next, zone).ok_or_else(invalid)? - chrono::Duration::milliseconds(1)
+            );
+        }
+        return day_start(day, zone).ok_or_else(invalid);
+    }
+    if !text.ends_with(['s', 'm', 'h', 'd', 'w']) {
+        return Err(invalid());
+    }
+    let ms = parse_duration_ms(text).map_err(|_| invalid())?;
+    match when {
+        When::Ahead => time_after(now, ms).map_err(|_| invalid()),
+        When::Since | When::Until => i64::try_from(ms)
+            .ok()
+            .and_then(chrono::Duration::try_milliseconds)
+            .and_then(|length| now.checked_sub_signed(length))
+            .ok_or_else(invalid),
+    }
+}
+
+/// The first moment of `day` in `zone`. Where clocks skip midnight, that is
+/// the first hour there is.
+fn day_start<Z: TimeZone>(day: NaiveDate, zone: &Z) -> Option<DateTime<Utc>> {
+    (0..3)
+        .filter_map(|hour| day.and_hms_opt(hour, 0, 0))
+        .find_map(|at| zone.from_local_datetime(&at).earliest())
+        .map(|at| at.with_timezone(&Utc))
 }
 
 /// The time `ms` milliseconds after `from`; an error past the last date a
@@ -705,6 +916,52 @@ pub fn time_after(from: DateTime<Utc>, ms: u64) -> Result<DateTime<Utc>> {
 /// `due_jobs` to pick it up.
 pub fn never_after(after: DateTime<Utc>) -> DateTime<Utc> {
     after + chrono::Duration::days(365 * 100)
+}
+
+/// When a job next fires, in its schedule's zone or this machine's; null
+/// when no time is set (an idle job waits for quiet).
+fn render_next_run(schedule: &ScheduleKind, next_run: DateTime<Utc>) -> serde_json::Value {
+    if matches!(schedule, ScheduleKind::Idle { .. })
+        || next_run > Utc::now() + chrono::Duration::days(365 * 99)
+    {
+        return serde_json::Value::Null;
+    }
+    render_time(schedule, next_run).into()
+}
+
+/// `time` in the schedule's zone, or this machine's.
+fn render_time(schedule: &ScheduleKind, time: DateTime<Utc>) -> String {
+    let secs = chrono::SecondsFormat::Secs;
+    let zone = match schedule {
+        // A one-shot keeps its zone as the offset of its time.
+        ScheduleKind::At { at } => {
+            if let Ok(at) = DateTime::parse_from_rfc3339(at) {
+                return time.with_timezone(at.offset()).to_rfc3339_opts(secs, true);
+            }
+            machine_zone()
+        }
+        ScheduleKind::Cron { tz, .. } => tz
+            .as_deref()
+            .and_then(|tz| tz.parse().ok())
+            .unwrap_or(chrono_tz::UTC),
+        _ => machine_zone(),
+    };
+    time.with_timezone(&zone).to_rfc3339_opts(secs, true)
+}
+
+/// A schedule in the fields `create` takes.
+fn render_schedule(schedule: &ScheduleKind) -> serde_json::Value {
+    match schedule {
+        ScheduleKind::At { at } => serde_json::json!({"at": at}),
+        ScheduleKind::Every { every_ms } => serde_json::json!({"interval_ms": every_ms}),
+        ScheduleKind::Cron { expr, tz } => serde_json::json!({
+            "cron": expr,
+            "timezone": tz.as_deref().unwrap_or("UTC"),
+        }),
+        ScheduleKind::Idle { minutes } => {
+            serde_json::json!({"idle_ms": minutes.saturating_mul(60_000)})
+        }
+    }
 }
 
 /// Refuse a cron expression with no occurrence after `now`, such as one
@@ -824,35 +1081,37 @@ pub fn interval_catch_up_slot(
     (missed > scheduled).then_some(missed)
 }
 
-/// Render a list of [`CronJob`] values into the canonical `Cron action list`
-/// return shape shared by the CLI and the `Cron action list` tool.
+/// What `Cron` `list` returns for `jobs`.
 pub fn render_job_list(jobs: Vec<CronJob>) -> serde_json::Value {
     let jobs_json: Vec<_> = jobs
         .into_iter()
         .map(|j| {
-            // The schedule in the same fields `create` takes.
-            let schedule = match &j.schedule {
-                ScheduleKind::At { at } => serde_json::json!({"at": at}),
-                ScheduleKind::Every { every_ms } => serde_json::json!({"interval_ms": every_ms}),
-                ScheduleKind::Cron { expr, tz } => serde_json::json!({
-                    "cron": expr,
-                    "timezone": tz.as_deref().unwrap_or("UTC"),
-                }),
-                ScheduleKind::Idle { minutes } => {
-                    serde_json::json!({"idle_ms": minutes.saturating_mul(60_000)})
-                }
+            let failures = j.consecutive_failures;
+            let status = if j.enabled {
+                "active".to_string()
+            } else if failures >= j.max_retries.unwrap_or(DEFAULT_MAX_RETRIES).max(1) {
+                format!("disabled after {failures} failed runs in a row")
+            } else {
+                "disabled".to_string()
             };
-            let status = if j.enabled { "active" } else { "disabled" };
             let mut obj = serde_json::json!({
-                "job_id": j.id,
+                "id": j.id,
                 "label": j.name,
-                "principal": j.principal_id.0,
-                "schedule": schedule,
+                "schedule": render_schedule(&j.schedule),
                 "status": status,
-                "next_run_at": j.next_run.to_rfc3339(),
+                "next_run_at": render_next_run(&j.schedule, j.next_run),
                 "run_count": j.run_count,
             });
             let map = obj.as_object_mut().expect("object literal above");
+            if let Some(at) = j.last_run {
+                map.insert("last_run_at".into(), render_time(&j.schedule, at).into());
+            }
+            if let Some(status) = &j.last_status {
+                map.insert("last_status".into(), status.clone().into());
+            }
+            if failures > 0 {
+                map.insert("consecutive_failures".into(), failures.into());
+            }
             match &j.action {
                 CronJobAction::Send {
                     message,
@@ -911,6 +1170,23 @@ pub fn render_job_list(jobs: Vec<CronJob>) -> serde_json::Value {
 
 // ─── Private action handlers ────────────────────────────
 
+// One text per field that several actions take: the model sees one.
+const ID_TEXT: &str = "The job's id, or its label";
+const LABEL_TEXT: &str =
+    "create: the job's name, which stays. Other actions: names the job, instead of `id`";
+const MESSAGE_TEXT: &str = "Message jobs only: the instruction each fire delivers";
+const MODEL_TEXT: &str = "Message jobs only: configured model id each fire's turn runs on (see ModelList); update: '' returns to your pinned model";
+const WHEN_TEXT: &str = "Recurring message jobs only. \"attention\": a fire runs its turn only when something waits on you (posts, unread activity, ready plan steps, a failed job) or the job's last turn is an hour old; other fires call no model. \"quiet\" (interval or cron): a due fire waits until nobody has talked to you for 4 hours, at most 12 hours past due. \"always\" (default): every fire runs.";
+const WAKE_TEXT: &str =
+    "Tool jobs only: send each fire's result to the conversation that made the job (default false)";
+const INTERVAL_TEXT: &str = "Recurring interval in ms (message jobs: at least 60000)";
+const CRON_TEXT: &str =
+    "minute hour day month weekday; weekday 0-7, 0 and 7 are Sunday, or names (mon-fri)";
+const TIMEZONE_TEXT: &str =
+    "IANA zone for `cron` and `at`, e.g. 'Europe/Berlin' (default: this machine's)";
+const IDLE_TEXT: &str =
+    "Fire once per quiet stretch: after nobody has talked to you this long, in ms (whole minutes)";
+
 mod create;
 mod delete;
 mod history;
@@ -926,20 +1202,20 @@ pub(crate) use trigger::CronTriggerAction;
 pub(crate) use update::CronUpdateAction;
 
 /// Register a job via the runtime port. Returns the standard
-/// `{"job_id", "label", "status", "next_run_at"}` JSON shape.
+/// `{"id", "label", "status", "next_run_at"}` JSON shape.
 pub async fn add_job_via_runtime(
     runtime: &Arc<dyn CronRuntime>,
     job: CronJob,
 ) -> Result<serde_json::Value> {
     use serde_json::json;
-    let next_run = job.next_run;
+    let next_run = render_next_run(&job.schedule, job.next_run);
     let label = job.name.clone();
     let returned_id = runtime.add_job(job).await?;
     Ok(json!({
-        "job_id": returned_id,
+        "id": returned_id,
         "label": label,
         "status": "registered",
-        "next_run_at": next_run.to_rfc3339(),
+        "next_run_at": next_run,
     }))
 }
 
@@ -985,6 +1261,58 @@ mod tests {
     //! this module, so deserializing a value through both paths and
     //! asserting equality proves the wire shapes still match.
     use super::*;
+
+    #[test]
+    fn times_are_read_as_models_write_them() {
+        let now = "2026-10-20T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let tokyo = chrono_tz::Asia::Tokyo;
+        let read = |text: &str, when| {
+            parse_when(text, now, &tokyo, when)
+                .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        };
+        for (text, at) in [
+            ("2026-10-18T01:50:00Z", "2026-10-18T01:50:00Z"),
+            ("2026-10-18T01:50Z", "2026-10-18T01:50:00Z"),
+            ("2026-10-18T01:50+02:00", "2026-10-17T23:50:00Z"),
+            ("2026-10-18 01:50", "2026-10-17T16:50:00Z"),
+            ("2026-10-18T01:50:30", "2026-10-17T16:50:30Z"),
+            ("2026-10-26", "2026-10-25T15:00:00Z"),
+            ("90m", "2026-10-20T13:30:00Z"),
+            ("1w", "2026-10-27T12:00:00Z"),
+        ] {
+            assert_eq!(read(text, When::Ahead).unwrap(), at, "{text}");
+        }
+        assert_eq!(read("2d", When::Since).unwrap(), "2026-10-18T12:00:00Z");
+        assert_eq!(
+            read("2026-10-26", When::Until).unwrap(),
+            "2026-10-26T14:59:59Z"
+        );
+        for bad in [
+            "",
+            "60",
+            "soon",
+            "2026-13-01",
+            "-5m",
+            "99999999999999w",
+            "д",
+        ] {
+            let error = read(bad, When::Ahead).unwrap_err().to_string();
+            assert!(error.contains("is not a time"), "{bad:?}: {error}");
+        }
+    }
+
+    /// Where clocks skip midnight, the day starts at the first hour there is.
+    #[test]
+    fn a_day_without_midnight_has_a_start() {
+        let at = parse_when(
+            "2026-09-06",
+            Utc::now(),
+            &chrono_tz::America::Santiago,
+            When::Ahead,
+        )
+        .unwrap();
+        assert_eq!(at.to_rfc3339(), "2026-09-06T04:00:00+00:00");
+    }
 
     #[test]
     fn deferred_neither_resets_nor_counts_failures() {
@@ -1266,11 +1594,12 @@ mod tests {
             ("5m", 300_000),
             ("2h", 7_200_000),
             ("1d", 86_400_000),
+            ("1w", 604_800_000),
             (" 3m ", 180_000),
         ] {
             assert_eq!(parse_duration_ms(input).unwrap(), ms, "{input}");
         }
-        for bad in ["", "m", "5w", "1.5h", "-1s", "5天", "99999999999999999d"] {
+        for bad in ["", "m", "1.5h", "-1s", "5天", "99999999999999999d"] {
             assert!(parse_duration_ms(bad).is_err(), "{bad:?}");
         }
     }
@@ -1574,7 +1903,6 @@ mod tests {
         let rendered = render_job_list(vec![back]);
         let entry = &rendered["jobs"][0];
         assert_eq!(entry["tool"], "ChannelRead");
-        assert_eq!(entry["principal"], "bob");
         assert_eq!(entry["params"]["channel"], "chan_a1b2c3d4");
     }
 }

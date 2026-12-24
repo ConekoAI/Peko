@@ -92,6 +92,9 @@ struct State {
     handoff: Option<Handoff>,
     /// Secrets the peko typed, taken out of what it reads back.
     typed: Vec<(String, String)>,
+    /// What each run knows of a page, by run and tab: its address and its
+    /// text.
+    shown: HashMap<(String, String), (String, String)>,
     last_used: Option<Instant>,
 }
 
@@ -169,17 +172,50 @@ impl PekoBrowser {
         }
     }
 
+    /// The text `run` knows of the page at `url` in `tab`.
+    #[must_use]
+    pub fn shown(&self, run: &str, tab: &str, url: &str) -> Option<String> {
+        let state = self.state();
+        let known = state.shown.get(&(run.to_string(), tab.to_string()));
+        known
+            .filter(|(at, _)| at == url)
+            .map(|(_, text)| text.clone())
+    }
+
+    /// `run` was shown the page at `url` in `tab`, and knows it as `text`
+    /// now; `None` when it has to be shown all of it again. Calls from a
+    /// workflow, a hook or a client name no run: each may be another
+    /// caller, so nothing is kept for them.
+    pub fn note_shown(&self, run: &str, tab: &str, url: &str, text: Option<String>) {
+        if run.is_empty() {
+            return;
+        }
+        let key = (run.to_string(), tab.to_string());
+        let mut state = self.state();
+        match text {
+            Some(text) => state.shown.insert(key, (url.to_string(), text)),
+            None => state.shown.remove(&key),
+        };
+    }
+
+    /// Forget what was shown of `tab`: it is closed.
+    pub fn forget_shown(&self, tab: &str) {
+        self.state().shown.retain(|(_, of), _| of != tab);
+    }
+
+    /// Text of a page as the peko may read it: its secrets taken out, and
+    /// nothing in it that reads as the runtime's.
+    #[must_use]
+    pub fn clean(&self, text: &str) -> String {
+        peko_tools_core::neutralize_runtime_tags(&self.scrub(text))
+    }
+
     /// `text` with every secret the peko typed replaced by its name.
     #[must_use]
     pub fn scrub(&self, text: &str) -> String {
-        let state = self.state();
-        let mut scrubbed = text.to_string();
-        for (name, value) in &state.typed {
-            if scrubbed.contains(value.as_str()) {
-                scrubbed = scrubbed.replace(value.as_str(), &format!("[secret:{name}]"));
-            }
-        }
-        scrubbed
+        // Not under the lock: a page may be long.
+        let typed = self.state().typed.clone();
+        crate::principal::typed_secrets::scrub(text, &typed)
     }
 
     /// The hand-off waiting for the owner, if it has not lapsed.
@@ -314,6 +350,15 @@ pub fn browser_desk() -> Option<Arc<BrowserDesk>> {
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .clone()
+}
+
+/// Run `run_id` ended: what it was shown is forgotten.
+pub fn run_ended(run_id: &str) {
+    if let Some(desk) = browser_desk() {
+        for peko in lock(&desk.pekos).values() {
+            peko.state().shown.retain(|(run, _), _| run != run_id);
+        }
+    }
 }
 
 /// What `control` changed.
@@ -545,10 +590,19 @@ impl BrowserDesk {
         if !seat.shared {
             return seat.quit().await;
         }
-        let Some(browser) = seat.running().await else {
-            return false;
-        };
         let mut closed = false;
+        let mut running = seat.running().await;
+        if let Some(browser) = &running {
+            if !browser.alive().await {
+                // The person quit it, or it crashed: its pages open again
+                // from where the seat keeps them.
+                seat.put_away().await;
+                running = None;
+            }
+        }
+        let Some(browser) = running else {
+            return seat.forget_pages_of(&peko.who.id);
+        };
         for tab in browser.tabs().await.unwrap_or_default() {
             let its_own = tab.opened_by.is_some_and(|who| who.id == peko.who.id);
             closed |= its_own && browser.close(&tab.tab).await.is_ok();
@@ -913,7 +967,7 @@ impl BrowserDesk {
                 && !browser.person_is_here().await
             {
                 tracing::info!(shared = seat.shared, "browser idle; stopping it");
-                seat.quit().await;
+                seat.put_away().await;
             }
         }
     }

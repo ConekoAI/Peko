@@ -346,12 +346,26 @@ pub struct BranchOutcome {
     pub parent_session_id: String,
 }
 
+/// Result of the `history` action.
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionHistory {
+    /// Slug path of the session the messages came from, so a call that
+    /// defaulted to the current session still names an addressable path.
+    pub path: String,
+    /// Oldest first.
+    pub messages: Vec<HistoryMessage>,
+    /// How many messages came before the first one here.
+    pub omitted_older: usize,
+}
+
 /// Result of the `list_pages` action: the page catalog with STABLE
 /// page numbers (offset by the session's `pruned_pages`, so pages
 /// rotated out by the `page_limit` retention policy never renumber
 /// surviving ones) plus the retention state.
 #[derive(Debug, Clone, Serialize)]
 pub struct PageCatalog {
+    /// Slug path of the session.
+    pub path: String,
     pub pages: Vec<peko_session::pages::SessionPage>,
     /// Page number of the oldest surviving page (`pruned_pages + 1`).
     pub first_available_page: usize,
@@ -406,20 +420,19 @@ pub trait SessionRuntime: Send + Sync {
         peer: Option<&peko_subject::ActorRef>,
         agent_id: Option<&str>,
         limit: usize,
-        active_minutes: Option<i64>,
+        active_minutes: Option<u64>,
         subtree: Option<&str>,
     ) -> anyhow::Result<Vec<SessionInfo>>;
 
-    /// Get session history. Returns the messages plus the RESOLVED
-    /// slug path (`sess:/a/b`) of the session they came from — the
-    /// tool echoes it so a defaulted (current-session) history response
-    /// still names an addressable path instead of a raw id.
+    /// The newest `limit` messages of a session, after skipping the
+    /// newest `offset`.
     async fn get_history(
         &self,
         session_key: &str,
         limit: usize,
+        offset: usize,
         include_tools: bool,
-    ) -> anyhow::Result<(Vec<HistoryMessage>, String)>;
+    ) -> anyhow::Result<SessionHistory>;
 
     /// Get session status
     async fn get_status(&self, session_key: &str) -> anyhow::Result<SessionStatusResult>;
@@ -465,24 +478,26 @@ pub trait SessionRuntime: Send + Sync {
     /// (role-prefixed lines). `offset` / `limit` are Read-style line
     /// windows; a hard per-call token cap
     /// (`peko_session::pages::READ_PAGE_MAX_TOKENS`) applies on top.
-    /// Same ownership gate as `get_history`.
+    /// Same ownership gate as `get_history`. Returns the session's slug
+    /// path and the text.
     async fn read_page(
         &self,
         session_key: &str,
         page: usize,
         offset: usize,
         limit: usize,
-    ) -> anyhow::Result<String>;
+    ) -> anyhow::Result<(String, String)>;
 
     /// ADR-051: case-insensitive substring search across all pages of
     /// one session, including the live page. Hits are page-tagged and
-    /// capped at `max_results`. Same ownership gate as `get_history`.
+    /// capped at `limit`. Same ownership gate as `get_history`. Returns
+    /// the session's slug path and the hits.
     async fn search_pages(
         &self,
         session_key: &str,
         query: &str,
-        max_results: usize,
-    ) -> anyhow::Result<Vec<peko_session::pages::SearchHit>>;
+        limit: usize,
+    ) -> anyhow::Result<(String, Vec<peko_session::pages::SearchHit>)>;
 
     /// Copy a session into a new session under `target_parent` with
     /// slug `target_slug` (mirrors bash `cp src dst` where `dst` is the

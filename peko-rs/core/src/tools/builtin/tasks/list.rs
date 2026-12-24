@@ -28,7 +28,7 @@ impl Tool for TaskListAction {
     }
 
     fn description(&self) -> String {
-        r"This session's todos, optionally only those with `status_filter`.".to_string()
+        r"This session's todos.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -38,7 +38,7 @@ impl Tool for TaskListAction {
                 "status_filter": {
                     "type": "string",
                     "enum": ["pending", "in_progress", "completed"],
-                    "description": "Optional status filter."
+                    "description": "Only todos with this status"
                 }
             },
             "required": []

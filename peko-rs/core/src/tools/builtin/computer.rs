@@ -15,6 +15,7 @@ use async_trait::async_trait;
 use peko_tools_core::{Tool, ToolContext};
 use serde_json::{json, Value};
 
+use crate::computer::controls::Given;
 use crate::computer::{
     self, keys, Acted, Batch, Caller, ComputerDesk, ControlInput, ControlVerb, Input, Outcome,
     Reading, ShotRequest, COMPUTER_TOOL_NAME, KEPT_SCREENSHOTS, MAX_AFTER_MS, MAX_STEPS,
@@ -160,6 +161,25 @@ On the screen, when controls are not enough. It takes the screen; your owner may
     fn parallelizable(&self) -> bool {
         // One screen: actions apply in order.
         false
+    }
+
+    async fn resolve_call(
+        &self,
+        params: &Value,
+        _ctx: &ToolContext,
+    ) -> anyhow::Result<Option<Value>> {
+        match Request::parse(params) {
+            // Which keys there are depends on the computer the call runs on,
+            // which may be another one.
+            Err(_)
+                if params["action"] == "key"
+                    && params["keys"].is_string()
+                    && params["window"].is_u64() =>
+            {
+                Ok(None)
+            }
+            parsed => parsed.map(|_| None),
+        }
     }
 
     async fn execute(&self, _params: Value) -> anyhow::Result<Value> {
@@ -339,15 +359,23 @@ enum WaitFor {
 /// by the nearest heading above it, and how many lines matched. Control
 /// numbers are the reading's own, so `ref`s from it still work.
 fn query_lines(text: &str, query: &str) -> (String, usize) {
+    let (picked, matched) = picked_lines(text, query);
+    let lines: Vec<&str> = text.lines().collect();
+    let picked: Vec<&str> = picked.into_iter().map(|i| lines[i]).collect();
+    (picked.join("\n"), matched)
+}
+
+/// Which lines those are, from 0.
+fn picked_lines(text: &str, query: &str) -> (Vec<usize>, usize) {
     let needle = query.to_lowercase();
-    let mut out: Vec<&str> = Vec::new();
-    let mut heading: Option<&str> = None;
+    let mut out: Vec<usize> = Vec::new();
+    let mut heading: Option<usize> = None;
     let mut heading_shown = false;
     let mut matched = 0;
-    for line in text.lines() {
+    for (i, line) in text.lines().enumerate() {
         let is_heading = line.starts_with("# ");
         if is_heading {
-            heading = Some(line);
+            heading = Some(i);
             heading_shown = false;
         }
         if !line.to_lowercase().contains(&needle) {
@@ -360,9 +388,39 @@ fn query_lines(text: &str, query: &str) -> (String, usize) {
             }
         }
         heading_shown = true;
-        out.push(line);
+        out.push(i);
     }
-    (out.join("\n"), matched)
+    (out, matched)
+}
+
+/// What of `reading` a result gives: one with the lines `query` picked, cut
+/// from `offset`, or one after an action, which has all that changed or the
+/// window from its start.
+fn given(result: &Value, reading: &Reading, offset: usize, query: Option<&str>) -> Given {
+    let Some(text) = result["text"].as_str() else {
+        return Given::UpTo(usize::MAX);
+    };
+    let end = offset + text.chars().count();
+    let Some(query) = query else {
+        return Given::piece(offset, end);
+    };
+    let whole = peko_tools_core::neutralize_runtime_tags(&reading.text);
+    let (picked, _) = picked_lines(&whole, query);
+    let mut parts = Vec::new();
+    // Where each line starts in the window, and among those picked.
+    let (mut start, mut at) = (0, 0);
+    for (i, line) in whole.lines().enumerate() {
+        let len = line.chars().count();
+        if picked.binary_search(&i).is_ok() {
+            let (from, to) = (at.max(offset), (at + len).min(end));
+            if from < to {
+                parts.push(start + from - at..start + to - at);
+            }
+            at += len + 1;
+        }
+        start += len + 1;
+    }
+    Given::Parts(parts)
 }
 
 /// Whether some line of a reading shows a control containing `label` and
@@ -442,6 +500,27 @@ fn control_verb(action: &str, params: &Value) -> anyhow::Result<ControlVerb> {
     })
 }
 
+/// What to say when an action at a point lacks `key`.
+fn needs_point(action: &str, key: &str) -> anyhow::Error {
+    let point = if action == "drag" {
+        "`from` and `to`"
+    } else {
+        "`x` and `y`"
+    };
+    let what = match key {
+        "frame" => {
+            format!("the number `screenshot` returned for the picture your {point} are pixels of")
+        }
+        _ => "in pixels of the picture `frame` names".to_string(),
+    };
+    let control = if matches!(action, "click" | "scroll") {
+        " Or give a control's `ref` from `read`."
+    } else {
+        ""
+    };
+    anyhow::anyhow!("Computer {action} at a point needs `{key}`: {what}.{control}")
+}
+
 impl Request {
     fn parse(params: &Value) -> anyhow::Result<Self> {
         let action = params["action"].as_str().unwrap_or_default();
@@ -458,10 +537,12 @@ impl Request {
             Ok((p[0].as_f64().unwrap_or(-1.0), p[1].as_f64().unwrap_or(-1.0)))
         };
         let xy = || -> anyhow::Result<(u64, f64, f64)> {
-            let frame = need_id("frame")?;
-            let x = number("x").ok_or_else(|| anyhow::anyhow!("Computer {action} needs `x`"))?;
-            let y = number("y").ok_or_else(|| anyhow::anyhow!("Computer {action} needs `y`"))?;
-            Ok((frame, x, y))
+            let needs = |key: &str| needs_point(action, key);
+            Ok((
+                id("frame").ok_or_else(|| needs("frame"))?,
+                number("x").ok_or_else(|| needs("x"))?,
+                number("y").ok_or_else(|| needs("y"))?,
+            ))
         };
         // An action on a control names it by `ref`, not by a point (ADR-135).
         if let Some(reference) = id("ref") {
@@ -590,7 +671,7 @@ impl Request {
                 })
             }
             "drag" => Self::Act(Input::Drag {
-                frame: need_id("frame")?,
+                frame: id("frame").ok_or_else(|| needs_point(action, "frame"))?,
                 from: point("from")?,
                 to: point("to")?,
                 window: need_id("window")?,
@@ -735,7 +816,10 @@ fn run(
             query,
         } => match desk.read(caller, window)? {
             Outcome::Done(reading) => {
-                Ok(read_result(&reading, offset, max_chars, query.as_deref()))
+                let result = read_result(&reading, offset, max_chars, query.as_deref());
+                let given = given(&result, &reading, offset, query.as_deref());
+                desk.saw(caller, &reading, &given);
+                Ok(result)
             }
             Outcome::Refused(r) => Ok(refused(&r)),
         },
@@ -750,6 +834,7 @@ fn run(
                 let mut result = acted_result(&acted);
                 if let Some(reading) = &acted.reading {
                     let page = after_page(reading);
+                    desk.saw(caller, reading, &given(&page, reading, 0, None));
                     for key in ["text", "changed", "more", "complete", "empty", "note"] {
                         if let Some(v) = page.get(key) {
                             result[key] = v.clone();
@@ -763,17 +848,26 @@ fn run(
                         ..
                     }
                 ) {
-                    result["note"] = json!(
-                        "The secret was put in the field; it may be visible in pictures taken \
-                         after this."
-                    );
+                    // Beside what the marks of `changed` mean.
+                    let note = result["note"].as_str().map(|n| format!("{n} "));
+                    result["note"] = json!(format!(
+                        "{}The secret was put in the field; it may be visible in pictures taken \
+                         after this.",
+                        note.unwrap_or_default()
+                    ));
                 }
                 Ok(result)
             }
             Outcome::Refused(r) => Ok(refused(&r)),
         },
         Request::Steps { window, steps } => match desk.act_controls(caller, window, &steps)? {
-            Outcome::Done(batch) => Ok(batch_result(&batch, steps.len())),
+            Outcome::Done(batch) => {
+                let result = batch_result(&batch, steps.len());
+                if let Some(reading) = &batch.reading {
+                    desk.saw(caller, reading, &given(&result, reading, 0, None));
+                }
+                Ok(result)
+            }
             Outcome::Refused(r) => Ok(refused(&r)),
         },
         Request::Screenshot(req) => match desk.screenshot(caller, &req)? {
@@ -933,9 +1027,10 @@ fn batch_result(batch: &Batch, asked: usize) -> Value {
 }
 
 /// What a `changed` result says the marks mean.
-const CHANGED_NOTE: &str = "Only what changed since you last saw this window (`~` changed, `+` \
-                            new, `-` gone); other lines are as they were, numbers too. `read` \
-                            for the whole window.";
+const CHANGED_NOTE: &str = "Only what changed since you last saw this window. Each line starts \
+                            with its mark: `~` changed, `+` new, `-` gone, `=` as it was, to \
+                            show where. Other lines are as they were, numbers too. `read` for \
+                            the whole window.";
 
 /// The window after an action (ADR-138): only what changed since the run
 /// last saw it, when the desk says that is enough and it is shorter than
@@ -1023,6 +1118,7 @@ fn wait(
     Ok(match waited {
         Ok((reading, waited_ms)) => {
             let mut result = read_result(&reading, 0, DEFAULT_MAX_CHARS, Some(needle));
+            desk.saw(caller, &reading, &given(&result, &reading, 0, Some(needle)));
             result["waited_ms"] = json!(waited_ms);
             result
         }
@@ -1118,6 +1214,85 @@ mod tests {
         let (text, matched) = query_lines(WINDOW, "billing");
         assert_eq!((text.as_str(), matched), ("# Billing", 1));
         assert_eq!(query_lines(WINDOW, "nowhere"), (String::new(), 0));
+    }
+
+    #[test]
+    fn a_run_is_told_what_differs_from_what_it_was_last_given() {
+        use crate::computer::controls::{Abilities, Role};
+        use crate::computer::fake::{FakeControl, FakePlatform};
+        let fake = FakePlatform::new();
+        let mut nothing = FakeControl::new(1, 2, Role::Button, "Nothing");
+        nothing.abilities = Abilities {
+            press: true,
+            ..Abilities::default()
+        };
+        fake.add_control(nothing);
+        let mut key = FakeControl::new(2, 2, Role::Field, "Key");
+        key.abilities.set_value = true;
+        fake.add_control(key);
+        let shows = |total: &str, page: u32| {
+            let rest = (0..60).map(|n| format!("Page {page}, order {n}"));
+            let lines = std::iter::once(format!("Total: {total}")).chain(rest);
+            fake.state().texts.insert(2, lines.collect());
+        };
+        let desk = ComputerDesk::with_platform(Arc::new(Arc::clone(&fake)));
+        let caller = Caller {
+            principal_id: "p1".into(),
+            peko: "mochi".into(),
+            session_id: None,
+            run_id: "r1".into(),
+        };
+        let go = |request| run(&desk, &caller, request, std::path::Path::new("")).unwrap();
+        let read = |offset, max_chars, query: Option<&str>| {
+            go(Request::Read {
+                window: 2,
+                offset,
+                max_chars,
+                query: query.map(str::to_string),
+            })
+        };
+        let press = || {
+            go(Request::Control(ControlInput {
+                window: 2,
+                reference: 1,
+                verb: ControlVerb::Click,
+            }))
+        };
+
+        shows("10", 1);
+        read(0, DEFAULT_MAX_CHARS, None);
+        // Seen only among the lines asked for, then as it was at first.
+        shows("99", 1);
+        assert_eq!(read(0, 1_000, Some("total"))["text"], "Total: 99");
+        shows("10", 1);
+        let changed = "= Total: 10\n- Total: 99";
+        assert_eq!(press()["changed"], changed);
+        // What a look further on left out is told with the next action.
+        shows("99", 1);
+        read(100, 1_000, None);
+        let changed = "= [2] field \"Key\" = (empty)\n- Total: 10\n+ Total: 99";
+        assert_eq!(press()["changed"], changed);
+
+        // A typed secret is told of beside what the marks mean.
+        let typed = go(Request::Control(ControlInput {
+            window: 2,
+            reference: 2,
+            verb: ControlVerb::Type {
+                text: "s3cret".into(),
+                secret: Some("key".into()),
+                submit: false,
+            },
+        }));
+        assert!(typed["changed"].as_str().unwrap().starts_with("~ [2]"));
+        let note = typed["note"].as_str().unwrap();
+        assert!(note.starts_with(CHANGED_NOTE) && note.contains("The secret was put"));
+
+        // Another page, of which the run is given the first part only.
+        shows("99", 2);
+        assert!(read(0, 300, None)["more"].is_string());
+        assert_eq!(press()["changed"], "(nothing in the window changed)");
+        shows("99", 1);
+        assert!(press()["text"].as_str().unwrap().contains("Page 1"));
     }
 
     #[test]
@@ -1345,7 +1520,17 @@ mod tests {
     fn requests_are_checked_before_the_screen_is_touched() {
         let err = |p: Value| Request::parse(&p).unwrap_err().to_string();
         assert!(err(json!({"action": "click", "frame": 1, "x": 3, "y": 4})).contains("`window`"));
-        assert!(err(json!({"action": "click", "x": 3, "y": 4, "window": 1})).contains("`frame`"));
+        let no_frame = err(json!({"action": "click", "x": 3, "y": 4, "window": 1}));
+        assert!(
+            no_frame.contains("needs `frame`: the number `screenshot`"),
+            "{no_frame}"
+        );
+        assert!(no_frame.contains("`ref` from `read`"), "{no_frame}");
+        let no_y = err(json!({"action": "move", "frame": 1, "x": 3}));
+        assert!(
+            no_y.contains("needs `y`: in pixels") && !no_y.contains("`ref`"),
+            "{no_y}"
+        );
         assert!(err(json!({"action": "type", "window": 1})).contains("`text` or `secret`"));
         assert!(
             err(json!({"action": "type", "window": 1, "text": "a", "secret": "B"}))

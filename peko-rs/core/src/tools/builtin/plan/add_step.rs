@@ -6,11 +6,12 @@ use peko_tools_core::{Tool, ToolContext};
 use serde_json::json;
 
 use crate::tools::builtin::plan::{
-    parse_depends_on, parse_status_param, require_principal_id, resolve_node_id, SharedPlanPort,
+    parse_depends_on, plan_error, plan_view, require_principal_id, resolve_node_id, status_of,
+    SharedPlanPort, CHECK_AT_TEXT, NODE_ID_TEXT, PLAN_ID_TEXT, REASON_TEXT, STATUS_TEXT,
 };
 
 /// Append a node to an existing plan. Errors when the plan is closed
-/// or when the supplied `nodeId` already exists in the plan.
+/// or when the supplied `nodeId` is another step's.
 pub struct PlanAddStepAction {
     plan_port: SharedPlanPort,
 }
@@ -29,7 +30,7 @@ impl Tool for PlanAddStepAction {
     }
 
     fn description(&self) -> String {
-        r"Append a step to an open plan. Takes `planId`, `step`, `nodeId?`, `dependsOn?` (ids already in the plan), `status?`, `checkAt?`. A nodeId that already exists is a no-op, so retries are safe. Returns the plan."
+        "Append a step to an open plan. The same `nodeId` and `step` again change nothing."
             .to_string()
     }
 
@@ -37,18 +38,21 @@ impl Tool for PlanAddStepAction {
         json!({
             "type": "object",
             "properties": {
-                "planId":     { "type": "string" },
-                "step":       { "type": "string" },
-                "nodeId":     { "type": "string", "description": "Optional. Auto-assigned if omitted." },
+                "planId":     { "type": "string", "description": PLAN_ID_TEXT },
+                "step":       { "type": "string", "description": "What the step does" },
+                "nodeId":     { "type": "string", "description": NODE_ID_TEXT },
                 "dependsOn":  {
                     "type": "array",
-                    "items": { "type": "string" }
+                    "items": { "type": "string" },
+                    "description": "nodeIds of the steps to complete first"
                 },
                 "status":     {
                     "type": "string",
-                    "enum": ["pending","in_progress","completed","blocked","failed"]
+                    "enum": ["pending","in_progress","completed","blocked","failed"],
+                    "description": STATUS_TEXT
                 },
-                "checkAt":    { "type": "string", "description": "When to come back to the step: RFC 3339 or a duration (\"90m\")" }
+                "reason":     { "type": "string", "description": REASON_TEXT },
+                "checkAt":    { "type": "string", "description": CHECK_AT_TEXT }
             },
             "required": ["planId","step"]
         })
@@ -92,14 +96,14 @@ impl Tool for PlanAddStepAction {
                     .iter()
                     .find(|dep| !plan.nodes.iter().any(|n| &n.node_id == *dep))
                 {
-                    anyhow::bail!("dependsOn: node {missing} is not in plan {plan_id}");
+                    anyhow::bail!(
+                        "dependsOn: node {missing} is not in plan {plan_id}; its steps: {}",
+                        plan.steps_line()
+                    );
                 }
             }
         }
-        let status = match params.get("status").and_then(|v| v.as_str()) {
-            Some(s) => parse_status_param(s)?,
-            None => PlanNodeStatus::Pending,
-        };
+        let status = status_of(&params)?.unwrap_or(PlanNodeStatus::Pending);
         let check_at = crate::tools::builtin::plan::parse_check_at(params.get("checkAt"))?.time();
         let now = chrono::Utc::now();
         let node = PlanNode {
@@ -114,8 +118,8 @@ impl Tool for PlanAddStepAction {
             check_at,
         };
         match self.plan_port.add_node(&plan_id, &principal_id, node).await {
-            Ok(rec) => Ok(serde_json::to_value(rec)?),
-            Err(e) => Err(anyhow::anyhow!("{e}")),
+            Ok(rec) => plan_view(&rec, false),
+            Err(e) => Err(plan_error(&self.plan_port, &plan_id, &principal_id, e).await),
         }
     }
 }
@@ -152,10 +156,10 @@ mod tests {
         assert_eq!(updated["nodes"].as_array().unwrap().len(), 2);
     }
 
+    /// The same call again (a retry) appends nothing; a `nodeId` that is
+    /// another step's is refused, naming that step.
     #[tokio::test]
-    /// A colliding `nodeId` (e.g. a retried call) is idempotent in the
-    /// production storage: the existing node wins and nothing is appended.
-    async fn add_step_with_existing_node_id_is_idempotent() {
+    async fn add_step_with_existing_node_id_is_a_retry_or_an_error() {
         let port = std::sync::Arc::new(TestPlanPort::new());
         let p = peko_subject::PrincipalId::generate();
         let create = PlanCreateAction::new(port.clone());
@@ -168,21 +172,22 @@ mod tests {
             .unwrap();
         let plan_id = created["planId"].as_str().unwrap().to_string();
         let tool = PlanAddStepAction::new(port);
+        let add =
+            |step: &str| json!({ "planId": plan_id, "step": step, "nodeId": "node_a1b2c3d4" });
         let res = tool
-            .execute_with_context(
-                json!({
-                    "planId": plan_id,
-                    "step": "dup",
-                    "nodeId": "node_a1b2c3d4"
-                }),
-                &ctx_with(p),
-            )
+            .execute_with_context(add("a"), &ctx_with(p.clone()))
             .await
             .unwrap();
-        assert!(res.get("error").is_none(), "{res}");
-        let nodes = res["nodes"].as_array().unwrap();
-        assert_eq!(nodes.len(), 1, "nothing appended: {res}");
-        assert_eq!(nodes[0]["step"], "a", "existing node wins");
+        assert_eq!(res["nodes"].as_array().unwrap().len(), 1, "{res}");
+        let error = tool
+            .execute_with_context(add("dup"), &ctx_with(p))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("step node_a1b2c3d4 already exists: \"a\""),
+            "{error}"
+        );
     }
 
     #[tokio::test]
@@ -235,7 +240,8 @@ mod tests {
                 json!(["node_ghost001"]),
                 "node node_ghost001 is not in plan",
             ),
-            (json!(["first"]), "dependsOn"),
+            (json!(["first"]), "its steps: node_first001 (pending)"),
+            (json!(["two words"]), "dependsOn"),
         ] {
             let error = tool
                 .execute_with_context(
@@ -263,7 +269,7 @@ mod tests {
         let nodes = updated["nodes"].as_array().unwrap();
         assert_eq!(nodes.len(), 2, "only the valid call appended: {updated}");
         assert_eq!(nodes[1]["dependsOn"], json!(["node_first001"]));
-        assert_eq!(nodes[1]["status"]["kind"], "blocked");
+        assert_eq!(nodes[1]["status"], "blocked");
     }
 
     #[tokio::test]

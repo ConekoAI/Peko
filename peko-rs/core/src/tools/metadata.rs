@@ -78,7 +78,9 @@ const ANNOTATIONS: [&str; 4] = ["description", "default", "examples", "title"];
 /// declared under top-level `properties` (the multi-action tools). A
 /// variant field whose constraints match the top-level field becomes `{}`;
 /// one with its own constraints keeps them without the annotations. The
-/// variants still carry their `action` discriminator, `required`, and
+/// variant's `type: "object"` and its action's `type` beside a `const` go
+/// too: the top level and the `const` say both. The variants still carry
+/// their `action` discriminator, `required`, `additionalProperties`, and
 /// combinators, so the compact schema accepts exactly the same calls.
 #[must_use]
 pub fn compact_action_variants(schema: &serde_json::Value) -> serde_json::Value {
@@ -97,12 +99,25 @@ pub fn compact_action_variants(schema: &serde_json::Value) -> serde_json::Value 
         }
         field
     };
+    let object_only = schema.get("type").is_some_and(|t| t == "object");
     for variant in variants {
+        if object_only {
+            if let Some(variant) = variant.as_object_mut() {
+                if variant.get("type").is_some_and(|t| t == "object") {
+                    variant.remove("type");
+                }
+            }
+        }
         let Some(properties) = variant.get_mut("properties").and_then(Value::as_object_mut) else {
             continue;
         };
         for (name, field) in properties.iter_mut() {
             if name == "action" {
+                if let Some(action) = field.as_object_mut() {
+                    if action.contains_key("const") {
+                        action.remove("type");
+                    }
+                }
                 continue;
             }
             let own = constraints(field);
@@ -149,7 +164,7 @@ mod tests {
             "oneOf": [
                 {"type": "object", "additionalProperties": false, "required": ["action", "id"],
                  "properties": {
-                     "action": {"const": "get"},
+                     "action": {"type": "string", "const": "get"},
                      "id": {"type": "string", "description": "A long explanation"}}},
                 {"type": "object", "additionalProperties": false, "required": ["action"],
                  "properties": {
@@ -172,6 +187,9 @@ mod tests {
             serde_json::json!({"type": "integer", "minimum": 1}),
             "a variant's own constraint survives"
         );
+        assert_eq!(compact["type"], "object");
+        assert!(compact["oneOf"][0].get("type").is_none());
+        assert_eq!(compact["oneOf"][0]["additionalProperties"], false);
         assert_eq!(
             compact["oneOf"][0]["required"],
             schema["oneOf"][0]["required"]

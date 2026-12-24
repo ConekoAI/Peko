@@ -97,6 +97,11 @@ function AccessRules({ name }: { name: string }) {
     setSavedOnce(false);
     setDraft(next);
   };
+  const unshown = (cleared: boolean) =>
+    (data.unshown ?? [])
+      .filter((p) => p.cleared === cleared)
+      .map(personLabel)
+      .join(", ");
   const others = data.known.filter((k) => !draft.people.some((p) => p.address === k.address));
 
   return (
@@ -190,6 +195,16 @@ function AccessRules({ name }: { name: string }) {
               draft.people.length === 0 && (
                 <p className="mt-1 text-2xs text-fg-subtle">{t("peko.sharing.noOneYet", { name })}</p>
               )
+            )}
+            {unshown(true) && (
+              <p className="mt-2 text-2xs text-fg-muted" data-testid="sharing-cleared">
+                {t("peko.sharing.cleared", { name, people: unshown(true) })}
+              </p>
+            )}
+            {unshown(false) && (
+              <p className="mt-2 text-2xs text-fg-muted" data-testid="sharing-unshown">
+                {t("peko.sharing.unshown", { name, people: unshown(false) })}
+              </p>
             )}
           </div>
 

@@ -5,7 +5,9 @@ use peko_plan::{PlanNode, PlanNodeStatus};
 use peko_tools_core::{Tool, ToolContext};
 use serde_json::json;
 
-use crate::tools::builtin::plan::{require_principal_id, resolve_node_id, SharedPlanPort};
+use crate::tools::builtin::plan::{
+    plan_view, require_principal_id, resolve_node_id, SharedPlanPort,
+};
 
 /// Create a new plan in the principal's `plans/` directory.
 pub struct PlanCreateAction {
@@ -26,8 +28,7 @@ impl Tool for PlanCreateAction {
     }
 
     fn description(&self) -> String {
-        r"Start a plan: steps that last across turns and can be resumed. Takes `title` and `nodes` (at least one `{step, nodeId?, dependsOn?, status?, checkAt?}`; give a node an explicit nodeId, `node_<8 chars a-z0-9>`, to name it in another node's dependsOn). Returns the plan with its planId and every node id."
-            .to_string()
+        "Start a plan. Returns it with its planId and every nodeId.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -36,39 +37,27 @@ impl Tool for PlanCreateAction {
             "properties": {
                 "title": {
                     "type": "string",
-                    "description": "Short imperative plan title."
+                    "description": "The plan's title"
                 },
                 "nodes": {
                     "type": "array",
                     "minItems": 1,
-                    "description": "Initial plan nodes, in insertion order.",
+                    "description": "The steps, in order; each takes the fields add_step takes",
                     "items": {
                         "type": "object",
                         "properties": {
-                            "nodeId": {
-                                "type": "string",
-                                "description": "Optional. Auto-assigned if omitted."
-                            },
-                            "step": {
-                                "type": "string",
-                                "description": "Imperative description of the step."
-                            },
-                            "dependsOn": {
-                                "type": "array",
-                                "items": { "type": "string" },
-                                "description": "Node ids this step depends on."
-                            },
+                            "nodeId": { "type": "string" },
+                            "step": { "type": "string" },
+                            "dependsOn": { "type": "array", "items": { "type": "string" } },
                             "status": {
                                 "type": "string",
-                                "enum": ["pending","in_progress","completed","blocked","failed"],
-                                "description": "Optional. Defaults to 'pending'."
+                                "enum": ["pending","in_progress","completed","blocked","failed"]
                             },
-                            "checkAt": {
-                                "type": "string",
-                                "description": "When to come back to the step: RFC 3339 or a duration (\"90m\")"
-                            }
+                            "reason": { "type": "string" },
+                            "checkAt": { "type": "string" }
                         },
-                        "required": ["step"]
+                        "required": ["step"],
+                        "additionalProperties": false
                     }
                 }
             },
@@ -100,12 +89,12 @@ impl Tool for PlanCreateAction {
         // leaving the step permanently not-ready; a cycle deadlocks.
         peko_plan::validate_nodes(&nodes).map_err(|e| anyhow::anyhow!("{e}"))?;
         let record = self.plan_port.create(principal_id, title, nodes).await?;
-        Ok(serde_json::to_value(record)?)
+        plan_view(&record, false)
     }
 }
 
 fn parse_nodes(arr: &[serde_json::Value]) -> anyhow::Result<Vec<PlanNode>> {
-    use crate::tools::builtin::plan::{parse_check_at, parse_depends_on, parse_status_param};
+    use crate::tools::builtin::plan::{parse_check_at, parse_depends_on, status_of};
     use chrono::Utc;
     arr.iter()
         .map(|n| {
@@ -116,10 +105,7 @@ fn parse_nodes(arr: &[serde_json::Value]) -> anyhow::Result<Vec<PlanNode>> {
                 .to_string();
             let node_id = resolve_node_id(n.get("nodeId").and_then(|v| v.as_str()))?;
             let depends_on = parse_depends_on(n.get("dependsOn"))?;
-            let status = match n.get("status").and_then(|v| v.as_str()) {
-                Some(s) => parse_status_param(s)?,
-                None => PlanNodeStatus::Pending,
-            };
+            let status = status_of(n)?.unwrap_or(PlanNodeStatus::Pending);
             let check_at = parse_check_at(n.get("checkAt"))?.time();
             let now = Utc::now();
             Ok(PlanNode {
@@ -180,6 +166,81 @@ mod tests {
         assert_eq!(nodes[1]["dependsOn"], json!(["node_spec0001"]));
     }
 
+    /// A caller names its own steps, and dependencies by those names.
+    #[tokio::test]
+    async fn steps_keep_the_ids_the_caller_gives() {
+        let port = std::sync::Arc::new(TestPlanPort::new());
+        let tool = PlanCreateAction::new(port.clone());
+        let ctx = ctx_with_principal();
+        let created = tool
+            .execute_with_context(
+                json!({ "title": "t", "nodes": [
+                    { "step": "Draft it", "nodeId": "draft" },
+                    { "step": "Send it", "nodeId": "send-2", "dependsOn": ["draft"],
+                      "status": "blocked", "reason": "no address yet" },
+                ]}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            created["nodes"],
+            json!([
+                { "nodeId": "draft", "step": "Draft it", "status": "pending" },
+                { "nodeId": "send-2", "step": "Send it", "status": "blocked",
+                  "reason": "no address yet", "dependsOn": ["draft"] },
+            ])
+        );
+        let twice = tool
+            .execute_with_context(
+                json!({ "title": "t", "nodes": [
+                    { "step": "a", "nodeId": "x" }, { "step": "b", "nodeId": "x" },
+                ]}),
+                &ctx,
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(twice.contains("nodeId x is used by two steps"), "{twice}");
+    }
+
+    /// A reason without the state it explains would be lost.
+    #[tokio::test]
+    async fn a_reason_needs_a_status() {
+        let port = std::sync::Arc::new(TestPlanPort::new());
+        let ctx = ToolContext::for_hook_run("run", "tc", "Plan")
+            .with_principal_id(PrincipalId::generate().0);
+        let error = PlanCreateAction::new(port)
+            .execute_with_context(
+                json!({ "title": "t", "nodes": [{ "step": "a", "reason": "no address yet" }] }),
+                &ctx,
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("`reason` goes with `status`"), "{error}");
+    }
+
+    /// A misspelt field of a step is refused, naming the fields a step has.
+    #[test]
+    fn a_misspelt_step_field_is_refused() {
+        use crate::extensions::framework::transport::async_router::AsyncExecutionRouter;
+        let schema = crate::tools::builtin::PlanTool::new(std::sync::Arc::new(TestPlanPort::new()))
+            .parameters();
+        let error = AsyncExecutionRouter::validate_tool_args(
+            &schema,
+            &json!({ "action": "create", "title": "t", "nodes": [
+                { "step": "a", "nodeId": "a" }, { "step": "b", "depends_on": ["a"] },
+            ]}),
+            "Plan",
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("depends_on") && error.contains("dependsOn"),
+            "{error}"
+        );
+    }
+
     /// Dependencies are checked before anything is persisted: a malformed
     /// id, a node outside the plan, or a cycle would leave a step that
     /// starts early or never becomes ready.
@@ -190,7 +251,7 @@ mod tests {
         let ctx = ctx_with_principal();
         for (nodes, expected) in [
             (
-                json!([{ "step": "a", "dependsOn": ["PHANTOM"] }]),
+                json!([{ "step": "a", "dependsOn": ["two words"] }]),
                 "dependsOn",
             ),
             (

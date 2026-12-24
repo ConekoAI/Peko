@@ -5,7 +5,9 @@ use peko_plan::{NodeEvidence, NodeId};
 use peko_tools_core::{Tool, ToolContext};
 use serde_json::json;
 
-use crate::tools::builtin::plan::{require_principal_id, SharedPlanPort};
+use crate::tools::builtin::plan::{
+    plan_error, plan_view, require_principal_id, SharedPlanPort, NODE_ID_TEXT, PLAN_ID_TEXT,
+};
 
 /// Record per-node evidence: a free-form output string, an array of
 /// artifact paths, and an optional `decided_by` attribution.
@@ -27,25 +29,24 @@ impl Tool for PlanRecordEvidenceAction {
     }
 
     fn description(&self) -> String {
-        r"Record what a step produced. Takes `planId`, `nodeId`, `output` (a short summary), `artifacts?` (paths or references), `decidedBy?`. Returns the plan."
-            .to_string()
+        "Record what a step produced; `get` shows it.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
         json!({
             "type": "object",
             "properties": {
-                "planId":     { "type": "string" },
-                "nodeId":     { "type": "string" },
-                "output":     { "type": "string", "description": "Short outcome summary." },
+                "planId":     { "type": "string", "description": PLAN_ID_TEXT },
+                "nodeId":     { "type": "string", "description": NODE_ID_TEXT },
+                "output":     { "type": "string", "description": "A short summary of the outcome" },
                 "artifacts":  {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "Optional file paths / external refs."
+                    "description": "File paths or other references"
                 },
                 "decidedBy":  {
                     "type": "string",
-                    "description": "Optional attribution string."
+                    "description": "Who decided or produced it"
                 }
             },
             "required": ["planId","nodeId","output"]
@@ -101,8 +102,8 @@ impl Tool for PlanRecordEvidenceAction {
             .set_node_evidence(&plan_id, &principal_id, &node_id, evidence)
             .await
         {
-            Ok(rec) => Ok(serde_json::to_value(rec)?),
-            Err(e) => Err(anyhow::anyhow!("{e}")),
+            Ok(rec) => plan_view(&rec, false),
+            Err(e) => Err(plan_error(&self.plan_port, &plan_id, &principal_id, e).await),
         }
     }
 }
@@ -110,7 +111,7 @@ impl Tool for PlanRecordEvidenceAction {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::builtin::plan::{PlanCreateAction, TestPlanPort};
+    use crate::tools::builtin::plan::{PlanCreateAction, PlanGetAction, TestPlanPort};
     use peko_tools_core::ToolContext;
     use serde_json::json;
 
@@ -132,18 +133,21 @@ mod tests {
             .unwrap();
         let plan_id = created["planId"].as_str().unwrap().to_string();
         let node_id = created["nodes"][0]["nodeId"].as_str().unwrap().to_string();
-        let tool = PlanRecordEvidenceAction::new(port);
-        let updated = tool
-            .execute_with_context(
-                json!({
-                    "planId": plan_id,
-                    "nodeId": node_id,
-                    "output": "compiled cleanly",
-                    "artifacts": ["/tmp/build.log"],
-                    "decidedBy": "root-agent"
-                }),
-                &ctx_with(p),
-            )
+        let tool = PlanRecordEvidenceAction::new(port.clone());
+        tool.execute_with_context(
+            json!({
+                "planId": plan_id,
+                "nodeId": node_id,
+                "output": "compiled cleanly",
+                "artifacts": ["/tmp/build.log"],
+                "decidedBy": "root-agent"
+            }),
+            &ctx_with(p.clone()),
+        )
+        .await
+        .unwrap();
+        let updated = PlanGetAction::new(port)
+            .execute_with_context(json!({ "planId": plan_id }), &ctx_with(p))
             .await
             .unwrap();
         let evidence = &updated["nodes"][0]["evidence"];

@@ -9,10 +9,10 @@ use async_trait::async_trait;
 use serde_json::json;
 use std::time::Duration;
 
-use peko_tools_core::traits::Tool;
+use peko_tools_core::{traits::Tool, ToolContext};
 
 use crate::tools::builtin::async_control::{
-    build_output_response, AsyncTaskHelper, SharedAsyncRuntime,
+    build_output_response, common::no_such_task, AsyncTaskHelper, SharedAsyncRuntime,
 };
 
 /// Read the output of an async task.
@@ -40,7 +40,7 @@ impl Tool for AsyncOutputAction {
     }
 
     fn description(&self) -> String {
-        r"Read a task's result. `block: true` waits for the task to end. Returns `{task_id, status, is_terminal, result?, completed_at?, elapsed_seconds?}`."
+        "the `result` of `task_id`, or its `error`, and until there is a result what a command has printed (`partial_output`). `block: true` waits for the end, up to `timeout_ms`; `tail_lines` cuts the text."
             .to_string()
     }
 
@@ -54,19 +54,17 @@ impl Tool for AsyncOutputAction {
                 },
                 "block": {
                     "type": "boolean",
-                    "description": "Wait for the task to end",
-                    "default": false
+                    "description": "Wait for the task to end (default false)"
                 },
                 "timeout_ms": {
                     "type": "integer",
                     "minimum": 0,
-                    "description": "How long block waits, in ms (default 300000); the task keeps running"
+                    "description": "How long `block` waits (default 300000); the task keeps running"
                 },
                 "tail_lines": {
                     "type": "integer",
                     "minimum": 0,
-                    "description": "Only the last N lines",
-                    "default": 0
+                    "description": "Only the last N lines of what the tool returned or printed (default: all)"
                 }
             },
             "required": ["task_id"]
@@ -74,6 +72,15 @@ impl Tool for AsyncOutputAction {
     }
 
     async fn execute(&self, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+        self.execute_with_context(params, &ToolContext::default_for_tool("Async"))
+            .await
+    }
+
+    async fn execute_with_context(
+        &self,
+        params: serde_json::Value,
+        ctx: &ToolContext,
+    ) -> anyhow::Result<serde_json::Value> {
         let task_id = params
             .get("task_id")
             .and_then(|v| v.as_str())
@@ -91,51 +98,19 @@ impl Tool for AsyncOutputAction {
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
 
-        let task = match self.helper.lookup_task(task_id).await {
-            Some(t) => t,
-            None => {
-                return Ok(json!({
-                    "error": "Task not found",
-                    "task_id": task_id,
-                }));
-            }
-        };
-
-        if !task.is_terminal() {
-            if !block {
-                // §4.1: a still-running task reports the tail of its live
-                // progress buffer, so a polling agent sees what the task
-                // has produced instead of a bare status string.
-                return Ok(json!({
-                    "task_id": task_id,
-                    "status": task.status,
-                    "is_terminal": false,
-                    "result": null,
-                    "partial_output": task.partial_output,
-                }));
-            }
-            // Block via the runtime's wait_for_completion — the runtime
-            // adapter backs this with `AsyncExecutor::wait_for_completion`
-            // which threads the underlying registry. Errors here mean
-            // the runtime couldn't wait (rare); an Ok return reflects
-            // the task's terminal status, whatever it was.
+        let caller = ctx.acting_for();
+        let mut task = self.helper.lookup_task(task_id, &caller).await;
+        if block && task.as_ref().is_some_and(|task| !task.is_terminal()) {
+            // A wait that cannot be made or runs out reports the task as it
+            // then stands.
             let _ = self
                 .helper
                 .runtime_handle()
-                .wait_for_completion(task_id, Duration::from_millis(timeout_ms))
+                .wait_for_completion(task_id, Duration::from_millis(timeout_ms), &caller)
                 .await;
-            let task = match self.helper.lookup_task(task_id).await {
-                Some(t) => t,
-                None => {
-                    return Ok(json!({
-                        "error": "Task not found",
-                        "task_id": task_id,
-                    }));
-                }
-            };
-            return Ok(build_output_response(&task, tail_lines));
+            task = self.helper.lookup_task(task_id, &caller).await;
         }
-
+        let task = task.ok_or_else(|| no_such_task(task_id))?;
         Ok(build_output_response(&task, tail_lines))
     }
 }

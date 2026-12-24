@@ -86,15 +86,19 @@ pub trait SubagentRuntime: Send + Sync {
 
     /// Phase 3 of `feature/multi-model-subagents`: the
     /// conservative cost estimate (USD) computed at spawn time
-    /// from the chosen model's `PricingHint` and a 4K-in +
-    /// 1K-out token projection. Returns `None` when no
+    /// from the `PricingHint` of `model` (`None`: the caller's own)
+    /// and a 4K-in + 1K-out token projection. Returns `None` when no
     /// pre-flight applies (no `cost_per_call_max` configured or
     /// no model pricing hint available).
     ///
     /// Required: no default body. Both production and test
     /// implementors must override (the test fixture returns
     /// `None` because it has no model).
-    fn spawn_cost_estimate_usd(&self) -> Option<f64>;
+    async fn spawn_cost_estimate_usd(&self, model: Option<&str>) -> Option<f64>;
+
+    /// The `sess:/` path of one of the principal's sessions, or `None`
+    /// when there is no such session.
+    async fn session_path(&self, session_id: &str) -> Option<String>;
 
     /// Execute a subagent spawn and wait for completion (or framework
     /// detach on timeout).
@@ -122,7 +126,6 @@ pub trait SubagentRuntime: Send + Sync {
         &self,
         target: &str,
         prompt: &str,
-        agent: &str,
         caller_session_key: &str,
         acting_for: Option<peko_tools_core::ActingFor>,
         parent_cancel: Option<tokio_util::sync::CancellationToken>,
@@ -142,7 +145,8 @@ pub trait SubagentRuntime: Send + Sync {
     /// descendants, and its previous live transcript is retained as a
     /// compaction page (history is never truncated). `page_limit`
     /// sets the FIFO retention cap on the target's closed compaction
-    /// pages (`None` = unlimited). Blocks until the run reaches a
+    /// pages (`None` = unlimited). `model` is the catalog model the run
+    /// uses (`None`: the caller's). Blocks until the run reaches a
     /// terminal state (or the framework's auto-detach fires) and
     /// returns the run's view.
     async fn branch_and_execute(
@@ -150,9 +154,9 @@ pub trait SubagentRuntime: Send + Sync {
         source: Option<&str>,
         target: &str,
         prompt: &str,
-        agent: &str,
         overwrite: bool,
         page_limit: Option<u32>,
+        model: Option<String>,
         caller_session_key: &str,
         acting_for: Option<peko_tools_core::ActingFor>,
         parent_cancel: Option<tokio_util::sync::CancellationToken>,

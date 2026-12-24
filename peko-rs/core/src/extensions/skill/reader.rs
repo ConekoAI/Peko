@@ -25,6 +25,7 @@ use std::path::PathBuf;
 use async_trait::async_trait;
 
 use super::bundled::{bundled_skill, BUNDLED_SKILLS};
+use crate::tools::builtin::paths::is_name_on_disk;
 use crate::tools::builtin::skill::{
     is_page_name, PageSource, SkillEntry, SkillPage, SkillRuntime, SkillSource,
 };
@@ -88,27 +89,22 @@ impl WorkspaceSkillRuntime {
 }
 
 impl WorkspaceSkillRuntime {
-    fn resolve_workspace(&self, name: &str) -> Option<SkillEntry> {
-        // `name` is joined onto `skills_dir` directly, so it must be a
-        // single plain path component — anything else (`..`, `a/b`,
-        // `a\b`, absolute paths, empty) would resolve outside the
-        // skills directory. Invalid names behave like a nonexistent
-        // skill (an unknown-skill error at the tool layer), not a new error
-        // surface.
-        let mut components = std::path::Path::new(name).components();
-        if !matches!(
-            (components.next(), components.next()),
-            (Some(std::path::Component::Normal(_)), None)
-        ) || name.contains(['/', '\\'])
-        {
-            return None;
-        }
+    /// `skills/<name>/` in the workspace, when it is an ordinary folder of
+    /// exactly that name. `name` is joined onto `skills_dir`, so it must be
+    /// one plain path component: anything else (`..`, `a/b`, an absolute
+    /// path, empty) would leave the skills directory, and is no skill.
+    fn workspace_skill_dir(&self, name: &str) -> Option<PathBuf> {
         let skill_dir = self.skills_dir.join(name);
-        let skill_md = skill_dir.join("SKILL.md");
-        if !self.has_ordinary_root()
-            || !is_skill_directory(&skill_dir)
-            || !std::fs::symlink_metadata(&skill_md).is_ok_and(|meta| meta.is_file())
-        {
+        (Self::is_plain_name(name)
+            && self.has_ordinary_root()
+            && is_name_on_disk(&skill_dir)
+            && is_skill_directory(&skill_dir))
+        .then_some(skill_dir)
+    }
+
+    fn resolve_workspace(&self, name: &str) -> Option<SkillEntry> {
+        let skill_md = self.workspace_skill_dir(name)?.join("SKILL.md");
+        if !std::fs::symlink_metadata(&skill_md).is_ok_and(|meta| meta.is_file()) {
             return None;
         }
         Some(SkillEntry {
@@ -118,18 +114,15 @@ impl WorkspaceSkillRuntime {
     }
 
     /// `skills/<name>/pages/` in the workspace, when it is an ordinary
-    /// folder under an ordinary skill folder. `name` must already have
-    /// passed [`Self::is_plain_name`].
+    /// folder.
     fn workspace_pages_dir(&self, name: &str) -> Option<PathBuf> {
-        let skill_dir = self.skills_dir.join(name);
-        let pages = skill_dir.join("pages");
-        (self.has_ordinary_root() && is_skill_directory(&skill_dir) && is_skill_directory(&pages))
-            .then_some(pages)
+        let pages = self.workspace_skill_dir(name)?.join("pages");
+        is_skill_directory(&pages).then_some(pages)
     }
 
     /// The workspace's page file `skills/<name>/pages/<page>.md`.
     fn workspace_page(&self, name: &str, page: &str) -> Option<SkillPage> {
-        if !Self::is_plain_name(name) || !is_page_name(page) {
+        if !is_page_name(page) {
             return None;
         }
         let path = self.workspace_pages_dir(name)?.join(format!("{page}.md"));
@@ -143,9 +136,6 @@ impl WorkspaceSkillRuntime {
 
     /// The names of the workspace's pages for skill `name`.
     fn workspace_page_names(&self, name: &str) -> Vec<String> {
-        if !Self::is_plain_name(name) {
-            return Vec::new();
-        }
         let Some(dir) = self.workspace_pages_dir(name) else {
             return Vec::new();
         };
@@ -369,6 +359,29 @@ mod tests {
 
         // Normal single-component names still resolve.
         assert!(rt.resolve_skill("docker").is_some());
+    }
+
+    /// A skill answers only to its folder's own name, not to another
+    /// spelling the disk opens the same folder under.
+    #[test]
+    fn a_skill_is_named_exactly_as_its_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        make_skill(tmp.path(), "refund", "Refunds");
+        make_skill(tmp.path(), "caf\u{e9}", "Orders");
+        make_skill(tmp.path(), "Peko", "Workspace's own");
+        std::fs::create_dir(tmp.path().join("refund/pages")).unwrap();
+        std::fs::write(tmp.path().join("refund/pages/terms.md"), "x").unwrap();
+        let rt = WorkspaceSkillRuntime::with_bundled(tmp.path().to_path_buf());
+        for name in ["refund", "caf\u{e9}", "Peko"] {
+            assert!(rt.resolve_skill(name).is_some(), "{name}");
+        }
+        assert!(rt.resolve_page("refund", "terms").is_some());
+        for name in ["Refund", "REFUND", "refund.", "refund ", "cafe\u{301}"] {
+            assert!(rt.resolve_skill(name).is_none(), "{name}");
+            assert!(rt.resolve_page(name, "terms").is_none(), "{name}");
+        }
+        let bundled = rt.resolve_skill("peko").unwrap();
+        assert!(matches!(bundled.source, SkillSource::Bundled(_)));
     }
 
     #[test]

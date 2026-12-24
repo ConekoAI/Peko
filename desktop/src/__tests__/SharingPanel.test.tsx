@@ -120,6 +120,20 @@ describe("SharingPanel", () => {
     expect(screen.getByText("contacts/")).toBeInTheDocument();
   });
 
+  it("names the people whose rules it does not show", async () => {
+    api.principalAccess.mockResolvedValue(
+      access({
+        unshown: [
+          { address: "user:hub:3f2a", display_name: "Bo", cleared: true },
+          { address: "visitor:local:+15550100", display_name: "Ada", cleared: false },
+        ],
+      }),
+    );
+    wrap(<SharingPanel name="desk" />);
+    expect(await screen.findByTestId("sharing-cleared")).toHaveTextContent(/your own access: Bo\./);
+    expect(screen.getByTestId("sharing-unshown")).toHaveTextContent(/doesn't show: Ada\./);
+  });
+
   it("explains a rules file it cannot edit", async () => {
     api.principalAccess.mockResolvedValue(access({ problem: "expected `]`" }));
     wrap(<SharingPanel name="desk" />);

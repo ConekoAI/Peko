@@ -131,6 +131,10 @@ pub struct ToolContext {
     /// Where a tool that writes files names them (ADR-117); set by the
     /// dispatcher for calls whose changes it records.
     pub file_changes: Option<Arc<dyn crate::file_changes::FileChangeSink>>,
+    /// The run is a conversation's turn whose final text is posted
+    /// nowhere: another peko started it, so the group sees only what it
+    /// sends with `ChannelSend`.
+    pub final_text_unposted: bool,
 }
 
 impl ToolContext {
@@ -176,6 +180,7 @@ impl ToolContext {
             principal_name: None,
             background: Default::default(),
             file_changes: None,
+            final_text_unposted: false,
         }
     }
 
@@ -207,6 +212,7 @@ impl ToolContext {
             principal_name: None,
             background: Default::default(),
             file_changes: None,
+            final_text_unposted: false,
         }
     }
 
@@ -240,6 +246,7 @@ impl ToolContext {
             principal_name: None,
             background: Default::default(),
             file_changes: None,
+            final_text_unposted: false,
         }
     }
 
@@ -271,6 +278,7 @@ impl ToolContext {
             principal_name: None,
             background: Default::default(),
             file_changes: None,
+            final_text_unposted: false,
         }
     }
 

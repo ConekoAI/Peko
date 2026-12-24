@@ -4,8 +4,8 @@
 //! tool surface — output is in `cat -n` format (each line of `content` is
 //! prefixed with `<line_number>\t<text>`), so the model can read line numbers
 //! directly from the response without cross-referencing separate metadata
-//! fields. peko extensions over the Claude Code surface are binary
-//! auto-detection, an explicit `encoding: "base64"` request, and media:
+//! fields. peko extensions over the Claude Code surface are an explicit
+//! `encoding: "base64"` request and media:
 //! an image, audio, or video file comes back as a short description plus
 //! a `media` reference the engine attaches for a model that takes that
 //! kind (ADR-088), the way Claude Code's Read shows images.
@@ -13,6 +13,7 @@
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::path::PathBuf;
 use tokio::fs;
 
@@ -123,26 +124,41 @@ impl ReadTool {
             .with_context(|| format!("Failed to read file: {}", resolved.display()))?;
 
         // Determine encoding and process content
-        let binary_requested = encoding == Some("base64");
-        let is_utf8 = !binary_requested && std::str::from_utf8(&content).is_ok();
-        if !is_utf8 && content.len() > MAX_CONTENT_BYTES {
-            return Err(anyhow::anyhow!(
-                "{} is a {}-byte binary file, over Read's {MAX_CONTENT_BYTES}-byte limit for \
-                 binary content; inspect it with Bash (e.g. `xxd FILE | head`, `head -c N FILE`)",
-                resolved.display(),
-                content.len()
-            ));
-        }
-        let (content_str, encoding_used, is_binary) = if binary_requested {
-            // Explicitly requested base64
-            (base64_encode(&content), "base64", true)
+        let is_binary = encoding == Some("base64");
+        let mut notes: Vec<String> = Vec::new();
+        let content_str = if is_binary {
+            if content.len() > MAX_CONTENT_BYTES {
+                return Err(anyhow::anyhow!(
+                    "{} is a {}-byte binary file, over Read's {MAX_CONTENT_BYTES}-byte limit for \
+                     binary content; inspect it with Bash (e.g. `xxd FILE | head`, `head -c N FILE`)",
+                    resolved.display(),
+                    content.len()
+                ));
+            }
+            base64_encode(&content)
+        } else if let Some(text) = utf16_text(&content) {
+            notes.push("the file is UTF-16, which Edit and Grep do not take".to_string());
+            text
         } else {
-            // Try to decode as UTF-8
-            match String::from_utf8(content.clone()) {
-                Ok(text) => (text, "utf8", false),
-                Err(_) => {
-                    // Binary file - encode as base64
-                    (base64_encode(&content), "base64", true)
+            match String::from_utf8_lossy(&content) {
+                Cow::Borrowed(text) => text.to_string(),
+                Cow::Owned(_) if content.contains(&0) => {
+                    return Err(anyhow::anyhow!(
+                        "{} is a binary file ({}, {} bytes). `encoding: \"base64\"` returns its \
+                         bytes, up to 256 KiB; Bash can inspect a larger one (e.g. `xxd FILE | \
+                         head`).",
+                        resolved.display(),
+                        crate::common::media::mime_of(&resolved).await,
+                        content.len()
+                    ));
+                }
+                Cow::Owned(text) => {
+                    notes.push(
+                        "the file is not all UTF-8: bytes that are not are shown as U+FFFD, and \
+                         Edit refuses it"
+                            .to_string(),
+                    );
+                    text
                 }
             }
         };
@@ -156,56 +172,60 @@ impl ReadTool {
         // omitted) and MAX_CONTENT_BYTES of text, cut at a line boundary. A
         // bounded read reports `truncated` and the `next_offset` to pass back.
         let mut truncated = false;
-        let (final_content, total_lines, start_line, end_line) =
-            if is_binary || encoding_used == "base64" {
-                // For binary, line range doesn't apply
-                (content_str, None, None, None)
-            } else {
-                let lines: Vec<&str> = content_str.lines().collect();
-                let total = lines.len();
+        let (final_content, total_lines, start_line, end_line) = if is_binary {
+            // For binary, line range doesn't apply
+            (content_str, None, None, None)
+        } else {
+            let lines: Vec<&str> = content_str.lines().collect();
+            let total = lines.len();
 
-                let start = offset.map_or(0, |o| o.saturating_sub(1));
-                let end = (start + limit.unwrap_or(DEFAULT_LINE_LIMIT)).min(total);
+            let start = offset.map_or(0, |o| o.saturating_sub(1));
+            let end = (start + limit.unwrap_or(DEFAULT_LINE_LIMIT)).min(total);
 
-                let mut numbered = String::new();
-                let mut last = start;
-                for (i, line) in lines.get(start..end).unwrap_or(&[]).iter().enumerate() {
-                    let entry = format!("{}\t{}", start + i + 1, line);
-                    let sep = usize::from(!numbered.is_empty());
-                    if numbered.len() + sep + entry.len() > MAX_CONTENT_BYTES {
-                        if numbered.is_empty() {
-                            // One line alone exceeds the budget: cut it.
-                            let budget = MAX_CONTENT_BYTES - LINE_CUT_MARKER.len();
-                            numbered = format!(
-                                "{}{LINE_CUT_MARKER}",
-                                &entry[..floor_char_boundary(&entry, budget)]
-                            );
-                            last = start + i + 1;
-                        }
-                        truncated = true;
-                        break;
+            let mut numbered = String::new();
+            let mut last = start;
+            for (i, line) in lines.get(start..end).unwrap_or(&[]).iter().enumerate() {
+                let entry = format!("{}\t{}", start + i + 1, line);
+                let sep = usize::from(!numbered.is_empty());
+                if numbered.len() + sep + entry.len() > MAX_CONTENT_BYTES {
+                    if numbered.is_empty() {
+                        // One line alone exceeds the budget: cut it.
+                        let budget = MAX_CONTENT_BYTES - LINE_CUT_MARKER.len();
+                        numbered = format!(
+                            "{}{LINE_CUT_MARKER}",
+                            &entry[..floor_char_boundary(&entry, budget)]
+                        );
+                        last = start + i + 1;
                     }
-                    if sep == 1 {
-                        numbered.push('\n');
-                    }
-                    numbered.push_str(&entry);
-                    last = start + i + 1;
+                    truncated = true;
+                    break;
                 }
-                truncated |= last < total && limit.is_none();
+                if sep == 1 {
+                    numbered.push('\n');
+                }
+                numbered.push_str(&entry);
+                last = start + i + 1;
+            }
+            truncated |= last < total;
+            if total == 0 {
+                notes.push("the file is empty".to_string());
+            } else if start >= total {
+                notes.push(format!("no lines from {}; the file has {total}", start + 1));
+            }
 
-                (
-                    numbered,
-                    Some(total),
-                    Some(start + 1), // Convert back to 1-indexed
-                    Some(last),
-                )
-            };
+            (
+                numbered,
+                Some(total),
+                Some(start + 1), // Convert back to 1-indexed
+                Some(last),
+            )
+        };
 
         let mut result = serde_json::json!({
             "content": final_content,
             "path": resolved.display().to_string(),
             "size_bytes": content.len(),
-            "encoding": encoding_used,
+            "encoding": if is_binary { "base64" } else { "utf8" },
         });
 
         // Add line info if applicable
@@ -215,9 +235,12 @@ impl ReadTool {
             obj.insert("start_line".to_string(), start.into());
             obj.insert("end_line".to_string(), end.into());
             obj.insert("truncated".to_string(), truncated.into());
-            if truncated {
+            if end < total {
                 obj.insert("next_offset".to_string(), (end + 1).into());
             }
+        }
+        if !notes.is_empty() {
+            result["note"] = notes.join("; ").into();
         }
 
         Ok(result)
@@ -275,6 +298,21 @@ fn media_result(
     result
 }
 
+/// `bytes` as text when they are UTF-16 with a byte-order mark, which is
+/// what Windows PowerShell's `>` writes.
+fn utf16_text(bytes: &[u8]) -> Option<String> {
+    let unit = match bytes.get(..2)? {
+        [0xFF, 0xFE] => u16::from_le_bytes,
+        [0xFE, 0xFF] => u16::from_be_bytes,
+        _ => return None,
+    };
+    let units: Vec<u16> = bytes[2..]
+        .chunks_exact(2)
+        .map(|pair| unit([pair[0], pair[1]]))
+        .collect();
+    Some(String::from_utf16_lossy(&units)).filter(|text| !text.contains('\0'))
+}
+
 /// The largest char boundary in `s` at or below `index`.
 fn floor_char_boundary(s: &str, index: usize) -> usize {
     let mut i = index.min(s.len());
@@ -296,9 +334,7 @@ impl Tool for ReadTool {
     }
 
     fn description(&self) -> String {
-        r#"Read a file (relative to the workspace, or absolute). Text comes back in `cat -n` form: each line prefixed with its 1-indexed number and a tab. Images (PNG, JPEG, GIF, WebP), audio (WAV, MP3, FLAC, M4A, OGG) and video (MP4, MOV, AVI, WMV, WebM) come back as media to view, hear or watch when the current model takes that kind; otherwise a note says so. `encoding: "base64"` returns any file as base64 text instead.
-
-A read returns at most `limit` lines (default 2000) and 256 KiB, cut at a line boundary; when more remains the response has `truncated: true` and `next_offset` to pass as `offset`. A line over 256 KiB ends with `...(line truncated)`. Binary files over 256 KiB are refused; inspect them with Bash (`xxd`, `head -c`). Search across files with Grep."#
+        r#"Read a file. Text comes back with each line prefixed by its 1-indexed number and a tab, cut at 256 KiB on a line boundary; when lines remain, the result gives `next_offset`, the `offset` to go on from. A line over 256 KiB ends with `...(line truncated)`. Images (PNG, JPEG, GIF, WebP), audio (WAV, MP3, FLAC, M4A, OGG) and video (MP4, MOV, AVI, WMV, WebM) come back as media when the current model takes that kind; otherwise a note says so."#
             .to_string()
     }
 
@@ -308,21 +344,21 @@ A read returns at most `limit` lines (default 2000) and 256 KiB, cut at a line b
             "properties": {
                 "file_path": {
                     "type": "string",
-                    "description": "Path to the file (relative to workspace or absolute)"
+                    "description": "Path to the file (relative to the workspace, or absolute)"
                 },
                 "offset": {
                     "type": "integer",
-                    "description": "Starting line number (1-indexed, inclusive)",
+                    "description": "First line to return (default 1)",
                     "minimum": 1
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Maximum number of lines to read (default 2000). Output is also capped at 256 KiB; a bounded read returns truncated: true and next_offset",
+                    "description": "Most lines returned (default 2000)",
                     "minimum": 1
                 },
                 "encoding": {
                     "type": "string",
-                    "description": "Encoding for the content",
+                    "description": "base64 returns the bytes of any file up to 256 KiB, media and binary included",
                     "enum": ["utf8", "base64"]
                 }
             },
@@ -459,13 +495,81 @@ mod tests {
         assert_eq!(rest["truncated"], false);
         assert!(rest.get("next_offset").is_none());
 
-        // An explicit smaller limit is the caller's choice, not truncation.
+        // A smaller limit leaves lines too, and says where to go on.
         let some = tool
             .execute(json!({"file_path": "log.txt", "limit": 10}))
             .await
             .unwrap();
         assert_eq!(some["end_line"], 10);
-        assert_eq!(some["truncated"], false);
+        assert_eq!(some["truncated"], true);
+        assert_eq!(some["next_offset"], 11);
+    }
+
+    /// Reading on in a file that grows is not an error when nothing was
+    /// added yet; the answer says how long the file is.
+    #[tokio::test]
+    async fn an_offset_past_the_end_says_how_long_the_file_is() {
+        let temp_dir = TempDir::new().unwrap();
+        let tool = ReadTool::new().with_workspace(temp_dir.path());
+        fs::write(temp_dir.path().join("log.txt"), lines(120, 4))
+            .await
+            .unwrap();
+        let past = tool
+            .execute(json!({"file_path": "log.txt", "offset": 900}))
+            .await
+            .unwrap();
+        assert_eq!(past["content"], "");
+        assert_eq!(past["truncated"], false);
+        assert!(past.get("next_offset").is_none(), "{past}");
+        assert_eq!(past["note"], "no lines from 900; the file has 120");
+    }
+
+    /// One stray byte does not hide a text file: it is shown as U+FFFD and
+    /// a note says so, however long the file is.
+    #[tokio::test]
+    async fn text_with_bytes_that_are_not_utf8_is_read_as_text() {
+        let temp_dir = TempDir::new().unwrap();
+        let tool = ReadTool::new().with_workspace(temp_dir.path());
+        let mut body = b"caf\xE9,1\n".to_vec();
+        body.extend(lines(MAX_CONTENT_BYTES / 100, 100).into_bytes());
+        assert!(body.len() > MAX_CONTENT_BYTES);
+        fs::write(temp_dir.path().join("list.csv"), body)
+            .await
+            .unwrap();
+        let page = tool
+            .execute(json!({"file_path": "list.csv", "limit": 1}))
+            .await
+            .unwrap();
+        assert_eq!(page["content"], "1\tcaf\u{FFFD},1");
+        assert_eq!(page["encoding"], "utf8");
+        assert_eq!(page["next_offset"], 2);
+        assert!(page["note"].as_str().unwrap().contains("U+FFFD"), "{page}");
+    }
+
+    /// UTF-16 text with a byte-order mark is read as text, in either byte
+    /// order; other bytes that start the same way are binary.
+    #[tokio::test]
+    async fn utf16_text_is_read_as_text() {
+        let temp_dir = TempDir::new().unwrap();
+        let tool = ReadTool::new().with_workspace(temp_dir.path());
+        let file = temp_dir.path().join("u16.txt");
+        let units = || "\u{FEFF}héllo\r\n天气\r\n".encode_utf16();
+        for bytes in [
+            units().flat_map(u16::to_le_bytes).collect::<Vec<u8>>(),
+            units().flat_map(u16::to_be_bytes).collect(),
+        ] {
+            fs::write(&file, bytes).await.unwrap();
+            let page = tool.execute(json!({"file_path": "u16.txt"})).await.unwrap();
+            assert_eq!(page["content"], "1\théllo\n2\t天气");
+            assert!(page["note"].as_str().unwrap().contains("UTF-16"), "{page}");
+        }
+        fs::write(&file, b"\xFF\xFE\0\0a\0\0\0").await.unwrap();
+        let error = tool
+            .execute(json!({"file_path": "u16.txt"}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("binary file"), "{error}");
     }
 
     /// Text is capped at MAX_CONTENT_BYTES at a line boundary; following
@@ -582,45 +686,42 @@ mod tests {
         assert_eq!(floor_char_boundary("ab", 9), 2);
     }
 
+    /// A binary file is described, not sent as base64 nobody asked for;
+    /// asked for, it is sent up to the cap.
     #[tokio::test]
-    async fn large_binary_files_are_refused_small_ones_read() {
+    async fn binary_files_come_back_only_when_asked_for() {
         let temp_dir = TempDir::new().unwrap();
         let tool = ReadTool::new().with_workspace(temp_dir.path());
-        fs::write(
-            temp_dir.path().join("big.bin"),
-            vec![0xFFu8; MAX_CONTENT_BYTES + 1],
-        )
-        .await
-        .unwrap();
-        fs::write(
-            temp_dir.path().join("at_cap.bin"),
-            vec![0xFFu8; MAX_CONTENT_BYTES],
-        )
-        .await
-        .unwrap();
-        let at_cap = tool
-            .execute(json!({"file_path": "at_cap.bin"}))
-            .await
-            .unwrap();
-        assert_eq!(
-            at_cap["size_bytes"], MAX_CONTENT_BYTES,
-            "exactly the cap is allowed"
-        );
-        fs::write(temp_dir.path().join("small.bin"), vec![0xFFu8; 16])
-            .await
-            .unwrap();
+        for (name, size) in [
+            ("small.xlsx", 16),
+            ("at_cap.bin", MAX_CONTENT_BYTES),
+            ("big.bin", MAX_CONTENT_BYTES + 1),
+        ] {
+            let mut body = vec![0xFFu8; size];
+            body[1] = 0;
+            fs::write(temp_dir.path().join(name), body).await.unwrap();
+            let error = tool
+                .execute(json!({"file_path": name}))
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("is a binary file ("), "{error}");
+            assert!(error.contains(&format!("{size} bytes")), "{error}");
+            assert!(error.contains("`encoding: \"base64\"`"), "{error}");
 
-        let error = tool
-            .execute(json!({"file_path": "big.bin"}))
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("binary file"), "{error}");
-        assert!(error.to_string().contains("Bash"), "{error}");
-        let small = tool
-            .execute(json!({"file_path": "small.bin"}))
-            .await
-            .unwrap();
-        assert_eq!(small["encoding"], "base64");
+            let asked = tool
+                .execute(json!({"file_path": name, "encoding": "base64"}))
+                .await;
+            if size <= MAX_CONTENT_BYTES {
+                let asked = asked.unwrap();
+                assert_eq!(asked["encoding"], "base64");
+                assert_eq!(asked["size_bytes"], size);
+            } else {
+                let error = asked.unwrap_err().to_string();
+                assert!(error.contains("binary file"), "{error}");
+                assert!(error.contains("Bash"), "{error}");
+            }
+        }
     }
 
     #[tokio::test]

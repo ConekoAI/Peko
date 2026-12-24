@@ -229,6 +229,19 @@ impl CronRuntime for DaemonCronAdapter {
             .map_err(|e| anyhow::anyhow!("Failed to read run history: {e}"))
     }
 
+    async fn check_tool_params(
+        &self,
+        ctx: &peko_tools_core::ToolContext,
+        tool: &str,
+        params: serde_json::Value,
+    ) -> Result<(serde_json::Value, Option<String>)> {
+        self.principal_manager
+            .tooling()
+            .dispatcher()
+            .check_arguments(ctx, tool, params)
+            .await
+    }
+
     async fn owns_job_history(&self, principal_id: &PrincipalId, job_id: &str) -> Result<bool> {
         let Some(principal) =
             crate::daemon::cron_engine::resolve_principal(&self.principal_manager, principal_id)
@@ -414,7 +427,7 @@ mod tests {
                 .call(who, params.clone())
                 .await
                 .unwrap_or_else(|e| panic!("{params}: {e}"));
-            created["job_id"].as_str().unwrap().to_string()
+            created["id"].as_str().unwrap().to_string()
         }
     }
 
@@ -465,6 +478,166 @@ mod tests {
             .get_job(&id)
             .unwrap()
             .is_none());
+    }
+
+    /// A tool job's `params` are read as its tool will read them: one it
+    /// would refuse is refused now, with the tool's own reason.
+    #[tokio::test]
+    async fn a_tool_jobs_params_are_checked_when_it_is_made() {
+        let fx = Fixture::new().await;
+        let job = |tool: &str, params: Value| {
+            json!({ "action": "create", "label": "t", "interval_ms": 600_000,
+                    "tool": tool, "params": params })
+        };
+        for (params, says) in [
+            (
+                json!({ "command": "echo hi", "timeout_ms": 1000 }),
+                "'timeout_ms' is not a parameter here",
+            ),
+            (json!({}), "missing required 'command'"),
+        ] {
+            let error = fx
+                .call(&fx.alice, job("Bash", params))
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("Invalid arguments for Bash") && error.contains(says),
+                "{error}"
+            );
+        }
+        let list = fx.call(&fx.alice, json!({ "action": "list" })).await;
+        assert_eq!(list.unwrap()["count"], 0, "nothing was scheduled");
+
+        // What the tool would read as meant is kept that way.
+        fx.call(
+            &fx.alice,
+            job("Bash", json!({ "command": "echo hi", "timeout": "5" })),
+        )
+        .await
+        .unwrap();
+        let list = fx.call(&fx.alice, json!({ "action": "list" })).await;
+        assert_eq!(
+            list.unwrap()["jobs"][0]["params"],
+            json!({ "command": "echo hi", "timeout": 5 })
+        );
+        // A tool of an MCP server that is down may be back by then.
+        let created = fx
+            .call(&fx.alice, job("mcp__mail__send", json!({ "to": "a" })))
+            .await
+            .unwrap();
+        assert!(
+            created["note"]
+                .as_str()
+                .is_some_and(|note| note.contains("`mcp__mail__send` is not there now")),
+            "{created}"
+        );
+    }
+
+    /// What a tool needs for its action and its schema does not say, and a
+    /// tool there is none of, are refused when the job is made too.
+    #[tokio::test]
+    async fn a_call_that_can_never_run_is_not_scheduled() {
+        let fx = Fixture::new().await;
+        let manager = &fx.adapter.principal_manager;
+        let tooling = manager.tooling();
+        tooling
+            .services()
+            .set_channel_port(Arc::new(peko_channel::NoopChannelPort));
+        crate::principal::context::install_principal_tooling(
+            manager,
+            &fx.alice,
+            &tooling,
+            Arc::new(peko_observability::Observability::new("test")),
+        )
+        .await
+        .unwrap();
+        for (tool, params, says) in [
+            ("bash", json!({ "command": "true" }), "did you mean `Bash`?"),
+            ("channel_send", json!({}), "did you mean `ChannelSend`?"),
+            ("Shell", json!({}), "there is no tool `Shell`"),
+            (
+                "ChannelSend",
+                json!({ "to": "chan_a1b2c3d4" }),
+                "requires 'text'",
+            ),
+            (
+                "ChannelSend",
+                json!({ "to": "chan_a1b2c3d4", "react": "👍" }),
+                "needs 'parent'",
+            ),
+            (
+                "ChannelSend",
+                json!({ "to": "chan_a1b2c3d4", "text": "hi" }),
+                "needs `brief`",
+            ),
+            (
+                "ChannelSend",
+                json!({ "to": "owner", "text": "hi" }),
+                "needs `brief`",
+            ),
+            (
+                "ChannelSend",
+                json!({ "text": "hi" }),
+                "not in a conversation, so it needs 'to'",
+            ),
+            (
+                "Annotate",
+                json!({ "on": "msg_1", "channel": "dm_1" }),
+                "requires 'text'",
+            ),
+            ("Browser", json!({ "action": "open" }), "needs `url`"),
+            (
+                "Browser",
+                json!({ "action": "press", "tab": "t1" }),
+                "needs `key`",
+            ),
+            ("Computer", json!({ "action": "focus" }), "needs `window`"),
+            (
+                "Computer",
+                json!({ "action": "key", "window": 1 }),
+                "needs `keys`",
+            ),
+            ("Machines", json!({ "action": "use" }), "needs `machine`"),
+            ("Changes", json!({ "action": "undo" }), "needs `turn`"),
+            ("Secret", json!({ "action": "request" }), "needs `name`"),
+            (
+                "Page",
+                json!({ "action": "publish" }),
+                "missing field `path`",
+            ),
+            (
+                "ChannelRead",
+                json!({ "channel": "dm_1", "reply_to": "msg_1", "query": "a" }),
+                "needs 'watch'",
+            ),
+        ] {
+            let error = fx
+                .call(
+                    &fx.alice,
+                    json!({ "action": "create", "label": "t", "delay": "5m",
+                            "tool": tool, "params": params }),
+                )
+                .await
+                .expect_err(tool)
+                .to_string();
+            assert!(error.contains(says), "{tool}: {error}");
+        }
+
+        let key = |keys: &str| json!({ "action": "key", "window": 1, "keys": keys });
+        let send = |to: &str| json!({ "to": to, "text": "hi", "brief": "none" });
+        for (tool, params) in [
+            // Which keys there are is for the computer the call runs on.
+            ("Computer", key("cmd+q")),
+            ("Computer", key("alt+f4")),
+            ("Computer", key("win+l")),
+            ("ChannelSend", send("chan_a1b2c3d4")),
+            ("ChannelSend", send("owner")),
+        ] {
+            let job = json!({ "action": "create", "label": "t", "delay": "5m",
+                              "tool": tool, "params": params });
+            fx.call(&fx.alice, job).await.expect(tool);
+        }
     }
 
     /// Another principal cannot reach a job by id or label through any
@@ -641,7 +814,11 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(out["schedule"], "every 30m", "{out}");
+        assert_eq!(
+            out["schedule"],
+            serde_json::json!({"interval_ms": 1_800_000}),
+            "{out}"
+        );
         let keepalive = scheduler.get_job(KEEPALIVE_JOB_ID).unwrap().unwrap();
         assert_eq!(
             keepalive.schedule,

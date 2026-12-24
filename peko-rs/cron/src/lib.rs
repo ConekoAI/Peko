@@ -418,8 +418,8 @@ impl CronScheduler {
     /// Patch mutable job fields in place (2026-09-07, `Cron action update`).
     ///
     /// `enabled` flips the schedule gate; `wake_on_completion` toggles
-    /// result subscription on `SpawnTool` jobs (a no-op on `Send` jobs,
-    /// whose turn outcome already lands in the trunk session); `model`,
+    /// result subscription on `SpawnTool` jobs and cannot be turned on for
+    /// a `Send` job, whose turn runs in that session already; `model`,
     /// `when` and `message` change a `Send` job and are refused on a
     /// `SpawnTool` job, which runs no turn of its own. `schedule`
     /// replaces a recurring schedule and computes the next fire from it;
@@ -610,11 +610,16 @@ fn apply_patch(job: &mut CronJob, patch: &tools::JobPatch, now: DateTime<Utc>) -
         }
     }
     if let Some(wake) = patch.wake_on_completion {
-        if let CronJobAction::SpawnTool {
-            wake_on_completion, ..
-        } = &mut job.action
-        {
-            *wake_on_completion = Some(wake);
+        match &mut job.action {
+            CronJobAction::SpawnTool {
+                wake_on_completion, ..
+            } => *wake_on_completion = Some(wake),
+            // What a message job does anyway.
+            CronJobAction::Send { .. } if !wake => {}
+            CronJobAction::Send { .. } => anyhow::bail!(
+                "`wake_on_completion` applies to tool jobs only; job {job_id} runs a turn at \
+                 each fire"
+            ),
         }
     }
     Ok(())
@@ -1047,7 +1052,34 @@ mod tests {
         // 5-field expressions should be normalized to 7-field
         assert_eq!(normalize_cron_expr("0 0 * * *"), "0 0 0 * * * *");
         assert_eq!(normalize_cron_expr("*/5 * * * *"), "0 */5 * * * * *");
-        assert_eq!(normalize_cron_expr("30 9 * * 1"), "0 30 9 * * 1 *");
+
+        // Crontab weekdays: 0 and 7 are Sunday. The crate counts from
+        // Sunday = 1.
+        for (weekday, normalized) in [
+            ("0", "1"),
+            ("1", "2"),
+            ("6", "7"),
+            ("7", "1"),
+            ("1-5", "2,3,4,5,6"),
+            ("0-6", "1,2,3,4,5,6,7"),
+            ("5-7", "6,7,1"),
+            ("1-5/2", "2,4,6"),
+            ("2/2", "3,5,7"),
+            ("1,3,5", "2,4,6"),
+            ("sun,1", "sun,2"),
+            ("MON-FRI", "MON-FRI"),
+            ("*/2", "*/2"),
+            ("?", "?"),
+        ] {
+            let normal = normalize_cron_expr(&format!("30 9 * * {weekday}"));
+            assert_eq!(normal, format!("0 30 9 * * {normalized} *"), "{weekday}");
+            assert!(Schedule::from_str(&normal).is_ok(), "{normal}");
+        }
+        // A number that is no weekday is refused, not moved to another day.
+        for weekday in ["8", "1-9", "5-1", "1/0", "1-5/0", "mon-5", "1-", "-1"] {
+            let normal = normalize_cron_expr(&format!("30 9 * * {weekday}"));
+            assert!(Schedule::from_str(&normal).is_err(), "{weekday}: {normal}");
+        }
 
         // 7-field expressions should remain unchanged
         assert_eq!(

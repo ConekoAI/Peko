@@ -19,13 +19,13 @@
 //! Production installs a stable executor per principal. Its registry preserves
 //! Async action spawn receipts across turns. Invocation context carries the parent
 //! session, workspace, and principal name, and a live caller binding is retained
-//! for background execution. Lookup/list/cancel also search the global
-//! registries (subagent runs, calls detached on the foreground timeout),
-//! applying the principal ownership filter to every entry.
+//! for background execution. Lookup/list/cancel/wait reach only the
+//! principal's own tasks, and for a run that does not act for the owner only
+//! those started in its compartment.
 
 use super::dispatch::ToolDispatchContext;
 use super::executor::AsyncExecutor;
-use super::types::AsyncToolConfig;
+use super::types::{AsyncTaskStatus, AsyncToolConfig};
 use crate::tools::builtin::async_control::{
     AsyncRuntime, CancelResult as PortCancelResult, SharedAsyncRuntime, SpawnReceipt, SpawnRequest,
     TaskView, WaitResult,
@@ -34,6 +34,7 @@ use crate::tools::runtime::ToolingRuntime;
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use peko_subject::PrincipalId;
+use peko_tools_core::{ActingFor, Compartment};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -104,6 +105,19 @@ impl AsyncExecutorRuntime {
             })
             .unwrap_or_else(|| "unknown".to_string());
 
+        // Capture the live caller's binding before scheduling, so a task
+        // keeps its executor/config even if the foreground turn ends.
+        let execution = core
+            .execution_binding(&self.principal_id, &session_key)
+            .unwrap_or(core);
+        if let Some(refusal) = execution
+            .dispatcher()
+            .unknown_tool(&self.principal_id, &request.tool_name)
+            .await
+        {
+            anyhow::bail!(refusal);
+        }
+
         let config = AsyncToolConfig {
             // Background tasks run uncapped unless the caller set a limit.
             timeout_secs: request.timeout_secs,
@@ -113,6 +127,7 @@ impl AsyncExecutorRuntime {
             // Ownership stamping (P1-4): the task belongs to the spawning
             // principal so other principals' Async* surfaces can't see it.
             principal_id: self.principal_id.clone(),
+            compartment: caller.map_or(Compartment::Detached, |c| c.acting_for().compartment),
             ..Default::default()
         };
 
@@ -130,12 +145,6 @@ impl AsyncExecutorRuntime {
             context.acting_for = caller.acting_for.clone();
             context.spawned_by = caller.call_id.clone();
         }
-        // Capture the live caller's binding before scheduling, so a task
-        // keeps its executor/config even if the foreground turn ends.
-        let execution = core
-            .execution_binding(&self.principal_id, &session_key)
-            .unwrap_or(core);
-
         // F38: `dispatch_tool` internally calls
         // `dispatch_tool_with_signal(core, ctx, config, None)`. No
         // cancel token for natural agent spawns — the spawned task
@@ -150,13 +159,13 @@ impl AsyncExecutorRuntime {
     }
 
     /// Project an `AsyncTaskEntry` into the canonical `TaskView` shape
-    /// the port exposes. Done here (root side) because the per-task
-    /// `metadata` field is framework-internal — peko-tools-builtin does
-    /// not know about `SubagentMetadata` etc.
+    /// the port exposes.
     fn project_taskview(entry: &super::registry::AsyncTaskEntry) -> TaskView {
-        let metadata_type = match &entry.metadata {
-            super::registry::TaskMetadata::None => "none",
-            super::registry::TaskMetadata::Subagent(_) => "subagent",
+        let error = match &entry.status {
+            AsyncTaskStatus::Failed { error } | AsyncTaskStatus::TimedOut { error } => {
+                Some(error.clone())
+            }
+            _ => None,
         };
         TaskView::new(
             entry.task_id.clone(),
@@ -167,13 +176,9 @@ impl AsyncExecutorRuntime {
             entry.completed_at,
             entry.result.clone(),
             entry.config.label.clone(),
-            metadata_type.to_string(),
         )
-        .with_partial_output(if entry.status.is_terminal() {
-            None
-        } else {
-            entry.partial_output(super::registry::PARTIAL_OUTPUT_PREVIEW_BYTES)
-        })
+        .with_error(error)
+        .with_partial_output(entry.partial_output())
     }
 
     /// Per-principal isolation (P1-4): an entry is visible to this
@@ -184,12 +189,18 @@ impl AsyncExecutorRuntime {
     /// the cross-registry fallback no longer leaks other principals'
     /// tasks into `Async action list`/`Async action status`/`Async action stop`.
     ///
+    /// Within the principal, `caller` reaches a task as it reaches a
+    /// session (ADR-078): an owner run every one, any other run those
+    /// started in its own compartment, an unattributed run none.
+    ///
     /// The dispatcher registers every foreground call as a routing task
     /// (`deliver_completion: false`) so it can detach on timeout; such a
     /// task becomes background work — and visible — only once it detaches
     /// (which turns delivery on before the receipt is returned).
-    fn is_visible(&self, entry: &super::registry::AsyncTaskEntry) -> bool {
-        entry.config.principal_id == self.principal_id && entry.config.deliver_completion
+    fn is_visible(&self, entry: &super::registry::AsyncTaskEntry, caller: &ActingFor) -> bool {
+        entry.config.principal_id == self.principal_id
+            && entry.config.deliver_completion
+            && caller.may_reach(&entry.config.compartment)
     }
 }
 
@@ -207,16 +218,21 @@ impl AsyncRuntime for AsyncExecutorRuntime {
         self.spawn_inner(request, Some(ctx)).await
     }
 
-    async fn lookup(&self, task_id: &str) -> Option<TaskView> {
-        // Another principal's task is indistinguishable from a missing one.
+    async fn lookup(&self, task_id: &str, caller: &ActingFor) -> Option<TaskView> {
+        // A task out of the caller's reach is indistinguishable from a missing one.
         let registry = self.executor.registry();
         let reg = registry.read().await;
         reg.get(&task_id.to_string())
-            .filter(|entry| self.is_visible(entry))
+            .filter(|entry| self.is_visible(entry, caller))
             .map(Self::project_taskview)
     }
 
-    async fn list(&self, status_filter: Option<&str>, tool_filter: Option<&str>) -> Vec<TaskView> {
+    async fn list(
+        &self,
+        status_filter: Option<&str>,
+        tool_filter: Option<&str>,
+        caller: &ActingFor,
+    ) -> Vec<TaskView> {
         // The principal's registry holds all of its background work (Async
         // spawn, background Bash, detached calls, subagent runs, cron
         // jobs); ownership is still checked on every entry.
@@ -224,7 +240,7 @@ impl AsyncRuntime for AsyncExecutorRuntime {
         let reg = registry.read().await;
         reg.list_tasks(None)
             .into_iter()
-            .filter(|entry| self.is_visible(entry))
+            .filter(|entry| self.is_visible(entry, caller))
             .map(|entry| Self::project_taskview(&entry))
             .filter(|t| {
                 status_filter.map_or(true, |f| t.status == f)
@@ -233,11 +249,11 @@ impl AsyncRuntime for AsyncExecutorRuntime {
             .collect()
     }
 
-    async fn cancel(&self, task_id: &str) -> PortCancelResult {
+    async fn cancel(&self, task_id: &str, caller: &ActingFor) -> PortCancelResult {
         let registry = self.executor.registry();
         let mut reg = registry.write().await;
         if let Some(entry) = reg.get(&task_id.to_string()) {
-            if !self.is_visible(entry) {
+            if !self.is_visible(entry, caller) {
                 return PortCancelResult::NotFound;
             }
         }
@@ -252,14 +268,19 @@ impl AsyncRuntime for AsyncExecutorRuntime {
         }
     }
 
-    async fn wait_for_completion(&self, task_id: &str, timeout: Duration) -> Result<WaitResult> {
+    async fn wait_for_completion(
+        &self,
+        task_id: &str,
+        timeout: Duration,
+        caller: &ActingFor,
+    ) -> Result<WaitResult> {
         let task_id_string = task_id.to_string();
-        // Ownership pre-check (P1-4): waiting on another principal's task
-        // would leak its result into `Async action output`; invisible
-        // tasks behave as not-found.
+        // Waiting on a task out of the caller's reach would leak its
+        // result into `Async action output`; it behaves as not-found.
         let visible = {
             let reg = self.executor.registry().read().await;
-            reg.get(&task_id_string).map(|entry| self.is_visible(entry))
+            reg.get(&task_id_string)
+                .map(|entry| self.is_visible(entry, caller))
         };
         if visible == Some(false) {
             return Err(anyhow!("Task {task_id} not found"));
@@ -335,7 +356,7 @@ mod tests {
         ));
         let receipt = runtime
             .spawn(crate::tools::builtin::async_control::SpawnRequest {
-                tool_name: "whatever".to_string(),
+                tool_name: "Read".to_string(),
                 params: serde_json::json!({}),
                 label: None,
                 wake_on_completion: false,
@@ -354,7 +375,7 @@ mod tests {
 
         let receipt = runtime
             .spawn(crate::tools::builtin::async_control::SpawnRequest {
-                tool_name: "whatever".to_string(),
+                tool_name: "Read".to_string(),
                 params: serde_json::json!({}),
                 label: None,
                 wake_on_completion: false,
@@ -373,6 +394,76 @@ mod tests {
         assert_eq!(limit, Some(Some(30)));
     }
 
+    /// Within one principal, a task is reached by owner runs and by runs of
+    /// the compartment it was started in. One nothing placed is the owner's
+    /// alone, and an unattributed run reaches none, not even its own.
+    #[tokio::test]
+    async fn a_run_reaches_the_tasks_of_its_compartment() {
+        let conversation = |channel: &str| Compartment::Conversation {
+            channel: channel.into(),
+        };
+        let principal = PrincipalId("prin_a".to_string());
+        let executor = Arc::new(AsyncExecutor::new(standalone_inbox_registry()));
+        for (id, compartment) in [
+            ("t:x", Some(conversation("dm_x"))),
+            ("t:internal", Some(Compartment::Internal)),
+            ("t:unplaced", None),
+        ] {
+            let mut config = AsyncToolConfig {
+                principal_id: principal.clone(),
+                ..Default::default()
+            };
+            if let Some(compartment) = compartment {
+                config.compartment = compartment;
+            }
+            executor.registry().write().await.register(
+                super::super::registry::AsyncTaskEntry::new(
+                    id.to_string(),
+                    "t".to_string(),
+                    serde_json::json!({}),
+                    "session".to_string(),
+                    config,
+                ),
+            );
+        }
+        let core = crate::tools::runtime::ToolingRuntime::standalone();
+        let runtime =
+            AsyncExecutorRuntime::new(executor, Arc::downgrade(&core), None, principal.clone());
+
+        let visitor = |compartment: Compartment| ActingFor {
+            compartment,
+            ..ActingFor::unattributed()
+        };
+        for (caller, reached) in [
+            (visitor(conversation("dm_x")), vec!["t:x"]),
+            (visitor(conversation("dm_y")), vec![]),
+            (ActingFor::unattributed(), vec![]),
+            (
+                ActingFor::runtime(),
+                vec!["t:x", "t:internal", "t:unplaced"],
+            ),
+        ] {
+            let listed = runtime.list(None, None, &caller).await;
+            assert_eq!(listed.len(), reached.len(), "{caller:?}: {listed:?}");
+            for id in ["t:x", "t:internal", "t:unplaced"] {
+                let reaches = reached.contains(&id);
+                assert_eq!(listed.iter().any(|t| t.task_id == id), reaches);
+                assert_eq!(runtime.lookup(id, &caller).await.is_some(), reaches);
+                let waited = runtime
+                    .wait_for_completion(id, Duration::from_millis(1), &caller)
+                    .await;
+                assert_eq!(waited.is_ok(), reaches, "{caller:?} {id}");
+                // The owner comes last, so no one else has ended them.
+                let stopped = runtime.cancel(id, &caller).await;
+                assert_eq!(
+                    matches!(stopped, PortCancelResult::NotFound),
+                    !reaches,
+                    "{caller:?} {id}: {stopped:?}"
+                );
+            }
+        }
+    }
+
     /// P1-4 defense in depth: even over one shared registry, a task
     /// stamped with principal A is invisible to principal B's runtime
     /// across lookup / list / cancel / wait, and visible to A's. A
@@ -380,6 +471,7 @@ mod tests {
     /// neither: unattributed work must never leak across principals.
     #[tokio::test]
     async fn cross_principal_tasks_are_invisible() {
+        let owner = ActingFor::runtime();
         let registry: super::super::registry::SharedAsyncTaskRegistry = Arc::default();
         {
             let mut reg = registry.write().await;
@@ -418,16 +510,16 @@ mod tests {
         let runtime_b = make_runtime_for("prin_b");
 
         assert!(
-            runtime_a.lookup("tool:a-task").await.is_some(),
+            runtime_a.lookup("tool:a-task", &owner).await.is_some(),
             "owner must see its own task"
         );
         assert!(
-            runtime_b.lookup("tool:a-task").await.is_none(),
+            runtime_b.lookup("tool:a-task", &owner).await.is_none(),
             "other principal must NOT see the task"
         );
         assert!(
             runtime_b
-                .list(None, None)
+                .list(None, None, &owner)
                 .await
                 .iter()
                 .all(|t| t.task_id != "tool:a-task"),
@@ -435,28 +527,28 @@ mod tests {
         );
         assert!(
             matches!(
-                runtime_b.cancel("tool:a-task").await,
+                runtime_b.cancel("tool:a-task", &owner).await,
                 PortCancelResult::NotFound
             ),
             "other principal's Async action stop must report NotFound"
         );
         assert!(
             runtime_b
-                .wait_for_completion("tool:a-task", Duration::from_millis(50))
+                .wait_for_completion("tool:a-task", Duration::from_millis(50), &owner)
                 .await
                 .is_err(),
             "other principal's blocking wait must error as not-found"
         );
 
         for runtime in [&runtime_a, &runtime_b] {
-            assert!(runtime.lookup("tool:system-task").await.is_none());
+            assert!(runtime.lookup("tool:system-task", &owner).await.is_none());
             assert!(runtime
-                .list(None, None)
+                .list(None, None, &owner)
                 .await
                 .iter()
                 .all(|t| t.task_id != "tool:system-task"));
             assert!(matches!(
-                runtime.cancel("tool:system-task").await,
+                runtime.cancel("tool:system-task", &owner).await,
                 PortCancelResult::NotFound
             ));
         }

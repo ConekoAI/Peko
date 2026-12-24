@@ -63,6 +63,35 @@ pub trait Tool: Send + Sync {
         true
     }
 
+    /// Rewrite a call before anything looks at it: another accepted
+    /// spelling of a field becomes the field. The dispatcher asks first, so
+    /// the floor, the access check, the owner's approval card and the
+    /// ledger all see the fields the tool reads. It goes by the arguments
+    /// alone: it changes nothing and asks no one. `None` leaves the call as
+    /// it is. An error refuses a call the floor would have let through.
+    async fn resolve_call(
+        &self,
+        params: &serde_json::Value,
+        ctx: &ToolContext,
+    ) -> anyhow::Result<Option<serde_json::Value>> {
+        let _ = (params, ctx);
+        Ok(None)
+    }
+
+    /// Replace each name in a call by the address it stands for. This may
+    /// ask PekoHub and remember who it found, so the dispatcher calls it
+    /// only once the floor and the owner's rules have let the call
+    /// through, and before anyone is asked to approve it. `None` leaves the
+    /// call as it is; an error refuses it.
+    async fn look_up_names(
+        &self,
+        params: &serde_json::Value,
+        ctx: &ToolContext,
+    ) -> anyhow::Result<Option<serde_json::Value>> {
+        let _ = (params, ctx);
+        Ok(None)
+    }
+
     /// Execute the tool with parameters.
     ///
     /// ⚠️ **TEST-ONLY IN PRODUCTION CONTEXTS**
@@ -122,7 +151,9 @@ pub trait Tool: Send + Sync {
     /// 4. Watcher observes the flip; in parallel:
     ///    a. The tool's `execute` task observes `is_aborted()` and returns.
     ///    b. `on_interrupt` runs cleanup and returns the notice.
-    /// 5. Framework emits the notice text on the next turn (cancel wins).
+    /// 5. When `execute` returned `Ok`, the call finished: the framework keeps
+    ///    its result, with a line saying the run was stopped. Otherwise, or when
+    ///    the notice reports effects of its own, the notice text takes its place.
     /// ```
     ///
     /// Cleanup in `on_interrupt` therefore runs *concurrently* with the
@@ -172,12 +203,8 @@ pub trait Tool: Send + Sync {
         let result = self.execute(params).await;
         let elapsed = start_time.elapsed();
 
-        // Check abort after completion
-        if ctx.is_aborted() {
-            return Err(ToolError::Aborted.into());
-        }
-
-        // Check timeout after completion
+        // Check timeout after completion. An abort that arrived meanwhile does
+        // not undo what the tool did, so its result stands.
         ctx.check_timeout(start_time)?;
 
         // Report completion

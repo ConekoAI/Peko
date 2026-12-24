@@ -62,7 +62,7 @@
 //! agents/skills handlers (ADR-050).
 
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -77,6 +77,7 @@ use peko_tools_core::{Tool, ToolContext, ToolError};
 use crate::ipc::run_tokens::RunTokenRegistry;
 use crate::principal::manager::PrincipalManager;
 use crate::principal::Principal;
+use crate::tools::builtin::paths::is_name_on_disk;
 
 /// Synthetic tool name surfaced to the LLM. Single source of truth so
 /// registration sites (daemon) and tests don't drift. Also read by the
@@ -131,22 +132,15 @@ impl WorkflowTool {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                anyhow!(
-                    "Workflow requires a calling-peko context \
-                     (ToolContext.principal_name is unset); refusing to spawn an \
-                     unattributed process"
-                )
-            })?;
-        let manager = self.principals.upgrade().ok_or_else(|| {
-            anyhow!(
-                "Workflow is not wired to a PrincipalManager on this runtime; \
-                 the tool is only available in daemon mode"
-            )
-        })?;
-        manager.get_by_name(name).await.ok_or_else(|| {
-            anyhow!("Workflow: unknown peko '{name}'; refusing an unattributed spawn")
-        })
+            .ok_or_else(|| anyhow!("Workflow runs only for a peko; this call names none"))?;
+        let manager = self
+            .principals
+            .upgrade()
+            .ok_or_else(|| anyhow!("Workflow is not available: the engine is stopping"))?;
+        manager
+            .get_by_name(name)
+            .await
+            .ok_or_else(|| anyhow!("Workflow: there is no peko '{name}'"))
     }
 }
 
@@ -163,19 +157,11 @@ impl Tool for WorkflowTool {
     }
 
     fn description(&self) -> String {
-        "Run an agent-authored Python workflow from this principal's \
-         `workflows/` directory as a subprocess. `path` is relative to \
-         `workflows/` (e.g. \"triage.py\"); `args` are passed to the script; \
-         `timeout_ms` optionally limits the run (no limit by default). A run \
-         still going after 10 minutes returns a receipt and continues in the \
-         background; its result is delivered to your session. The workflow \
-         process runs with PEKO_* identity env injected and can call back \
-         into the runtime (ModelCall, Glob, …) via the peko_workflow SDK; \
-         every callback is attributed to this principal. Returns exit \
-         code plus bounded stdout/stderr \
-         tails. Use when: a saved procedure (loop, poll, batch) should run \
-         as code instead of a turn-by-turn agent loop. Don't use when: the \
-         task is one tool call — call the tool directly."
+        "Run a Python script from your `workflows/` folder, with your workspace as its working \
+         directory. It can call your tools: `from peko_workflow import tools; \
+         tools.call(\"ModelCall\", prompt=\"…\")` (on Windows this raises an error: not possible \
+         there yet). Returns the exit code and the last 16 KiB each of stdout and stderr. A long \
+         call may move to the background (see Async)."
             .to_string()
     }
 
@@ -185,19 +171,19 @@ impl Tool for WorkflowTool {
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Workflow file relative to the principal's `workflows/` directory (e.g. \"triage.py\"). Must be a `.py` file inside that directory."
+                    "description": "A `.py` file in `workflows/`, e.g. `triage.py`."
                 },
                 "args": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Optional argv passed to the script."
+                    "description": "Arguments for the script."
                 },
                 "timeout_ms": {
                     "type": "integer",
-                    "description": "Optional run timeout in milliseconds; omit (or 0) for no limit. On timeout the script and every process it started are killed."
+                    "description": "Limit in ms (default none); at the limit the script and what it started are killed."
                 },
                 "input": {
-                    "description": "Optional value written to the script's stdin (an object as JSON, a string as is). Try a hook's workflow on a sample payload with it."
+                    "description": "Written to the script's stdin (an object as JSON), e.g. a sample payload for a hook's workflow."
                 }
             },
             "required": ["path"],
@@ -271,9 +257,9 @@ impl Tool for WorkflowTool {
             .unwrap_or(0);
         if caller_depth >= MAX_WORKFLOW_DEPTH {
             bail!(
-                "Workflow refused: nesting depth {caller_depth} reaches the \
-                 maximum of {MAX_WORKFLOW_DEPTH} — a workflow may not spawn \
-                 itself (ADR-061 D8)"
+                "Workflow refused: this script already runs at nesting depth \
+                 {caller_depth}, the most there is, so it cannot start another \
+                 workflow"
             );
         }
 
@@ -463,13 +449,11 @@ impl Drop for RevokeOnDrop<'_> {
 }
 
 /// Resolve `rel` to a canonical path inside `<workspace>/workflows/`,
-/// refusing rooted or drive-prefixed paths, `..` traversal, symlink escapes, missing
-/// files, and non-`.py` targets.
+/// refusing whatever ends up outside it (another folder, `..`, a symlink),
+/// missing files, and non-`.py` targets. `rel` may leave out `.py`, start
+/// with `workflows/` as the prompt's catalog prints it, or be absolute; the
+/// file's name must be spelled as it is on disk.
 pub(crate) fn resolve_workflow_path(workspace: &Path, rel: &str) -> anyhow::Result<PathBuf> {
-    let path = Path::new(rel);
-    if path.has_root() || matches!(path.components().next(), Some(Component::Prefix(_))) {
-        bail!("Workflow: `path` must be relative to the workspace workflows/ directory, got non-relative '{rel}'");
-    }
     let root = workspace.join("workflows");
     let canonical_root = root.canonicalize().map_err(|_| {
         anyhow!(
@@ -477,17 +461,40 @@ pub(crate) fn resolve_workflow_path(workspace: &Path, rel: &str) -> anyhow::Resu
             root.display()
         )
     })?;
-    let candidate = root.join(rel);
+    let mut path = PathBuf::from(rel);
+    if path.extension().is_none() {
+        path.set_extension("py");
+    }
+    // Joining an absolute path gives that path; the check below keeps it
+    // inside the folder.
+    let mut candidate = root.join(&path);
+    if !is_name_on_disk(&candidate) {
+        if let Ok(inner) = path.strip_prefix("workflows") {
+            candidate = root.join(inner);
+        }
+    }
     // canonicalize resolves symlinks, so a symlink pointing outside the
     // root fails the starts_with check below.
-    let canonical = candidate.canonicalize().map_err(|_| {
+    let found = is_name_on_disk(&candidate)
+        .then(|| candidate.canonicalize().ok())
+        .flatten();
+    let canonical = found.ok_or_else(|| {
+        let names: Vec<String> = workflows_dir_fingerprint(&root)
+            .into_iter()
+            .flatten()
+            .map(|(name, ..)| name)
+            .collect();
         anyhow!(
-            "Workflow: '{rel}' not found under {}",
-            canonical_root.display()
+            "Workflow: '{rel}' not found. In workflows/: {}",
+            if names.is_empty() {
+                "nothing yet".to_string()
+            } else {
+                names.join(", ")
+            }
         )
     })?;
     if !canonical.starts_with(&canonical_root) {
-        bail!("Workflow: '{rel}' escapes the workflows/ directory — refused");
+        bail!("Workflow: '{rel}' escapes the workflows/ directory; only scripts in it can run");
     }
     if !canonical.is_file() {
         bail!("Workflow: '{rel}' is not a file");
@@ -1064,17 +1071,68 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     #[serial_test::serial]
-    async fn path_guard_refuses_absolute_path() {
+    async fn path_guard_refuses_absolute_path_outside_the_folder() {
         let fx = fixture("guard").await;
-        let err = fx
-            .tool
-            .execute_with_context(
-                json!({"path": fx.workspace.join("outside.py")}),
-                &ctx_for("guard", None),
-            )
-            .await
-            .expect_err("absolute path must be refused");
-        assert!(format!("{err:#}").contains("relative"), "got: {err:#}");
+        let outside = fx.workspace.join("outside.py");
+        std::fs::write(&outside, "print('no')").expect("write outside");
+        for path in [outside.clone(), outside.with_extension("")] {
+            let err = fx
+                .tool
+                .execute_with_context(json!({ "path": path }), &ctx_for("guard", None))
+                .await
+                .expect_err("a path outside the folder must be refused");
+            assert!(format!("{err:#}").contains("escapes"), "got: {err:#}");
+        }
+    }
+
+    /// The catalog prints `(workflows/triage.py)`; that, the bare name and
+    /// the absolute path are the same script. A file really at that path
+    /// under the folder comes first.
+    #[test]
+    fn a_workflow_is_found_however_its_path_is_written() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let dir = temp.path().join("workflows");
+        std::fs::create_dir(&dir).expect("mkdir");
+        std::fs::write(dir.join("triage.py"), "").expect("write");
+        std::fs::write(dir.join("notes.txt"), "").expect("write");
+        let found = |path: &str| resolve_workflow_path(temp.path(), path);
+        let script = dir.join("triage.py").canonicalize().expect("canonicalize");
+        let absolute = dir.join("triage.py").to_string_lossy().into_owned();
+        for path in [
+            "triage.py",
+            "triage",
+            "workflows/triage.py",
+            "workflows/triage",
+            absolute.as_str(),
+        ] {
+            assert_eq!(found(path).expect(path), script, "{path}");
+        }
+        let err = found("workflows/triag.py").unwrap_err().to_string();
+        assert_eq!(
+            err,
+            "Workflow: 'workflows/triag.py' not found. In workflows/: triage.py"
+        );
+        assert!(found("workflows/../../x.py").is_err());
+        // Another spelling a disk may open the same file under is not it.
+        std::fs::write(dir.join("caf\u{e9}.py"), "").expect("write");
+        assert!(found("caf\u{e9}").is_ok());
+        for path in [
+            "Triage",
+            "TRIAGE.PY",
+            "workflows/Triage.py",
+            "triage.py.",
+            "triage.py ",
+            "triage.py::$DATA",
+            "cafe\u{301}",
+        ] {
+            let err = found(path).unwrap_err().to_string();
+            assert!(err.contains("not found"), "{path}: {err}");
+        }
+
+        std::fs::create_dir(dir.join("workflows")).expect("mkdir");
+        std::fs::write(dir.join("workflows/triage.py"), "").expect("write");
+        let nested = dir.join("workflows/triage.py").canonicalize().unwrap();
+        assert_eq!(found("workflows/triage.py").unwrap(), nested);
     }
 
     #[cfg(windows)]
@@ -1088,7 +1146,7 @@ mod tests {
                 .execute_with_context(json!({"path": path}), &ctx_for("guard", None))
                 .await
                 .expect_err("rooted and drive-relative paths must be refused");
-            assert!(format!("{err:#}").contains("relative"), "got: {err:#}");
+            assert!(format!("{err:#}").contains("not found"), "got: {err:#}");
         }
     }
 

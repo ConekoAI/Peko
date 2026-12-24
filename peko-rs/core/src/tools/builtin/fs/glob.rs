@@ -4,11 +4,10 @@
 
 use anyhow::Result;
 use async_trait::async_trait;
-use glob::Pattern as GlobPattern;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use peko_tools_core::Tool;
+use peko_tools_core::{Tool, ToolContext};
 
 /// Glob tool arguments
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,10 +30,10 @@ pub struct GlobArgs {
     /// Limit number of results (default: 1000)
     #[serde(default = "default_limit")]
     pub limit: usize,
-    /// Set by the dispatcher on a visitor's search (ADR-113): the only
-    /// paths the walk may enter. Never from the model.
-    #[serde(default, rename = "__visitor_scope", skip_serializing)]
-    pub visitor_scope: Option<Vec<std::path::PathBuf>>,
+    /// Set by the dispatcher on a search that may see only part of what is
+    /// there (see [`super::walk`]). Never from the model.
+    #[serde(default, rename = "__search_scope", skip_serializing)]
+    pub scope: Option<super::Scope>,
 }
 
 fn default_limit() -> usize {
@@ -82,67 +81,37 @@ impl GlobTool {
         }
     }
 
-    /// Execute glob pattern matching
-    async fn glob(
-        &self,
-        pattern: &str,
-        path: Option<&str>,
-        include_hidden: bool,
-        include_ignored: bool,
-        include_dirs: bool,
-        limit: usize,
-        scope: Option<Vec<PathBuf>>,
-    ) -> Result<serde_json::Value> {
-        let base_dir = self.resolve_directory(path);
-
-        // A pattern with `**` searches recursively from the directory before
-        // its first `**`, matching the rest against each entry's path below
-        // that directory (`**/tests/*.py` matches `a/tests/x.py`). Without
-        // `**`, the last segment matches names in one directory.
-        let (search_root, match_pattern, recursive) = match pattern.find("**") {
-            Some(index) => {
-                let prefix = pattern[..index].trim_end_matches(['/', '\\']);
-                let root = if prefix.is_empty() {
-                    base_dir.clone()
-                } else {
-                    base_dir.join(prefix)
-                };
-                (root, pattern[index..].to_string(), true)
-            }
-            None => {
-                let pattern_path = PathBuf::from(pattern);
-                let parent = pattern_path
-                    .parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .map_or_else(|| PathBuf::from("."), std::path::Path::to_path_buf);
-                let file_name = pattern_path
-                    .file_name()
-                    .map_or_else(|| "*".to_string(), |s| s.to_string_lossy().to_string());
-                (base_dir.join(parent), file_name, false)
-            }
-        };
-        let matcher = GlobPattern::new(&match_pattern)
-            .map_err(|e| anyhow::anyhow!("Invalid glob pattern '{pattern}': {e}"))?;
-        let options = glob::MatchOptions {
-            case_sensitive: true,
-            require_literal_separator: true,
-            require_literal_leading_dot: false,
-        };
-
-        // Ensure search root exists
-        if !search_root.exists() {
-            return Err(anyhow::anyhow!(
-                "Search directory does not exist: {}",
-                search_root.display()
-            ));
+    /// Execute glob pattern matching. Entries are named from `workspace`.
+    async fn glob(&self, args: GlobArgs, workspace: Option<&Path>) -> Result<serde_json::Value> {
+        let base_dir = self.resolve_directory(args.path.as_deref());
+        if !base_dir.exists() {
+            anyhow::bail!("`path` {} does not exist", base_dir.display());
         }
+        let search_root = start(&base_dir, &args.pattern);
+        let (_, rest) = split_pattern(&args.pattern);
+        let matcher =
+            super::glob_matcher(&super::escape_names(&search_root, rest)).map_err(|e| {
+                anyhow::anyhow!("Invalid glob pattern '{}': {}", args.pattern, e.kind())
+            })?;
+        let shown_root = super::shown_path(&search_root, workspace);
+        if !search_root.exists() {
+            return Ok(serde_json::json!({
+                "entries": [],
+                "total_matched": 0,
+                "returned": 0,
+                "truncated": false,
+                "note": format!("`{}` does not exist", super::slashed(&shown_root)),
+            }));
+        }
+        // Without `**` a match is exactly as deep as the pattern.
+        let depth = (!rest.contains("**")).then(|| rest.split(std::path::is_separator).count());
 
         let found = super::walk(
             search_root.clone(),
-            if recursive { None } else { Some(1) },
-            include_hidden,
-            include_ignored,
-            scope,
+            depth,
+            args.include_hidden,
+            args.include_ignored,
+            args.scope,
         )
         .await?;
 
@@ -150,66 +119,64 @@ impl GlobTool {
         let mut matched = 0usize;
         for found in found {
             let is_dir = found.metadata.is_dir();
-            // Patterns match below the search root; results name paths
-            // from the base directory, so they can be passed to Read as-is.
-            let below_root = found
-                .path
-                .strip_prefix(&search_root)
-                .unwrap_or(&found.path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            let relative_path = found
-                .path
-                .strip_prefix(&base_dir)
-                .unwrap_or(&found.path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            let relative_path = relative_path
-                .strip_prefix("./")
-                .unwrap_or(&relative_path)
-                .to_string();
-            let name = found
-                .path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            let hit = if recursive {
-                matcher.matches_with(&below_root, options)
-            } else {
-                matcher.matches(&name)
-            };
+            let below_root = found.path.strip_prefix(&search_root).unwrap_or(&found.path);
             // A directory counts as a match only when directories are
             // returned, so `total_matched` / `truncated` describe the
             // entries the caller can actually get.
-            if !hit || (is_dir && !include_dirs) {
+            if (is_dir && !args.include_dirs) || !matcher.is_match(below_root) {
                 continue;
             }
             matched += 1;
-            if entries.len() < limit {
-                entries.push(serde_json::json!({
-                    "name": name,
-                    "path": relative_path,
-                    "type": if is_dir { "dir" } else { "file" },
+            if entries.len() < args.limit {
+                let mut entry = serde_json::json!({
+                    "path": super::slashed(&shown_root.join(below_root)),
                     "size_bytes": if is_dir { None } else { Some(found.metadata.len()) },
                     "modified_at": found.metadata.modified()
                         .ok()
                         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                         .map(|d| chrono::DateTime::from_timestamp(d.as_secs() as i64, 0))
                         .map(|dt| dt.map(|d| d.to_rfc3339()).unwrap_or_default()),
-                }));
+                });
+                if args.include_dirs {
+                    entry["type"] = if is_dir { "dir" } else { "file" }.into();
+                }
+                entries.push(entry);
             }
         }
 
-        let truncated = matched > limit;
+        let truncated = matched > args.limit;
 
         Ok(serde_json::json!({
-            "pattern": pattern,
-            "path": search_root.display().to_string(),
             "entries": entries,
             "total_matched": matched,
             "returned": entries.len(),
             "truncated": truncated,
         }))
+    }
+}
+
+/// Where a search for `pattern` in `base` starts: the folder the pattern
+/// names outright.
+pub(crate) fn start(base: &Path, pattern: &str) -> PathBuf {
+    match split_pattern(pattern) {
+        ("", _) => base.to_path_buf(),
+        (folder, _) => base.join(folder),
+    }
+}
+
+/// Split a pattern into the folder it names outright and the part to match
+/// below that folder: `skills/*/SKILL.md` is `skills/` and `*/SKILL.md`.
+/// The last segment is always matched, wildcard or not. A segment with
+/// braces is never part of the folder, so a `..` inside them climbs nowhere.
+fn split_pattern(pattern: &str) -> (&str, &str) {
+    let pattern = pattern.trim_end_matches(std::path::is_separator);
+    let wildcard = pattern.find(['*', '?', '[', '{']).unwrap_or(pattern.len());
+    let split = pattern[..wildcard]
+        .rfind(std::path::is_separator)
+        .map_or(0, |i| i + 1);
+    match pattern.split_at(split) {
+        (folder, "" | ".") => (folder, "*"),
+        parts => parts,
     }
 }
 
@@ -226,13 +193,11 @@ impl Tool for GlobTool {
     }
 
     fn description(&self) -> String {
-        r#"Find files (and optionally directories) by glob pattern. Use Grep to search contents and Read to read files.
+        r#"Find files by glob pattern.
 
-Patterns: `*` and `?` match within one path segment; `**` matches any number of directories. Without `**`, the pattern lists one directory: `*.toml` (the workspace root), `src/*.rs`. With `**`, the search is recursive from the directory before the first `**`, and the rest matches each path below it: `**/*.rs`, `src/**/*.rs`, `**/tests/*.py`.
+`*` and `?` match within one path segment, `{a,b}` either alternative, `**` any number of folders: `*.toml` (that folder only), `skills/*/SKILL.md`, `src/**/*.{ts,tsx}`. Like ripgrep, the search skips hidden names and anything `.gitignore` / `.ignore` files exclude.
 
-`path` sets the directory patterns are relative to (default: the workspace). Like ripgrep, the search skips hidden names (`include_hidden` to include) and anything excluded by `.gitignore` / `.ignore` files (`include_ignored` to include), so build output and dependencies stay out of results.
-
-Returns `{entries, total_matched, returned, truncated}` in path order; each entry has `path` (relative to `path` / the workspace, ready for Read), `name`, `type`, `size_bytes`, and `modified_at`. `limit` defaults to 1000."#
+Returns `{entries, total_matched, returned, truncated}` in path order; each entry has `path` (relative to the workspace when inside it, absolute otherwise; Read takes it as it is), `size_bytes` and `modified_at`."#
             .to_string()
     }
 
@@ -242,15 +207,15 @@ Returns `{entries, total_matched, returned, truncated}` in path order; each entr
             "properties": {
                 "pattern": {
                     "type": "string",
-                    "description": "Glob pattern to match (e.g., 'src/**/*.rs')"
+                    "description": "Glob pattern, relative to `path`"
                 },
                 "path": {
                     "type": "string",
-                    "description": "Working directory for relative patterns (default: workspace root)"
+                    "description": "Folder to search (default: the workspace)"
                 },
                 "include_hidden": {
                     "type": "boolean",
-                    "description": "Include hidden files (starting with .)",
+                    "description": "Include names starting with `.`",
                     "default": false
                 },
                 "include_ignored": {
@@ -260,12 +225,12 @@ Returns `{entries, total_matched, returned, truncated}` in path order; each entr
                 },
                 "include_dirs": {
                     "type": "boolean",
-                    "description": "Include directories in results",
+                    "description": "Include folders; each entry then has a `type`, file or dir",
                     "default": false
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Maximum number of results",
+                    "description": "Most entries returned",
                     "default": 1000,
                     "minimum": 1,
                     "maximum": 10000
@@ -276,19 +241,21 @@ Returns `{entries, total_matched, returned, truncated}` in path order; each entr
     }
 
     async fn execute(&self, params: serde_json::Value) -> Result<serde_json::Value> {
-        let args: GlobArgs = serde_json::from_value(params)
+        let args = serde_json::from_value(params)
             .map_err(|e| anyhow::anyhow!("Invalid arguments: {e}"))?;
+        self.glob(args, self.workspace_dir.as_deref()).await
+    }
 
-        self.glob(
-            &args.pattern,
-            args.path.as_deref(),
-            args.include_hidden,
-            args.include_ignored,
-            args.include_dirs,
-            args.limit,
-            args.visitor_scope,
-        )
-        .await
+    async fn execute_with_context(
+        &self,
+        params: serde_json::Value,
+        ctx: &ToolContext,
+    ) -> Result<serde_json::Value> {
+        let args = serde_json::from_value(params)
+            .map_err(|e| anyhow::anyhow!("Invalid arguments: {e}"))?;
+        let workspace = ctx.workspace.as_deref().map(Path::new);
+        self.glob(args, workspace.or(self.workspace_dir.as_deref()))
+            .await
     }
 }
 
@@ -323,7 +290,7 @@ mod tests {
 
         let names: Vec<&str> = entries
             .iter()
-            .map(|e| e["name"].as_str().unwrap())
+            .map(|e| e["path"].as_str().unwrap())
             .collect();
         assert!(names.contains(&"file1.rs"));
         assert!(names.contains(&"file2.rs"));
@@ -564,37 +531,170 @@ mod tests {
         let temp_dir = TempDir::new().unwrap();
         let tool = GlobTool::new().with_workspace(temp_dir.path());
 
-        let params = json!({"pattern": "nonexistent/*"});
-        let result = tool.execute(params).await;
+        // A folder the pattern names may simply not be there yet.
+        let result = tool.execute(json!({"pattern": "hooks/**"})).await.unwrap();
+        assert_eq!(result["total_matched"], 0);
+        assert_eq!(result["note"], "`hooks` does not exist");
 
-        assert!(result.is_err());
+        let error = tool
+            .execute(json!({"pattern": "*", "path": "nonexistent"}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("`path`") && error.contains("does not exist"),
+            "{error}"
+        );
     }
 
+    /// Wildcards work in any segment, with braces, and match no deeper
+    /// than the pattern unless it has `**`.
     #[tokio::test]
-    async fn test_glob_path_param_replaces_directory() {
-        // The `path` parameter is the renamed `directory` field; it
-        // should accept the same value, drive the search, and the
-        // response should report a `path` field (not `directory`).
+    async fn wildcards_work_in_any_segment() {
         let temp_dir = TempDir::new().unwrap();
-        let sub = temp_dir.path().join("nested");
-        tokio::fs::create_dir_all(&sub).await.unwrap();
-        tokio::fs::write(sub.join("hit.txt"), "").await.unwrap();
-
-        let tool = GlobTool::new().with_workspace(temp_dir.path());
+        let workspace = temp_dir.path().join("ws");
+        for file in [
+            "skills/a/SKILL.md",
+            "skills/b/SKILL.md",
+            "skills/b/pages/SKILL.md",
+            "src/x.ts",
+            "src/y.tsx",
+            "src/z.rs",
+            "src/deep/w.ts",
+        ] {
+            touch(&workspace, file, "");
+        }
+        touch(temp_dir.path(), "outside/x.md", "");
+        let tool = GlobTool::new().with_workspace(&workspace);
+        for (pattern, expected) in [
+            (
+                "skills/*/SKILL.md",
+                vec!["skills/a/SKILL.md", "skills/b/SKILL.md"],
+            ),
+            ("*/a/SKILL.md", vec!["skills/a/SKILL.md"]),
+            ("src/*.{ts,tsx}", vec!["src/x.ts", "src/y.tsx"]),
+            ("{src,skills}/*.rs", vec!["src/z.rs"]),
+            ("src/{deep/w,x}.ts", vec!["src/deep/w.ts", "src/x.ts"]),
+            ("./src/z.rs", vec!["src/z.rs"]),
+            ("src/deep/**", vec!["src/deep/w.ts"]),
+            ("{..,skills}/outside/*.md", vec![]),
+        ] {
+            let result = tool.execute(json!({"pattern": pattern})).await.unwrap();
+            assert_eq!(paths(&result), expected, "{pattern}");
+        }
         let result = tool
-            .execute(json!({"pattern": "*.txt", "path": "nested"}))
+            .execute(json!({"pattern": "*.ts", "path": "src"}))
             .await
             .unwrap();
-        let path_str = result["path"].as_str().unwrap();
-        let sub_str = sub.display().to_string();
+        assert_eq!(paths(&result), ["src/x.ts"]);
+    }
+
+    /// A name with brackets or braces that is there is that name, not a
+    /// wildcard.
+    #[tokio::test]
+    async fn names_with_brackets_are_found_as_they_are_written() {
+        let temp_dir = TempDir::new().unwrap();
+        for file in [
+            "app/[id]/page.tsx",
+            "app/[id]/{x}/deep.tsx",
+            "app/i/other.tsx",
+            "posts/[slug].tsx",
+            "posts/s.tsx",
+        ] {
+            touch(temp_dir.path(), file, "");
+        }
+        let tool = GlobTool::new().with_workspace(temp_dir.path());
+        for (pattern, expected) in [
+            ("app/[id]/*.tsx", vec!["app/[id]/page.tsx"]),
+            ("app/[id]/page.tsx", vec!["app/[id]/page.tsx"]),
+            (
+                "app/[id]/**/*.tsx",
+                vec!["app/[id]/page.tsx", "app/[id]/{x}/deep.tsx"],
+            ),
+            ("app/[id]/{x}/*", vec!["app/[id]/{x}/deep.tsx"]),
+            ("posts/[slug].tsx", vec!["posts/[slug].tsx"]),
+            ("app/[hij]/*.tsx", vec!["app/i/other.tsx"]),
+        ] {
+            let result = tool.execute(json!({"pattern": pattern})).await.unwrap();
+            assert_eq!(paths(&result), expected, "{pattern}");
+        }
+    }
+
+    /// Behind a wildcard, or inside braces, brackets are the characters they
+    /// list and the name they spell.
+    #[tokio::test]
+    async fn brackets_behind_a_wildcard_match_the_name_and_the_class() {
+        let temp_dir = TempDir::new().unwrap();
+        for file in [
+            "app/[id]/page.tsx",
+            "app/i/page.tsx",
+            "app/x/page.tsx",
+            "app/[[...all]]/page.tsx",
+            "app/[user-id]/page.tsx",
+            "app/[a,b]/page.tsx",
+            "src/7.ts",
+        ] {
+            touch(temp_dir.path(), file, "");
+        }
+        let tool = GlobTool::new().with_workspace(temp_dir.path());
+        for (pattern, expected) in [
+            (
+                "**/[id]/page.tsx",
+                vec!["app/[id]/page.tsx", "app/i/page.tsx"],
+            ),
+            ("**/[[...all]]/*", vec!["app/[[...all]]/page.tsx"]),
+            ("*/[user-id]/*", vec!["app/[user-id]/page.tsx"]),
+            ("**/[a,b]/*", vec!["app/[a,b]/page.tsx"]),
+            (
+                "{app/[id],src}/*",
+                vec!["app/[id]/page.tsx", "app/i/page.tsx", "src/7.ts"],
+            ),
+            ("**/[!a-w]/page.tsx", vec!["app/x/page.tsx"]),
+            ("**/[[:digit:]].ts", vec!["src/7.ts"]),
+            #[cfg(unix)]
+            (r"**/\[id\]/page.tsx", vec!["app/[id]/page.tsx"]),
+        ] {
+            let result = tool.execute(json!({"pattern": pattern})).await.unwrap();
+            assert_eq!(paths(&result), expected, "{pattern}");
+        }
+        let error = tool.execute(json!({"pattern": "**/[id"})).await;
+        assert!(error.unwrap_err().to_string().contains("unclosed"));
+        // Said of the pattern as it was given.
+        let error = tool.execute(json!({"pattern": "**/[id]/*.{ts"})).await;
+        let error = error.unwrap_err().to_string();
         assert!(
-            path_str.starts_with(&sub_str),
-            "path '{path_str}' should be rooted at '{sub_str}'"
+            error.starts_with("Invalid glob pattern '**/[id]/*.{ts': unclosed alternate group"),
+            "{error}"
         );
-        assert!(
-            result.get("directory").is_none(),
-            "old `directory` field should be gone"
-        );
+    }
+
+    /// Each entry's `path` goes to Read as it is, wherever the search
+    /// started.
+    #[tokio::test]
+    async fn entries_are_named_from_the_callers_workspace() {
+        let shared = TempDir::new().unwrap();
+        let peko = TempDir::new().unwrap();
+        touch(peko.path(), "public/faq.md", "");
+        touch(shared.path(), "other.md", "");
+        let tool = GlobTool::new().with_workspace(shared.path());
+        let ctx = ToolContext::default_for_tool("Glob")
+            .with_workspace(peko.path().to_string_lossy().into_owned());
+        for path in [
+            peko.path().join("public"),
+            peko.path().canonicalize().unwrap().join("public"),
+        ] {
+            let result = tool
+                .execute_with_context(json!({"pattern": "**/*", "path": path}), &ctx)
+                .await
+                .unwrap();
+            assert_eq!(paths(&result), ["public/faq.md"], "{}", path.display());
+        }
+        let result = tool
+            .execute_with_context(json!({"pattern": "*", "path": shared.path()}), &ctx)
+            .await
+            .unwrap();
+        let other = super::super::slashed(&shared.path().join("other.md"));
+        assert_eq!(paths(&result), [other]);
     }
 
     #[tokio::test]
@@ -613,8 +713,8 @@ mod tests {
                 .iter()
                 .map(|e| {
                     (
-                        e["name"].as_str().unwrap().to_string(),
-                        e["type"].as_str().unwrap().to_string(),
+                        e["path"].as_str().unwrap().to_string(),
+                        e["type"].as_str().unwrap_or("-").to_string(),
                     )
                 })
                 .collect();
@@ -622,7 +722,7 @@ mod tests {
             kinds
         };
         let files_only = tool.execute(json!({"pattern": "*"})).await.unwrap();
-        assert_eq!(kinds(files_only), vec![("a.txt".into(), "file".into())]);
+        assert_eq!(kinds(files_only), vec![("a.txt".into(), "-".into())]);
         let with_dirs = tool
             .execute(json!({"pattern": "*", "include_dirs": true}))
             .await

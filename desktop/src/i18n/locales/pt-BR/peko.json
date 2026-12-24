@@ -237,6 +237,8 @@
     "addPerson": "Dar regras próprias a alguém…",
     "removePerson": "Usar as regras de Todos",
     "noOneYet": "Ninguém mais falou com {{name}} ainda.",
+    "cleared": "Você deu a estas pessoas o mesmo acesso que você tem: {{people}}. Peça a {{name}} para mudar isso.",
+    "unshown": "Estas pessoas também têm regras que esta página não mostra: {{people}}. Pergunte a {{name}} sobre elas.",
     "own": "Cada conversa também guarda as próprias notas, que só ela acessa.",
     "saved": "Salvo",
     "discard": "Descartar alterações"

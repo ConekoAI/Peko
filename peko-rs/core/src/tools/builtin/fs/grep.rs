@@ -3,22 +3,28 @@
 //! Content-based file discovery and search for agents. The body of
 //! every response is a plain-text `output` string in ripgrep-style
 //! formatting, with shape driven by `output_mode`:
-//! - `"content"` (default) — `path:line:content\n` per match and per
-//!   context line
+//! - `"content"` (default) — `path:line:content\n` per match and
+//!   `path-line-content\n` per context line
 //! - `"files_with_matches"` — one path per line for files that
 //!   contain at least one match
 //! - `"count"` — `path:count\n` per file
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use async_trait::async_trait;
-use glob::Pattern as GlobPattern;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio::fs;
 
-use peko_tools_core::Tool;
+use super::read::MAX_CONTENT_BYTES;
+use peko_tools_core::{Tool, ToolContext};
+
+/// Bytes of a line shown before it is cut around its match.
+const MAX_LINE_BYTES: usize = 1000;
+
+/// The highest `limit` the schema takes.
+const MAX_LIMIT: usize = 1000;
 
 /// Grep tool arguments
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,11 +34,12 @@ pub struct GrepArgs {
     /// Path to search (file or directory, default: workspace)
     #[serde(default)]
     pub path: Option<String>,
-    /// Glob pattern to filter files (e.g., "*.rs") — files whose
-    /// basename does not match are skipped.
+    /// Glob that files found under `path` must match: by name, or by the
+    /// path below `path` when it has a `/`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub include: Option<String>,
-    /// Maximum number of matches to return (default: 100)
+    /// Maximum number of lines (`content`) or files (the other modes) to
+    /// return (default: 100)
     #[serde(default = "default_limit")]
     pub limit: usize,
     /// Include line content in results (default: true). Only consulted
@@ -71,10 +78,10 @@ pub struct GrepArgs {
     /// map of match counts per file.
     #[serde(default = "default_output_mode")]
     pub output_mode: String,
-    /// Set by the dispatcher on a visitor's search (ADR-113): the only
-    /// paths the walk may enter. Never from the model.
-    #[serde(default, rename = "__visitor_scope", skip_serializing)]
-    pub visitor_scope: Option<Vec<std::path::PathBuf>>,
+    /// Set by the dispatcher on a search that may see only part of what is
+    /// there (see [`super::walk`]). Never from the model.
+    #[serde(default, rename = "__search_scope", skip_serializing)]
+    pub scope: Option<super::Scope>,
 }
 
 fn default_output_mode() -> String {
@@ -124,30 +131,9 @@ impl GrepTool {
         }
     }
 
-    /// `path` as the agent should see it: relative to the workspace when
-    /// inside it (ready for Read, and short), absolute otherwise.
-    fn display_path(&self, path: &std::path::Path) -> String {
-        self.workspace_dir
-            .as_ref()
-            .and_then(|workspace| path.strip_prefix(workspace).ok())
-            .filter(|relative| !relative.as_os_str().is_empty())
-            .map_or_else(
-                || path.display().to_string(),
-                |relative| relative.to_string_lossy().replace('\\', "/"),
-            )
-    }
-
-    /// Execute grep search
-    async fn grep(&self, args: &GrepArgs) -> Result<serde_json::Value> {
+    /// Execute grep search. Files are named from `workspace`.
+    async fn grep(&self, args: &GrepArgs, workspace: Option<&Path>) -> Result<serde_json::Value> {
         let pattern = args.pattern.as_str();
-        let path = args.path.as_deref();
-        let include = args.include.as_deref();
-        let limit = args.limit;
-        let include_content = args.include_content;
-        let (context_before, context_after, context) =
-            (args.context_before, args.context_after, args.context);
-        let case_insensitive = args.case_insensitive;
-        let (include_hidden, include_ignored) = (args.include_hidden, args.include_ignored);
         let output_mode = args.output_mode.as_str();
         if !matches!(output_mode, "content" | "files_with_matches" | "count") {
             return Err(anyhow::anyhow!(
@@ -155,15 +141,8 @@ impl GrepTool {
             ));
         }
 
-        // The combined `context` parameter wins
-        // when set; otherwise honor the separate `context_before` /
-        // `context_after` overrides.
-        let (effective_before, effective_after) = match context {
-            Some(n) => (n, n),
-            None => (context_before, context_after),
-        };
         // Compile regex
-        let regex = if case_insensitive {
+        let regex = if args.case_insensitive {
             Regex::new(&format!("(?i){pattern}"))
         } else {
             Regex::new(pattern)
@@ -171,7 +150,7 @@ impl GrepTool {
         .map_err(|e| anyhow::anyhow!("Invalid regex pattern: {e}"))?;
 
         // Determine search path
-        let search_path = path.map_or_else(
+        let search_path = args.path.as_deref().map_or_else(
             || {
                 self.workspace_dir
                     .clone()
@@ -179,288 +158,216 @@ impl GrepTool {
             },
             |p| self.resolve_path(p),
         );
+        let shown_root = super::shown_path(&search_path, workspace);
 
-        // Collect matches
-        let mut matches = Vec::new();
-        let mut files_searched = 0usize;
-        let mut files_with_matches = 0usize;
-
-        if search_path.is_file() {
-            // Search single file
-            files_searched = 1;
-            let file_matches = self
-                .search_file(
-                    &search_path,
-                    &regex,
-                    limit,
-                    include_content,
-                    effective_before,
-                    effective_after,
-                )
-                .await?;
-            if !file_matches.is_empty() {
-                files_with_matches = 1;
-                matches.extend(file_matches);
-            }
+        let one_file = search_path.is_file();
+        let files: Vec<PathBuf> = if one_file {
+            vec![search_path.clone()]
         } else if search_path.is_dir() {
-            // Search directory
-            self.search_directory(
-                &search_path,
-                &regex,
-                include,
-                limit,
-                include_content,
-                effective_before,
-                effective_after,
-                include_hidden,
-                include_ignored,
-                args.visitor_scope.clone(),
-                &mut matches,
-                &mut files_searched,
-                &mut files_with_matches,
-            )
-            .await?;
+            files_under(&search_path, args).await?
         } else {
             return Err(anyhow::anyhow!(
                 "Path does not exist: {}",
                 search_path.display()
             ));
+        };
+
+        let mut output = String::new();
+        let mut files_searched = 0usize;
+        let mut files_with_matches = 0usize;
+        // Lines in `content` mode, files in the others.
+        let mut shown = 0usize;
+        // What left something out, and what gets the rest.
+        let mut cut: Option<&str> = None;
+        let at_limit = if args.limit < MAX_LIMIT {
+            "raise `limit` or narrow the search"
+        } else {
+            "`limit` is at its maximum: narrow the search"
+        };
+
+        for file in files {
+            let text = match fs::read_to_string(&file).await {
+                Ok(text) => text,
+                Err(e) if one_file && e.kind() == std::io::ErrorKind::InvalidData => {
+                    anyhow::bail!(
+                        "{} is not UTF-8 text, so it was not searched",
+                        file.display()
+                    );
+                }
+                Err(e) if one_file => {
+                    return Err(e).with_context(|| format!("Failed to read {}", file.display()));
+                }
+                // Binary and unreadable files under a folder.
+                Err(_) => continue,
+            };
+            files_searched += 1;
+            let lines: Vec<&str> = text.lines().collect();
+            let mut hits = (0..lines.len()).filter(|&i| regex.is_match(lines[i]));
+            // One file with a match says enough in `files_with_matches`.
+            let hits: Vec<usize> = if output_mode == "files_with_matches" {
+                hits.next().into_iter().collect()
+            } else {
+                hits.collect()
+            };
+            if hits.is_empty() {
+                continue;
+            }
+            if shown == args.limit {
+                cut = Some(at_limit);
+                break;
+            }
+            files_with_matches += 1;
+            let name = if one_file {
+                super::slashed(&shown_root)
+            } else {
+                super::slashed(&shown_root.join(file.strip_prefix(&search_path).unwrap_or(&file)))
+            };
+            match output_mode {
+                "files_with_matches" => {
+                    let _ = writeln!(output, "{name}");
+                    shown += 1;
+                }
+                "count" => {
+                    let _ = writeln!(output, "{name}:{}", hits.len());
+                    shown += 1;
+                }
+                _ => {
+                    let room = (args.limit - shown).min(hits.len());
+                    let whole = write_hits(&mut output, &name, &lines, &hits, room, &regex, args);
+                    shown += room;
+                    if !whole {
+                        cut = Some("the output reached 256 KiB: narrow the search");
+                        break;
+                    }
+                    if room < hits.len() {
+                        cut = Some(at_limit);
+                        break;
+                    }
+                }
+            }
         }
 
-        // Sort matches by path then line number
-        matches.sort_by(|a, b| {
-            let a_path = a["path"].as_str().unwrap_or("");
-            let b_path = b["path"].as_str().unwrap_or("");
-            let path_cmp = a_path.cmp(b_path);
-            if path_cmp == std::cmp::Ordering::Equal {
-                let a_line = a["line"].as_u64().unwrap_or(0);
-                let b_line = b["line"].as_u64().unwrap_or(0);
-                a_line.cmp(&b_line)
-            } else {
-                path_cmp
-            }
-        });
-
-        let truncated = matches.len() >= limit;
-
-        let mut response = serde_json::json!({
+        // The body of the response is a plain-text `output` string; the
+        // JSON envelope keeps the metadata, so callers can drive
+        // downstream behavior without re-parsing the output.
+        let mut result = serde_json::json!({
             "pattern": pattern,
             "path": search_path.display().to_string(),
             "files_searched": files_searched,
             "files_with_matches": files_with_matches,
-            "truncated": truncated,
+            "truncated": cut.is_some(),
             "output_mode": output_mode,
+            "output": output,
         });
-
-        let obj = response.as_object_mut().unwrap();
-
-        // The body of the response is a plain-text `output` string in
-        // ripgrep-style formatting — `path:line:content` for content
-        // mode, one path per line for files_with_matches, and
-        // `path:count` per line for count mode. The JSON envelope
-        // keeps the metadata (files_searched, files_with_matches,
-        // truncated, output_mode) so callers can drive downstream
-        // behavior without re-parsing the output.
-        let output = match output_mode {
-            "content" => format_content_output(&matches),
-            "files_with_matches" => {
-                let mut files: Vec<String> = matches
-                    .iter()
-                    .filter_map(|m| m.get("path").and_then(|p| p.as_str()).map(String::from))
-                    .collect();
-                files.sort();
-                files.dedup();
-                files.join("\n") + if files.is_empty() { "" } else { "\n" }
-            }
-            "count" => {
-                let mut counts: std::collections::BTreeMap<String, usize> =
-                    std::collections::BTreeMap::new();
-                for m in &matches {
-                    if let Some(p) = m.get("path").and_then(|p| p.as_str()) {
-                        *counts.entry(p.to_string()).or_insert(0) += 1;
-                    }
-                }
-                counts.iter().fold(String::new(), |mut acc, (p, c)| {
-                    let _ = writeln!(acc, "{p}:{c}");
-                    acc
-                })
-            }
-            _ => unreachable!("validated above"),
-        };
-
-        obj.insert("output".to_string(), output.into());
-
-        Ok(response)
-    }
-
-    /// Search a single file
-    async fn search_file(
-        &self,
-        path: &PathBuf,
-        regex: &Regex,
-        limit: usize,
-        include_content: bool,
-        context_before: usize,
-        context_after: usize,
-    ) -> Result<Vec<serde_json::Value>> {
-        let mut matches = Vec::new();
-
-        // Read file content
-        let content = match fs::read_to_string(path).await {
-            Ok(c) => c,
-            Err(_) => {
-                // Skip binary or unreadable files silently
-                return Ok(matches);
-            }
-        };
-
-        let lines: Vec<&str> = content.lines().collect();
-
-        for (line_num, line) in lines.iter().enumerate() {
-            if regex.is_match(line) {
-                let mut match_obj = serde_json::json!({
-                    "path": self.display_path(path),
-                    "line": line_num + 1, // 1-indexed
-                });
-
-                if include_content {
-                    match_obj["content"] = line.to_string().into();
-                }
-
-                // Add context lines
-                if context_before > 0 {
-                    let start = line_num.saturating_sub(context_before);
-                    let before_ctx: Vec<String> = lines[start..line_num]
-                        .iter()
-                        .map(std::string::ToString::to_string)
-                        .collect();
-                    match_obj["context_before"] = before_ctx.into();
-                }
-
-                if context_after > 0 {
-                    let end = (line_num + context_after + 1).min(lines.len());
-                    let after_ctx: Vec<String> = lines[line_num + 1..end]
-                        .iter()
-                        .map(std::string::ToString::to_string)
-                        .collect();
-                    match_obj["context_after"] = after_ctx.into();
-                }
-
-                matches.push(match_obj);
-
-                if matches.len() >= limit {
-                    break;
-                }
-            }
+        if let Some(note) = cut {
+            result["note"] = note.into();
         }
-
-        Ok(matches)
-    }
-
-    /// Recursively search directory
-    #[allow(clippy::too_many_arguments)]
-    async fn search_directory(
-        &self,
-        dir: &PathBuf,
-        regex: &Regex,
-        include: Option<&str>,
-        limit: usize,
-        include_content: bool,
-        context_before: usize,
-        context_after: usize,
-        include_hidden: bool,
-        include_ignored: bool,
-        scope: Option<Vec<PathBuf>>,
-        matches: &mut Vec<serde_json::Value>,
-        files_searched: &mut usize,
-        files_with_matches: &mut usize,
-    ) -> Result<()> {
-        let found = super::walk(dir.clone(), None, include_hidden, include_ignored, scope).await?;
-        for found in found {
-            if matches.len() >= limit {
-                return Ok(());
-            }
-            if !found.metadata.is_file() {
-                continue;
-            }
-            if let Some(pattern) = include {
-                let name = found
-                    .path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                if !Self::simple_glob_match(&name, pattern) {
-                    continue;
-                }
-            }
-
-            *files_searched += 1;
-            let file_matches = self
-                .search_file(
-                    &found.path,
-                    regex,
-                    limit - matches.len(),
-                    include_content,
-                    context_before,
-                    context_after,
-                )
-                .await?;
-
-            if !file_matches.is_empty() {
-                *files_with_matches += 1;
-                matches.extend(file_matches);
-            }
-        }
-
-        Ok(())
-    }
-
-    /// Simple glob matching for file filtering
-    fn simple_glob_match(name: &str, pattern: &str) -> bool {
-        GlobPattern::new(pattern).is_ok_and(|p: GlobPattern| p.matches(name))
+        Ok(result)
     }
 }
 
-/// Format the `content` mode output as a ripgrep-style plain-text
-/// string. Each match is emitted as `path:line:content`, with
-/// surrounding context lines (when `context_before` / `context_after`
-/// are set) interleaved in the right order and with the right line
-/// numbers (computed from the match line minus/plus the context
-/// position).
-///
-/// Paths are emitted with `/` separators regardless of platform so the
-/// output is stable and easy for callers (and LLMs) to parse.
-fn format_content_output(matches: &[serde_json::Value]) -> String {
-    let mut out = String::new();
-    for m in matches {
-        let path = match m.get("path").and_then(|p| p.as_str()) {
-            Some(p) => p,
-            None => continue,
-        };
-        let path = path.replace('\\', "/");
-        let line = m.get("line").and_then(|l| l.as_u64()).unwrap_or(0);
-        if line == 0 {
-            continue;
-        }
-        if let Some(before) = m.get("context_before").and_then(|v| v.as_array()) {
-            let count = before.len() as u64;
-            for (i, content) in before.iter().enumerate() {
-                let ln = line.saturating_sub(count).saturating_add(i as u64);
-                let s = content.as_str().unwrap_or("");
-                out.push_str(&format!("{path}:{ln}:{s}\n"));
+/// The files under `dir` that `args` asks to search, in path order.
+async fn files_under(dir: &Path, args: &GrepArgs) -> Result<Vec<PathBuf>> {
+    let include = args
+        .include
+        .as_deref()
+        .map(|include| {
+            let mut below = include;
+            while let Some(rest) = below.strip_prefix("./") {
+                below = rest;
             }
+            super::glob_matcher(&super::escape_names(dir, below))
+                .map(|matcher| (matcher, include.contains('/')))
+                .map_err(|e| anyhow::anyhow!("`include` is not a valid glob: {}", e.kind()))
+        })
+        .transpose()?;
+    let found = super::walk(
+        dir.to_path_buf(),
+        None,
+        args.include_hidden,
+        args.include_ignored,
+        args.scope.clone(),
+    )
+    .await?;
+    Ok(found
+        .into_iter()
+        .filter(|found| found.metadata.is_file())
+        .map(|found| found.path)
+        .filter(|path| match &include {
+            None => true,
+            Some((matcher, true)) => matcher.is_match(path.strip_prefix(dir).unwrap_or(path)),
+            Some((matcher, false)) => path.file_name().is_some_and(|name| matcher.is_match(name)),
+        })
+        .collect())
+}
+
+/// Write the first `room` of a file's matching lines (`hits`, by index)
+/// with the context `args` asks for, the way ripgrep does: each line once,
+/// matches as `path:line:text`, context as `path-line-text`, and `--`
+/// between groups that do not touch. False when the output is full.
+fn write_hits(
+    out: &mut String,
+    name: &str,
+    lines: &[&str],
+    hits: &[usize],
+    room: usize,
+    regex: &Regex,
+    args: &GrepArgs,
+) -> bool {
+    let (before, after) = args
+        .context
+        .map_or((args.context_before, args.context_after), |both| {
+            (both, both)
+        });
+    // The first line not written yet; `None` before this file's first.
+    let mut next: Option<usize> = None;
+    for (n, &hit) in hits[..room].iter().enumerate() {
+        let from = hit.saturating_sub(before);
+        let start = next.map_or(from, |next| next.max(from));
+        // Up to the next match, which writes its own line, shown or not.
+        let end = (hit + after + 1)
+            .min(hits.get(n + 1).copied().unwrap_or(lines.len()))
+            .min(lines.len());
+        if before + after > 0 && !out.is_empty() && next != Some(start) {
+            out.push_str("--\n");
         }
-        let content = m.get("content").and_then(|c| c.as_str()).unwrap_or("");
-        out.push_str(&format!("{path}:{line}:{content}\n"));
-        if let Some(after) = m.get("context_after").and_then(|v| v.as_array()) {
-            for (i, content) in after.iter().enumerate() {
-                let ln = line.saturating_add(1).saturating_add(i as u64);
-                let s = content.as_str().unwrap_or("");
-                out.push_str(&format!("{path}:{ln}:{s}\n"));
+        for (i, &line) in lines.iter().enumerate().take(end).skip(start) {
+            let (mark, text) = if i != hit {
+                ('-', cut_line(line, 0))
+            } else if args.include_content {
+                let at = regex.find(line).map_or(0, |found| found.start());
+                (':', cut_line(line, at))
+            } else {
+                (':', String::new())
+            };
+            let line = format!("{name}{mark}{}{mark}{text}\n", i + 1);
+            if out.len() + line.len() > MAX_CONTENT_BYTES {
+                return false;
             }
+            out.push_str(&line);
         }
+        next = Some(end);
     }
-    out
+    true
+}
+
+/// `line`, or the [`MAX_LINE_BYTES`] of it around byte `at` when it is
+/// longer, with `…` at each cut.
+fn cut_line(line: &str, at: usize) -> String {
+    if line.len() <= MAX_LINE_BYTES {
+        return line.to_string();
+    }
+    let start = at
+        .saturating_sub(MAX_LINE_BYTES / 2)
+        .min(line.len() - MAX_LINE_BYTES);
+    let start = line.floor_char_boundary(start);
+    let end = line.floor_char_boundary(start + MAX_LINE_BYTES);
+    format!(
+        "{}{}{}",
+        if start > 0 { "…" } else { "" },
+        &line[start..end],
+        if end < line.len() { "…" } else { "" }
+    )
 }
 
 impl Default for GrepTool {
@@ -476,16 +383,9 @@ impl Tool for GrepTool {
     }
 
     fn description(&self) -> String {
-        r#"Search file contents with a regular expression. Use Glob to find files by name and Read to read them.
+        r#"Search file contents with a regular expression, line by line. Like ripgrep, hidden files and anything `.gitignore` / `.ignore` files exclude are skipped, and so are files that are not UTF-8 text.
 
-`pattern` uses Rust regex syntax: no look-around (`(?=`, `(?!`, `(?<=`) and no backreferences. `path` is a file or directory (default: the workspace); `include` filters by file name glob (e.g. `*.rs`; it matches names, not paths — narrow by directory with `path`); like ripgrep, hidden files and anything excluded by `.gitignore` / `.ignore` files are skipped unless `include_hidden` / `include_ignored` is true.
-
-Paths inside the workspace are reported relative to it. The response's `output` is plain text:
-- `content` (default): `path:line:content` per match, with `context` (or `context_before` / `context_after`) lines interleaved.
-- `files_with_matches`: one path per line.
-- `count`: `path:count` per file.
-
-`limit` (default 100, max 1000) caps the matching lines collected in every mode; `truncated: true` means more matches exist. `files_searched` and `files_with_matches` counts come back alongside `output`."#
+Paths come back relative to the workspace when inside it, absolute otherwise; Read takes them as they are. The result says when `limit` or a 256 KiB cap left something out."#
         .to_string()
     }
 
@@ -499,41 +399,41 @@ Paths inside the workspace are reported relative to it. The response's `output` 
                 },
                 "path": {
                     "type": "string",
-                    "description": "File or directory to search (default: workspace root)"
+                    "description": "File or folder to search (default: the workspace)"
                 },
                 "include": {
                     "type": "string",
-                    "description": "File name glob (e.g. '*.rs'); matches names, not paths"
+                    "description": "Glob for the files to search: matches names (`*.{ts,tsx}`), or with a `/` the path below `path` (`src/**/*.rs`). Ignored when `path` is a file"
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Maximum number of matches",
+                    "description": "Most lines (`content`) or files (other modes) returned",
                     "default": 100,
                     "minimum": 1,
-                    "maximum": 1000
+                    "maximum": MAX_LIMIT
                 },
                 "include_content": {
                     "type": "boolean",
-                    "description": "Include the matching line content",
+                    "description": "`content` mode: false gives only path and line number",
                     "default": true
                 },
                 "context_before": {
                     "type": "integer",
-                    "description": "Number of context lines before each match",
+                    "description": "Lines shown before each match",
                     "default": 0,
                     "minimum": 0,
                     "maximum": 10
                 },
                 "context_after": {
                     "type": "integer",
-                    "description": "Number of context lines after each match",
+                    "description": "Lines shown after each match",
                     "default": 0,
                     "minimum": 0,
                     "maximum": 10
                 },
                 "context": {
                     "type": "integer",
-                    "description": "Context lines before AND after each match; overrides context_before / context_after.",
+                    "description": "Lines shown before and after each match; overrides context_before and context_after",
                     "minimum": 0,
                     "maximum": 10
                 },
@@ -544,7 +444,7 @@ Paths inside the workspace are reported relative to it. The response's `output` 
                 },
                 "include_hidden": {
                     "type": "boolean",
-                    "description": "Search hidden files",
+                    "description": "Search hidden files too",
                     "default": false
                 },
                 "include_ignored": {
@@ -554,7 +454,7 @@ Paths inside the workspace are reported relative to it. The response's `output` 
                 },
                 "output_mode": {
                     "type": "string",
-                    "description": "Output shape: 'content' (default, per-match records with line numbers), 'files_with_matches' (unique file paths only), or 'count' (per-file match counts).",
+                    "description": "content: `path:line:text` per match, `path-line-text` per context line, `--` between groups, a line over 1000 bytes cut around its match. files_with_matches: a path per line. count: `path:matching lines`",
                     "enum": ["content", "files_with_matches", "count"],
                     "default": "content"
                 }
@@ -567,7 +467,19 @@ Paths inside the workspace are reported relative to it. The response's `output` 
         let args: GrepArgs = serde_json::from_value(params)
             .map_err(|e| anyhow::anyhow!("Invalid arguments: {e}"))?;
 
-        self.grep(&args).await
+        self.grep(&args, self.workspace_dir.as_deref()).await
+    }
+
+    async fn execute_with_context(
+        &self,
+        params: serde_json::Value,
+        ctx: &ToolContext,
+    ) -> Result<serde_json::Value> {
+        let args: GrepArgs = serde_json::from_value(params)
+            .map_err(|e| anyhow::anyhow!("Invalid arguments: {e}"))?;
+        let workspace = ctx.workspace.as_deref().map(Path::new);
+        self.grep(&args, workspace.or(self.workspace_dir.as_deref()))
+            .await
     }
 }
 
@@ -579,6 +491,8 @@ mod tests {
 
     /// Parse a ripgrep-style `output` string into `(path, line, content)`
     /// tuples. Skips blank lines.
+    ///
+    /// Context lines (`path-line-content`) are read the same way.
     ///
     /// Handles Windows absolute paths (`C:/...` or `C:\...`) so the
     /// drive-letter colon is not mistaken for the field separator.
@@ -594,10 +508,11 @@ mod tests {
                     ("", l)
                 };
 
-            if let Some(sep) = rest.find(':') {
+            // The tests' paths have no `-` or `:` of their own.
+            if let Some(sep) = rest.find([':', '-']) {
                 let path = format!("{}{}", prefix, &rest[..sep]);
                 let rest = &rest[sep + 1..];
-                if let Some(sep2) = rest.find(':') {
+                if let Some(sep2) = rest.find([':', '-']) {
                     let line = rest[..sep2].parse().unwrap_or(0);
                     let content = rest[sep2 + 1..].to_string();
                     return (path, line, content);
@@ -899,15 +814,244 @@ mod tests {
         assert_eq!(entries[2].2, "d");
     }
 
-    #[test]
-    fn test_simple_glob_match() {
-        assert!(GrepTool::simple_glob_match("test.rs", "*.rs"));
-        assert!(GrepTool::simple_glob_match("file.txt", "*.txt"));
-        assert!(!GrepTool::simple_glob_match("test.rs", "*.txt"));
-        assert!(GrepTool::simple_glob_match("any", "*"));
-        assert!(GrepTool::simple_glob_match("file1.txt", "file?.txt"));
-        assert!(!GrepTool::simple_glob_match("file10.txt", "file?.txt"));
-        assert!(GrepTool::simple_glob_match("test.rs", "**/*.rs"));
+    fn seed(dir: &std::path::Path, files: &[(&str, &str)]) {
+        for (file, contents) in files {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, contents).unwrap();
+        }
+    }
+
+    /// A cut search names what cut it, and advises raising `limit` only
+    /// when that would show more.
+    #[tokio::test]
+    async fn a_cut_search_says_what_to_do_next() {
+        let temp_dir = TempDir::new().unwrap();
+        let wide = format!("hit {}\n", "x".repeat(900)).repeat(600);
+        let many = "hit\n".repeat(1001);
+        seed(temp_dir.path(), &[("wide.txt", &wide), ("many.txt", &many)]);
+        let tool = GrepTool::new().with_workspace(temp_dir.path());
+        for (file, limit, expected) in [
+            ("many.txt", 10, Some("raise `limit`")),
+            ("many.txt", 1000, Some("`limit` is at its maximum")),
+            ("wide.txt", 1000, Some("256 KiB: narrow the search")),
+            ("wide.txt", 500, Some("256 KiB: narrow the search")),
+        ] {
+            let result = tool
+                .execute(json!({"pattern": "hit", "path": file, "limit": limit}))
+                .await
+                .unwrap();
+            assert_eq!(result["truncated"], true, "{file} {limit}");
+            let note = result["note"].as_str().unwrap();
+            assert!(
+                expected.is_some_and(|e| note.contains(e)),
+                "{file} {limit}: {note}"
+            );
+        }
+        let whole = tool
+            .execute(json!({"pattern": "hit x", "path": "wide.txt", "output_mode": "count"}))
+            .await
+            .unwrap();
+        assert_eq!(whole["truncated"], false);
+        assert!(whole.get("note").is_none(), "{whole}");
+    }
+
+    /// `include` takes braces and paths, and a pattern that cannot be read
+    /// is an error rather than an empty result.
+    #[tokio::test]
+    async fn include_takes_braces_and_paths_and_refuses_a_bad_glob() {
+        let temp_dir = TempDir::new().unwrap();
+        seed(
+            temp_dir.path(),
+            &[
+                ("a.ts", "hit\n"),
+                ("src/b.tsx", "hit\n"),
+                ("src/deep/c.rs", "hit\n"),
+                ("d.rs", "hit\n"),
+                ("web/[id]/e.ts", "hit\n"),
+                ("web/[id]/[slug].vue", "hit\n"),
+                ("web/s.vue", "hit\n"),
+            ],
+        );
+        let tool = GrepTool::new().with_workspace(temp_dir.path());
+        for (include, expected) in [
+            ("*.{ts,tsx}", "a.ts\nsrc/b.tsx\nweb/[id]/e.ts\n"),
+            ("./src/**/*.rs", "src/deep/c.rs\n"),
+            ("./*.rs", "d.rs\n"),
+            ("web/[id]/*.ts", "web/[id]/e.ts\n"),
+            ("[slug].vue", "web/[id]/[slug].vue\nweb/s.vue\n"),
+            ("**/[id]/[slug].vue", "web/[id]/[slug].vue\n"),
+            ("src/**/*.rs", "src/deep/c.rs\n"),
+            ("src/*", "src/b.tsx\n"),
+            ("**/*.rs", "d.rs\nsrc/deep/c.rs\n"),
+        ] {
+            let result = tool
+                .execute(json!({"pattern": "hit", "include": include, "output_mode": "files_with_matches"}))
+                .await
+                .unwrap();
+            assert_eq!(result["output"], expected, "{include}");
+        }
+        let error = tool
+            .execute(json!({"pattern": "hit", "include": "[id].{ts"}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("`include` is not a valid glob: unclosed alternate group"),
+            "{error}"
+        );
+    }
+
+    /// `limit` counts files in the two file modes: a file with many matches
+    /// hides no other, and its count is complete.
+    #[tokio::test]
+    async fn limit_counts_files_outside_content_mode() {
+        let temp_dir = TempDir::new().unwrap();
+        let many = "hit\n".repeat(50);
+        seed(
+            temp_dir.path(),
+            &[("a", &many), ("b", "hit\n"), ("c", "hit\n")],
+        );
+        let tool = GrepTool::new().with_workspace(temp_dir.path());
+        for (mode, limit, output, truncated) in [
+            ("files_with_matches", 3, "a\nb\nc\n", false),
+            ("files_with_matches", 2, "a\nb\n", true),
+            ("count", 3, "a:50\nb:1\nc:1\n", false),
+            ("count", 1, "a:50\n", true),
+        ] {
+            let result = tool
+                .execute(json!({"pattern": "hit", "output_mode": mode, "limit": limit}))
+                .await
+                .unwrap();
+            assert_eq!(result["output"], output, "{mode} {limit}");
+            assert_eq!(result["truncated"], truncated, "{mode} {limit}");
+        }
+        // Exactly `limit` lines is everything there is.
+        for (limit, truncated) in [(52, false), (51, true)] {
+            let result = tool
+                .execute(json!({"pattern": "hit", "limit": limit}))
+                .await
+                .unwrap();
+            assert_eq!(result["output"].as_str().unwrap().lines().count(), limit);
+            assert_eq!(result["truncated"], truncated, "{limit}");
+        }
+    }
+
+    /// Every line once, matches told from context, and a break between
+    /// groups that do not touch.
+    #[tokio::test]
+    async fn context_is_merged_and_marked() {
+        let temp_dir = TempDir::new().unwrap();
+        seed(
+            temp_dir.path(),
+            &[("f", "1\nhit 2\nhit 3\n4\n5\n6\nhit 7\n"), ("g", "hit\n")],
+        );
+        let tool = GrepTool::new().with_workspace(temp_dir.path());
+        let result = tool
+            .execute(json!({"pattern": "hit", "context": 1}))
+            .await
+            .unwrap();
+        assert_eq!(
+            result["output"],
+            "f-1-1\nf:2:hit 2\nf:3:hit 3\nf-4-4\n--\nf-6-6\nf:7:hit 7\n--\ng:1:hit\n"
+        );
+        // A match left out by `limit` is not passed off as context.
+        let result = tool
+            .execute(json!({"pattern": "hit", "context": 2, "limit": 1}))
+            .await
+            .unwrap();
+        assert_eq!(result["output"], "f-1-1\nf:2:hit 2\n");
+        assert_eq!(result["truncated"], true);
+    }
+
+    /// A long line is cut around its match, and the whole output stops at
+    /// Read's cap.
+    #[tokio::test]
+    async fn long_lines_and_long_output_are_cut() {
+        let temp_dir = TempDir::new().unwrap();
+        let long = format!("{}needle{}", "é".repeat(5000), "x".repeat(5000));
+        seed(temp_dir.path(), &[("min.js", &format!("{long}\nafter\n"))]);
+        let tool = GrepTool::new().with_workspace(temp_dir.path());
+        let result = tool
+            .execute(json!({"pattern": "needle", "context": 1}))
+            .await
+            .unwrap();
+        let output = result["output"].as_str().unwrap();
+        assert!(output.starts_with("min.js:1:…é"), "{output}");
+        assert!(output.contains("éneedlex"), "{output}");
+        assert!(output.ends_with("x…\nmin.js-2-after\n"), "{output}");
+        assert!(output.len() < 1100, "{}", output.len());
+        assert_eq!(result["truncated"], false);
+
+        seed(
+            temp_dir.path(),
+            &[("min.js", &format!("{long}\n").repeat(400))],
+        );
+        let result = tool
+            .execute(json!({"pattern": "needle", "limit": 1000}))
+            .await
+            .unwrap();
+        let output = result["output"].as_str().unwrap();
+        assert!(output.len() <= MAX_CONTENT_BYTES, "{}", output.len());
+        assert!(output.len() > MAX_CONTENT_BYTES - 2000, "{}", output.len());
+        assert_eq!(result["truncated"], true);
+    }
+
+    /// A file named outright that cannot be searched is an error, not "no
+    /// match"; under a folder it is skipped and not counted.
+    #[tokio::test]
+    async fn a_file_that_is_not_text_is_not_reported_as_searched() {
+        let temp_dir = TempDir::new().unwrap();
+        seed(temp_dir.path(), &[("a.txt", "total\n")]);
+        std::fs::write(temp_dir.path().join("data.xlsx"), b"PK\xFF\0total").unwrap();
+        let tool = GrepTool::new().with_workspace(temp_dir.path());
+        let error = tool
+            .execute(json!({"pattern": "total", "path": "data.xlsx"}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("data.xlsx is not UTF-8 text"), "{error}");
+        let result = tool.execute(json!({"pattern": "total"})).await.unwrap();
+        assert_eq!(result["files_searched"], 1, "{result}");
+        assert_eq!(result["output"], "a.txt:1:total\n");
+    }
+
+    /// Files in the caller's workspace are named relative to it, wherever
+    /// the search starts; others are absolute.
+    #[tokio::test]
+    async fn files_are_named_from_the_callers_workspace() {
+        let shared = TempDir::new().unwrap();
+        let peko = TempDir::new().unwrap();
+        seed(peko.path(), &[("kb/MEMORY.md", "hit\n")]);
+        seed(shared.path(), &[("other.md", "hit\n")]);
+        let tool = GrepTool::new().with_workspace(shared.path());
+        let ctx = ToolContext::default_for_tool("Grep")
+            .with_workspace(peko.path().to_string_lossy().into_owned());
+        let resolved = peko.path().canonicalize().unwrap();
+        for path in [
+            peko.path().to_path_buf(),
+            peko.path().join("kb"),
+            peko.path().join("kb/MEMORY.md"),
+            // A path checked by the floor may arrive resolved.
+            resolved.join("kb"),
+        ] {
+            let result = tool
+                .execute_with_context(json!({"pattern": "hit", "path": path}), &ctx)
+                .await
+                .unwrap();
+            assert_eq!(
+                result["output"],
+                "kb/MEMORY.md:1:hit\n",
+                "{}",
+                path.display()
+            );
+        }
+        let result = tool
+            .execute_with_context(json!({"pattern": "hit", "path": shared.path()}), &ctx)
+            .await
+            .unwrap();
+        let other = super::super::slashed(&shared.path().join("other.md"));
+        assert_eq!(result["output"], format!("{other}:1:hit\n"));
     }
 
     #[tokio::test]

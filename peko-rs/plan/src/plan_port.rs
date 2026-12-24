@@ -108,8 +108,10 @@ pub trait PlanPort: Send + Sync + 'static {
 
     /// Flip a node's status. Stamps the node's `updated_at`; if the
     /// new status is `Blocked`, mirrors the reason into the parallel
-    /// `blocked_reason` field for cheap UI access. Returns
-    /// [`PlanError::InvalidNodeId`] if the node isn't present.
+    /// `blocked_reason` field for cheap UI access. A blocked or failed
+    /// step marked so again with an empty reason keeps the reason it has.
+    /// Returns [`PlanError::InvalidNodeId`] if the node isn't present and
+    /// [`PlanError::AlreadyClosed`] if the plan is closed.
     async fn mark_node_status(
         &self,
         plan_id: &str,
@@ -120,7 +122,8 @@ pub trait PlanPort: Send + Sync + 'static {
 
     /// Set or clear a node's `check_at` (ADR-084). Stamps the node's
     /// `updated_at`. Returns [`PlanError::InvalidNodeId`] if the node
-    /// isn't present.
+    /// isn't present or is completed, and [`PlanError::AlreadyClosed`] if
+    /// the plan is closed.
     async fn set_node_check_at(
         &self,
         plan_id: &str,
@@ -130,7 +133,8 @@ pub trait PlanPort: Send + Sync + 'static {
     ) -> Result<PlanRecord>;
 
     /// Record per-node evidence. Stamps the node's `updated_at`.
-    /// Returns [`PlanError::InvalidNodeId`] if the node isn't present.
+    /// Returns [`PlanError::InvalidNodeId`] if the node isn't present and
+    /// [`PlanError::AlreadyClosed`] if the plan is closed.
     async fn set_node_evidence(
         &self,
         plan_id: &str,
@@ -142,12 +146,9 @@ pub trait PlanPort: Send + Sync + 'static {
     /// Append a new node to an existing plan. Returns
     /// [`PlanError::AlreadyClosed`] if the plan has been closed.
     ///
-    /// **Idempotent on `node_id` collision:** if the supplied
-    /// `node.node_id` is already present in the plan, returns the
-    /// existing record unchanged (no error, no overwrite). The LLM
-    /// mental model is "I want this step in the plan" — if it's
-    /// already there, that's a success. New `step` text on a colliding
-    /// id is silently dropped (existing wins).
+    /// **Idempotent:** adding a step that is already there, with the same
+    /// `node_id` and `step` text, returns the record unchanged. The same
+    /// `node_id` with other text is [`PlanError::InvalidNodeId`].
     async fn add_node(
         &self,
         plan_id: &str,
@@ -200,21 +201,28 @@ impl PlanPort for PlanStorage {
         plan_id: &str,
         principal_id: &PrincipalId,
         node_id: &NodeId,
-        status: PlanNodeStatus,
+        mut status: PlanNodeStatus,
     ) -> Result<PlanRecord> {
-        let node_id_str = node_id.as_str().to_string();
         self.update(plan_id, principal_id, move |r| {
             let mut updated = r.clone();
-            let node = updated
-                .nodes
-                .iter_mut()
-                .find(|n| n.node_id == *node_id)
-                .ok_or_else(|| {
-                    PlanError::InvalidNodeId(format!(
-                        "node {node_id_str} not found in plan {}",
-                        updated.plan_id
-                    ))
-                })?;
+            let node = updated.node_to_change(node_id)?;
+            match (&node.status, &mut status) {
+                (
+                    PlanNodeStatus::Blocked { reason, since },
+                    PlanNodeStatus::Blocked {
+                        reason: new,
+                        since: new_since,
+                    },
+                ) if new.is_empty() => {
+                    new.clone_from(reason);
+                    *new_since = *since;
+                }
+                (
+                    PlanNodeStatus::Failed { reason, .. },
+                    PlanNodeStatus::Failed { reason: new, .. },
+                ) if new.is_empty() => new.clone_from(reason),
+                _ => {}
+            }
             node.status = status;
             node.updated_at = Utc::now();
             // A finished step needs no check-in (ADR-084).
@@ -241,19 +249,14 @@ impl PlanPort for PlanStorage {
         node_id: &NodeId,
         check_at: Option<chrono::DateTime<Utc>>,
     ) -> Result<PlanRecord> {
-        let node_id_str = node_id.as_str().to_string();
         self.update(plan_id, principal_id, move |r| {
             let mut updated = r.clone();
-            let node = updated
-                .nodes
-                .iter_mut()
-                .find(|n| n.node_id == *node_id)
-                .ok_or_else(|| {
-                    PlanError::InvalidNodeId(format!(
-                        "node {node_id_str} not found in plan {}",
-                        updated.plan_id
-                    ))
-                })?;
+            let node = updated.node_to_change(node_id)?;
+            if check_at.is_some() && matches!(node.status, PlanNodeStatus::Completed { .. }) {
+                return Err(PlanError::InvalidNodeId(format!(
+                    "step {node_id} is completed and has no check-in; give a `status` to reopen it"
+                )));
+            }
             node.check_at = check_at;
             node.updated_at = Utc::now();
             Ok(updated)
@@ -268,19 +271,9 @@ impl PlanPort for PlanStorage {
         node_id: &NodeId,
         evidence: NodeEvidence,
     ) -> Result<PlanRecord> {
-        let node_id_str = node_id.as_str().to_string();
         self.update(plan_id, principal_id, move |r| {
             let mut updated = r.clone();
-            let node = updated
-                .nodes
-                .iter_mut()
-                .find(|n| n.node_id == *node_id)
-                .ok_or_else(|| {
-                    PlanError::InvalidNodeId(format!(
-                        "node {node_id_str} not found in plan {}",
-                        updated.plan_id
-                    ))
-                })?;
+            let node = updated.node_to_change(node_id)?;
             node.evidence = Some(evidence);
             node.updated_at = Utc::now();
             Ok(updated)
@@ -294,23 +287,19 @@ impl PlanPort for PlanStorage {
         principal_id: &PrincipalId,
         node: PlanNode,
     ) -> Result<PlanRecord> {
-        let new_node_id = node.node_id.clone();
         self.update(plan_id, principal_id, move |r| {
+            r.ensure_open()?;
             let updated = r.clone();
-            if updated.closed.is_some() {
-                return Err(PlanError::AlreadyClosed);
-            }
-            // Idempotent on `node_id` collision: if the step is already
-            // in the plan, return the existing record unchanged. The
-            // LLM wanted the step in the plan, and it is — supplying
-            // a colliding `nodeId` on retry (or auto-assigned id that
-            // happens to land on an existing node) is a normal
-            // event, not an error. The LLM-facing tool surfaces this
-            // record so the agent can observe the step text didn't
-            // change. New `step` text on a colliding id is silently
-            // dropped — the existing node wins, by design.
-            if updated.nodes.iter().any(|n| n.node_id == new_node_id) {
-                return Ok(updated);
+            // The same step sent twice is a retry, not an error.
+            if let Some(there) = updated.nodes.iter().find(|n| n.node_id == node.node_id) {
+                if there.step == node.step {
+                    return Ok(updated);
+                }
+                return Err(PlanError::InvalidNodeId(format!(
+                    "step {} already exists: \"{}\"; use another nodeId, or mark_step to change \
+                     its status",
+                    there.node_id, there.step
+                )));
             }
             let mut appended = updated;
             appended.nodes.push(node);
@@ -540,7 +529,10 @@ mod tests {
             .close(&created.plan_id, &p, "again".into())
             .await
             .expect_err("second close must error");
-        assert!(matches!(err, PlanError::AlreadyClosed), "got {err:?}");
+        assert!(
+            matches!(err, PlanError::AlreadyClosed { .. }),
+            "got {err:?}"
+        );
     }
 
     #[tokio::test]
@@ -640,7 +632,10 @@ mod tests {
             .add_node(&created.plan_id, &p, new_node)
             .await
             .expect_err("closed-plan add must error");
-        assert!(matches!(err, PlanError::AlreadyClosed), "got {err:?}");
+        assert!(
+            matches!(err, PlanError::AlreadyClosed { .. }),
+            "got {err:?}"
+        );
     }
 
     /// Duplicate `node_id` on `add_node` is idempotent: returns the
@@ -675,12 +670,10 @@ mod tests {
         assert!(back.nodes.iter().any(|n| n.node_id == node.node_id));
     }
 
-    /// When a colliding `nodeId` arrives with different `step` text,
-    /// the existing node's `step` is preserved (existing wins). The
-    /// plan's step text isn't silently mutated by a re-send that
-    /// happens to land on a colliding id with different content.
+    /// A `nodeId` that names another step is refused, and that step stays
+    /// as it was.
     #[tokio::test]
-    async fn port_add_node_collision_preserves_existing_step_text() {
+    async fn port_add_node_refuses_another_steps_id() {
         let (_tmp, port) = port_in_tempdir().await;
         let p = PrincipalId::generate();
         let created = port
@@ -694,10 +687,12 @@ mod tests {
         // Build a colliding node with different `step` text.
         let mut colliding = sample_pending("DIFFERENT-step-text");
         colliding.node_id = original.node_id.clone();
-        let back = port
+        let err = port
             .add_node(&created.plan_id, &p, colliding)
             .await
-            .expect("collision should be Ok");
+            .expect_err("the id is another step's");
+        assert!(err.to_string().contains("original-step-text"), "{err}");
+        let back = port.get_for_principal(&created.plan_id, &p).await.unwrap();
         // Find the node by id — `step` text should be the original,
         // not the colliding payload.
         let kept = back
@@ -705,7 +700,79 @@ mod tests {
             .iter()
             .find(|n| n.node_id == original.node_id)
             .expect("node must still be present");
-        assert_eq!(kept.step, original.step, "existing step wins on collision");
+        assert_eq!(kept.step, original.step);
+        assert_eq!(back.nodes.len(), 2);
+    }
+
+    /// A closed plan takes no change to its steps, and says how to go on.
+    #[tokio::test]
+    async fn a_closed_plan_refuses_every_step_change() {
+        let (_tmp, port) = port_in_tempdir().await;
+        let p = PrincipalId::generate();
+        let created = port
+            .create(p.clone(), "t".into(), vec![sample_pending("a")])
+            .await
+            .unwrap();
+        let (plan, node) = (&created.plan_id, &created.nodes[0].node_id);
+        port.close(plan, &p, "shipped".into()).await.unwrap();
+        let evidence = NodeEvidence {
+            output: "x".into(),
+            artifacts: vec![],
+            decided_by: None,
+        };
+        let refusals = [
+            port.mark_node_status(plan, &p, node, PlanNodeStatus::InProgress)
+                .await,
+            port.set_node_check_at(plan, &p, node, Some(Utc::now()))
+                .await,
+            port.set_node_evidence(plan, &p, node, evidence).await,
+        ];
+        for refused in refusals {
+            let err = refused.expect_err("closed").to_string();
+            assert!(
+                err.contains("is closed (shipped)") && err.contains("new plan"),
+                "{err}"
+            );
+        }
+        let kept = port.get_for_principal(plan, &p).await.unwrap();
+        assert_eq!(kept.nodes, created.nodes);
+    }
+
+    /// Marking a step blocked or failed again without a reason keeps the
+    /// reason it had; another state drops it.
+    #[tokio::test]
+    async fn a_reason_stays_until_the_state_changes() {
+        let (_tmp, port) = port_in_tempdir().await;
+        let p = PrincipalId::generate();
+        let created = port
+            .create(p.clone(), "t".into(), vec![sample_pending("a")])
+            .await
+            .unwrap();
+        let (plan, node) = (&created.plan_id, &created.nodes[0].node_id);
+        let blocked = |reason: &str, at: i64| PlanNodeStatus::Blocked {
+            reason: reason.into(),
+            since: Utc.timestamp_opt(at, 0).unwrap(),
+        };
+        port.mark_node_status(plan, &p, node, blocked("waiting for Ana", 1))
+            .await
+            .unwrap();
+        let rec = port
+            .mark_node_status(plan, &p, node, blocked("", 2))
+            .await
+            .unwrap();
+        assert_eq!(rec.nodes[0].status, blocked("waiting for Ana", 1));
+        assert_eq!(
+            rec.nodes[0].blocked_reason.as_deref(),
+            Some("waiting for Ana")
+        );
+        port.mark_node_status(plan, &p, node, PlanNodeStatus::Pending)
+            .await
+            .unwrap();
+        let rec = port
+            .mark_node_status(plan, &p, node, blocked("", 3))
+            .await
+            .unwrap();
+        assert_eq!(rec.nodes[0].status, blocked("", 3));
     }
 
     #[tokio::test]

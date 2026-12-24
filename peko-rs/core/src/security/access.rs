@@ -23,8 +23,10 @@ use chrono::{DateTime, Utc};
 use peko_tools_core::{ActingFor, Compartment};
 use serde::{Deserialize, Serialize};
 
+use super::access_edit::{Change, Target};
 use super::floor;
-use super::matrix::{Cell, Clearance, Column, Matrix, Who};
+use super::matrix::{Cell, CellRule, Clearance, Column, Matrix, Selector, Who};
+use super::path_rows::{self, PathRow};
 
 /// The access file, at the workspace root.
 pub const ACCESS_FILE: &str = "ACCESS.toml";
@@ -78,7 +80,7 @@ pub fn brief_path(
     // The owner's own conversation has no rule that gives it a folder:
     // it takes the place a visitor's would have.
     let own = access
-        .rule_in(actor, Some(channel), false, same_actor)
+        .rule_in(actor, Some(channel), same_actor)
         .own_dir(&conversation)
         .or_else(|| access.visitors.own_dir(&conversation))?;
     Some(format!("{own}/{BRIEF_FILE}"))
@@ -276,10 +278,17 @@ pub struct Rule {
     /// Cells on parts of tools (ADR-134 D4): `Workflow:triage`,
     /// `Channel:remove`, `mcp:orders/refund`, `post:<channel>`, …
     pub parts: BTreeMap<String, Cell>,
-    /// Tools whose cell is `ask`: the owner decides each call.
+    /// Tools and MCP servers (`mcp:<server>`) whose cell is `ask`: the owner
+    /// decides each call.
     pub ask_tools: Vec<String>,
-    /// Paths a cell denies, workspace-relative.
-    pub denied_paths: Vec<String>,
+    /// Tools and MCP servers whose cell is `deny`: refused, never put to the
+    /// owner.
+    pub denied_tools: Vec<String>,
+    /// Every path row in force, whatever its cell: what decides a path.
+    /// `read` and `write` name the ones that share something.
+    pub paths: Vec<PathRow>,
+    /// Paths the owner approved this very call for (`true`: to write).
+    granted: Vec<(String, bool)>,
     /// Resources with an explicit `allow` cell: the reviewer does not look.
     pub unreviewed: Vec<String>,
 }
@@ -288,84 +297,135 @@ impl Rule {
     /// The rule `chain` resolves to (ADR-134 D6): for every resource any
     /// column of it names, the first column that names it decides.
     fn resolve(matrix: &Matrix, who: &Who<'_>, now: DateTime<Utc>) -> Self {
-        let chain = matrix.chain(who);
+        let meets = matrix.meets(who, now);
         let mut keys: Vec<&String> = Vec::new();
-        for key in chain.iter().flat_map(|(_, c)| c.ordered().map(|(k, _)| k)) {
-            if !keys.contains(&key) {
+        for key in meets.keys() {
+            if !keys.contains(&key) && path_rows::parse(key).is_none() {
                 keys.push(key);
             }
         }
+        // A row a higher or closer one speaks over shares nothing.
+        let shared = |write: bool| {
+            let runs = |path: &str| {
+                path_rows::deciding(&meets.paths, Path::new(""), Path::new(path), write)
+                    .is_some_and(|(row, _)| row.cell.runs())
+            };
+            let rows = meets.paths.iter();
+            rows.filter(|r| r.write == write && r.cell.runs() && runs(&r.path))
+                .map(|r| r.path.clone())
+                .collect()
+        };
         let mut rule = Self {
             tools: Vec::new(),
             mcp: Vec::new(),
-            read: Vec::new(),
-            write: Vec::new(),
-            own_base: chain.iter().find_map(|(_, c)| c.own_base.clone()),
-            own_max_bytes: chain
-                .iter()
-                .find_map(|(_, c)| c.own_max_bytes)
+            read: shared(false),
+            write: shared(true),
+            own_base: meets.setting(|c| c.own_base.clone()),
+            own_max_bytes: meets
+                .setting(|c| c.own_max_bytes)
                 .unwrap_or(DEFAULT_OWN_MAX_BYTES),
-            ask_owner: matrix.unlisted(who) == Cell::Ask,
-            unclear_asks: matrix.unclear(who) == Cell::Ask,
+            ask_owner: meets.setting(|c| c.unlisted) == Some(Cell::Ask),
+            unclear_asks: meets.setting(|c| c.unclear) == Some(Cell::Ask),
             parts: BTreeMap::new(),
             ask_tools: Vec::new(),
-            denied_paths: Vec::new(),
+            denied_tools: Vec::new(),
+            paths: meets.paths.clone(),
+            granted: Vec::new(),
             unreviewed: Vec::new(),
         };
         for key in keys {
-            let kind = key
-                .split_once(':')
-                .filter(|(k, _)| !matches!(*k, "read" | "write" | "post" | "mcp"))
-                .map(|(k, _)| k.to_string());
-            let Some((cell, _)) = matrix.cell(who, key, kind.as_deref(), now) else {
+            let kind = super::matrix::kind_of(key);
+            let Some((cell, _)) = meets.cell(key, kind) else {
                 continue;
             };
             if cell == Cell::Allow {
                 rule.unreviewed.push(key.clone());
             }
-            if let Some(path) = key.strip_prefix("read:") {
-                match cell {
-                    c if c.runs() => rule.read.push(path.to_string()),
-                    Cell::Deny => rule.denied_paths.push(path.to_string()),
-                    _ => {}
-                }
-            } else if let Some(path) = key.strip_prefix("write:") {
-                match cell {
-                    c if c.runs() => rule.write.push(path.to_string()),
-                    Cell::Deny => rule.denied_paths.push(path.to_string()),
-                    _ => {}
-                }
-            } else if let Some(server) = key.strip_prefix("mcp:").filter(|s| !s.contains('/')) {
-                if cell.runs() {
-                    rule.mcp.push(server.to_string());
-                }
-            } else if key.contains(':') {
+            if kind.is_some() || key.starts_with("post:") {
                 rule.parts.insert(key.clone(), cell);
-            } else if cell.runs() {
-                rule.tools.push(key.clone());
             } else if cell == Cell::Ask {
                 rule.ask_tools.push(key.clone());
+            } else if !cell.runs() {
+                rule.denied_tools.push(key.clone());
+            } else if let Some(server) = key.strip_prefix("mcp:") {
+                rule.mcp.push(server.to_string());
+            } else {
+                rule.tools.push(key.clone());
             }
         }
         rule
     }
 
-    /// The cell a call's part resolves to (`Workflow:triage`), if a cell
-    /// names it or its kind's other parts do. `None`: only the tool's own
-    /// cell applies.
+    /// The cell that decides a call's use of `resource`, one of the
+    /// [`super::matrix::resource_keys`]: its own row, else that of the
+    /// whole it is a part of (`kind`). `None` when neither is listed.
     #[must_use]
-    pub fn part_cell(&self, part: &str) -> Option<Cell> {
-        self.parts.get(part).copied()
+    pub fn call_cell(&self, resource: &str, kind: Option<&str>) -> Option<Cell> {
+        if let Some(cell) = self.parts.get(resource) {
+            return Some(*cell);
+        }
+        let whole = kind.unwrap_or(resource);
+        let has = |rows: &[String]| rows.iter().any(|row| row == whole);
+        if has(&self.denied_tools) {
+            Some(Cell::Deny)
+        } else if has(&self.ask_tools) {
+            Some(Cell::Ask)
+        } else if has(&self.unreviewed) {
+            Some(Cell::Allow)
+        } else {
+            whole
+                .strip_prefix("mcp:")
+                .map_or_else(|| self.allows_tool(whole), |server| self.allows_mcp(server))
+                .then_some(Cell::Review)
+        }
     }
 
-    /// Whether some part of `tool` runs, so the tool's own cell is not
-    /// the last word (`Workflow:triage` allowed, `Workflow` not).
+    /// The tools, MCP servers and parts of them the owner's file denies.
     #[must_use]
-    pub fn has_runnable_part(&self, tool: &str) -> bool {
-        let prefix = format!("{tool}:");
-        self.parts
+    pub fn denied(&self) -> Vec<&str> {
+        let parts = self
+            .parts
             .iter()
-            .any(|(key, cell)| key.starts_with(&prefix) && cell.runs())
+            .filter(|(_, cell)| matches!(cell, Cell::Deny | Cell::Propose))
+            .map(|(key, _)| key);
+        self.denied_tools
+            .iter()
+            .chain(parts)
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// Whether some part of `whole` (a tool, or `mcp:<server>`) runs or
+    /// is put to the owner, so the whole's own cell is not the last word
+    /// (`Workflow:triage` allowed, `Workflow` not).
+    #[must_use]
+    pub fn has_open_part(&self, whole: &str) -> bool {
+        self.parts.iter().any(|(key, cell)| {
+            super::matrix::kind_of(key) == Some(whole) && (cell.runs() || *cell == Cell::Ask)
+        })
+    }
+
+    /// What the path rows say of reading (or writing) `target`, and the row
+    /// that says it; `None` when none covers it. What the owner approved
+    /// runs, unless a row denies it or a closer one asks again. Both paths
+    /// must already be [`floor::resolve`]d.
+    #[must_use]
+    pub fn path_cell(
+        &self,
+        workspace: &Path,
+        target: &Path,
+        write: bool,
+    ) -> Option<(Cell, Option<&PathRow>)> {
+        let row = path_rows::deciding(&self.paths, workspace, target, write);
+        let depth = row.map_or(0, |(_, depth)| depth);
+        let approved = self.granted.iter().any(|(path, writes)| {
+            (*writes || !write)
+                && path_rows::covers(&workspace.join(path), target).is_some_and(|at| at >= depth)
+        });
+        match row {
+            Some((row, _)) if !(approved && row.cell == Cell::Ask) => Some((row.cell, Some(row))),
+            _ => approved.then_some((Cell::Allow, None)),
+        }
     }
 
     /// Whether the visitor may call the built-in `tool`.
@@ -471,18 +531,10 @@ impl Access {
         drop(columns);
         let now = Utc::now();
         let generic = |actor: &str| -> Rule {
-            Rule::resolve(
-                &matrix,
-                &Who {
-                    actor,
-                    conversation: None,
-                    mine: false,
-                    same_actor: &|a: &str, b: &str| a == b,
-                },
-                now,
-            )
+            let same = |a: &str, b: &str| a == b;
+            Rule::resolve(&matrix, &matrix.who(actor, None, &same), now)
         };
-        let visitors = generic("\u{0}visitor");
+        let visitors = generic(super::matrix::ANYONE);
         let contacts = matrix
             .actors
             .iter()
@@ -494,6 +546,15 @@ impl Access {
             matrix,
             error: None,
         })
+    }
+
+    /// [`Self::parse`] for a file of `workspace`: with whose peko it is, and
+    /// where its paths lead.
+    pub fn parse_at(text: &str, workspace: &Path) -> Result<Self, String> {
+        let mut access = Self::parse(text)?;
+        access.matrix.peko = super::owners::peko_at(workspace);
+        access.matrix.workspace = Some(workspace.to_path_buf());
+        Ok(access)
     }
 
     /// The seeded file: what a peko without an `ACCESS.toml` applies.
@@ -520,7 +581,9 @@ impl Access {
                 unclear_asks: false,
                 parts: BTreeMap::new(),
                 ask_tools: Vec::new(),
-                denied_paths: Vec::new(),
+                denied_tools: Vec::new(),
+                paths: Vec::new(),
+                granted: Vec::new(),
                 unreviewed: Vec::new(),
             },
             contacts: Vec::new(),
@@ -533,15 +596,12 @@ impl Access {
     /// [`Self::minimum`] when it cannot be read or parsed.
     #[must_use]
     pub fn load(workspace: &Path) -> Self {
-        match std::fs::read_to_string(workspace.join(ACCESS_FILE)) {
-            Ok(text) => {
-                // ADR-134 D11: a hand edit that widens someone's reach, or
-                // a broken file, leaves the last accepted copy in force.
-                let text = super::access_edit::guarded_text(workspace, text);
-                Self::parse(&text).unwrap_or_else(Self::minimum)
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::seeded(),
-            Err(e) => Self::minimum(e.to_string()),
+        // ADR-134 D11: a hand edit that widens someone's reach, or a broken
+        // file, leaves the last accepted copy in force.
+        match super::access_edit::in_force(workspace) {
+            Ok(Some(text)) => Self::parse_at(&text, workspace).unwrap_or_else(Self::minimum),
+            Ok(None) => Self::seeded(),
+            Err(e) => Self::minimum(e),
         }
     }
 
@@ -551,7 +611,7 @@ impl Access {
     /// column by exact id.
     #[must_use]
     pub fn rule_for(&self, actor: &str, same_actor: &dyn Fn(&str, &str) -> bool) -> Rule {
-        self.rule_in(actor, None, false, same_actor)
+        self.rule_in(actor, None, same_actor)
     }
 
     /// The rule for `actor` in `conversation` (ADR-134 D6): its `[actor]`
@@ -562,22 +622,13 @@ impl Access {
         &self,
         actor: &str,
         conversation: Option<&str>,
-        mine: bool,
         same_actor: &dyn Fn(&str, &str) -> bool,
     ) -> Rule {
         if self.error.is_some() {
             return self.visitors.clone();
         }
-        Rule::resolve(
-            &self.matrix,
-            &Who {
-                actor,
-                conversation,
-                mine,
-                same_actor,
-            },
-            Utc::now(),
-        )
+        let who = self.matrix.who(actor, conversation, same_actor);
+        Rule::resolve(&self.matrix, &who, Utc::now())
     }
 
     /// Every folder that holds conversations' own folders, under any rule.
@@ -591,22 +642,45 @@ impl Access {
             .chain(self.visitors.own_base.as_deref())
     }
 
+    /// Whether `stamp`, which has the owner's standing, has it by a
+    /// clearance the owner gave its actor and not as the owner themself.
+    #[must_use]
+    pub fn stands_by_clearance(
+        &self,
+        stamp: &ActingFor,
+        same_actor: &dyn Fn(&str, &str) -> bool,
+    ) -> bool {
+        stamp.actor != "runtime"
+            && self
+                .matrix
+                .has_owner_clearance(&self.matrix.who(&stamp.actor, None, same_actor))
+    }
+
+    /// The path rows `stamp`'s run meets, which has the owner's standing.
+    /// None while the file is refused, as for its other rows.
+    #[must_use]
+    pub fn owner_rows(
+        &self,
+        stamp: &ActingFor,
+        same_actor: &dyn Fn(&str, &str) -> bool,
+    ) -> OwnerRows {
+        if self.error.is_some() {
+            return OwnerRows::default();
+        }
+        let cleared = self.stands_by_clearance(stamp, same_actor);
+        let conversation = stamp.compartment.channel();
+        let who = self.matrix.who(&stamp.actor, conversation, same_actor);
+        let layers = self.matrix.owner_layers(!cleared, &who);
+        OwnerRows {
+            cleared,
+            rows: path_rows::in_force(&layers, conversation, Utc::now()),
+        }
+    }
+
     /// What `stamp` reaches under this file.
     #[must_use]
     pub fn for_stamp(&self, stamp: &ActingFor, same_actor: &dyn Fn(&str, &str) -> bool) -> Reach {
-        self.for_stamp_mine(stamp, false, same_actor)
-    }
-
-    /// [`Self::for_stamp`], knowing whether the actor is one of the owner's
-    /// other pekos (ADR-134 `[mine]`).
-    #[must_use]
-    pub fn for_stamp_mine(
-        &self,
-        stamp: &ActingFor,
-        mine: bool,
-        same_actor: &dyn Fn(&str, &str) -> bool,
-    ) -> Reach {
-        let rule = self.rule_in(&stamp.actor, stamp.compartment.channel(), mine, same_actor);
+        let rule = self.rule_in(&stamp.actor, stamp.compartment.channel(), same_actor);
         let own_dir = rule.own_dir(&stamp.compartment);
         let mut own_bases: Vec<String> = self.own_bases().map(str::to_string).collect();
         own_bases.sort();
@@ -617,6 +691,48 @@ impl Access {
             own_bases,
             error: self.error.clone(),
         }
+    }
+}
+
+/// The path rows an owner-standing run meets (ADR-134 D6): the owner's own,
+/// or those of an actor the owner gave their clearance.
+#[derive(Debug, Clone, Default)]
+pub struct OwnerRows {
+    pub cleared: bool,
+    pub rows: Vec<PathRow>,
+}
+
+impl OwnerRows {
+    /// The row that keeps `target` from the run, if one does. Both paths
+    /// must already be [`floor::resolve`]d.
+    #[must_use]
+    pub fn denial(&self, workspace: &Path, target: &Path, write: bool) -> Option<&PathRow> {
+        path_rows::deciding(&self.rows, workspace, target, write)
+            .map(|(row, _)| row)
+            .filter(|row| !row.cell.runs())
+    }
+}
+
+/// What an owner-standing run is told when a row of its column refuses.
+#[must_use]
+pub fn owner_refusal(
+    cleared: bool,
+    actor: &str,
+    resource: &str,
+    cell: Cell,
+    from: &Selector,
+) -> String {
+    let (cell, from) = (cell.as_str(), from.describe());
+    if cleared {
+        format!(
+            "`{resource}` is not available while acting for {actor}: the owner's ACCESS.toml \
+             gives them the owner's clearance but sets `{resource}` to `{cell}` ({from})."
+        )
+    } else {
+        format!(
+            "`{resource}` is turned off for this peko: your ACCESS.toml sets it to `{cell}` \
+             ({from}). Change it with `Access set` if you want it back."
+        )
     }
 }
 
@@ -636,10 +752,17 @@ pub struct Reach {
 /// Why a visitor's run does not reach a path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unreached {
-    /// The owner's file does not list it. The owner may be asked, when
-    /// the rule says so; `relative` is the path to list.
-    Unlisted { reason: String, relative: String },
-    /// No visitor reaches it, whatever the file or the owner says.
+    /// The owner decides: a row says `ask` (`asks`), or the owner's file
+    /// does not list it and the rule sends such requests to them.
+    /// `relative` is the path to list.
+    Unlisted {
+        reason: String,
+        relative: String,
+        asks: bool,
+    },
+    /// A row says `propose`: a write is filed for the owner.
+    Proposed { relative: String },
+    /// A row denies it, or no visitor reaches it whatever the file says.
     Never(String),
 }
 
@@ -648,6 +771,7 @@ impl Unreached {
     pub fn reason(&self) -> &str {
         match self {
             Self::Unlisted { reason, .. } | Self::Never(reason) => reason,
+            Self::Proposed { .. } => "changes to it are filed for the owner",
         }
     }
 }
@@ -679,6 +803,19 @@ impl Grant {
             Self::Read(_) => "read",
             Self::Write(_) => "write",
             Self::Part(_) => "cells",
+        }
+    }
+
+    /// What lets a call use `resource`, and nothing beside it: the part it
+    /// uses where it uses one, else the tool or server.
+    #[must_use]
+    pub fn of(resource: &str) -> Self {
+        if super::matrix::kind_of(resource).is_some() {
+            return Self::Part(resource.to_string());
+        }
+        match resource.strip_prefix("mcp:") {
+            Some(server) => Self::Mcp(server.to_string()),
+            None => Self::Tool(resource.to_string()),
         }
     }
 
@@ -771,53 +908,47 @@ impl Reach {
             };
             return Some(Unreached::Never(format!("{what}. {}", self.reachable())));
         }
-        let listed = |paths: &[String]| paths.iter().any(|path| under(&relative, path));
-        if listed(&self.rule.write) || (!write && listed(&self.rule.read)) {
-            return None;
-        }
-        let reason = if write && listed(&self.rule.read) {
-            format!(
-                "{relative} is read-only in this conversation. {}",
-                self.reachable()
-            )
-        } else {
-            format!(
-                "{relative} is not shared with this conversation. {}",
-                self.reachable()
-            )
+        let (reason, asks) = match self.rule.path_cell(workspace, target, write) {
+            Some((cell, _)) if cell.runs() => return None,
+            Some((Cell::Propose, Some(_))) if write => {
+                return Some(Unreached::Proposed { relative })
+            }
+            Some((Cell::Ask, Some(row))) => (
+                format!(
+                    "{relative} needs the owner's yes each time: their ACCESS.toml sets `{}` to \
+                     `ask`",
+                    row.resource()
+                ),
+                true,
+            ),
+            Some((cell, row)) => {
+                return Some(Unreached::Never(format!(
+                    "{relative} is not available in this conversation: the owner's ACCESS.toml \
+                     sets `{}` to `{}`. {}",
+                    row.map(PathRow::resource).unwrap_or_default(),
+                    cell.as_str(),
+                    self.reachable()
+                )))
+            }
+            None => {
+                let read_only = write && self.path_refusal(workspace, target, false).is_none();
+                let what = if read_only {
+                    "read-only in"
+                } else {
+                    "not shared with"
+                };
+                let reachable = self.reachable();
+                (
+                    format!("{relative} is {what} this conversation. {reachable}"),
+                    false,
+                )
+            }
         };
-        Some(Unreached::Unlisted { reason, relative })
-    }
-
-    /// What a search from `target` may walk into: the reachable paths
-    /// under it (this conversation's own folder and the listed `read` and
-    /// `write` paths), absolute. A visitor's `Glob` / `Grep` from a folder
-    /// above them, such as the workspace itself, walks only these and the
-    /// folders leading to them, instead of being refused (ADR-113). Empty
-    /// when nothing reachable lies under `target`. Both paths must
-    /// already be [`floor::resolve`]d.
-    #[must_use]
-    pub fn search_scope(&self, workspace: &Path, target: &Path) -> Vec<PathBuf> {
-        let Ok(relative) = target.strip_prefix(workspace) else {
-            return Vec::new();
-        };
-        let relative = relative.to_string_lossy().replace('\\', "/");
-        let relative = relative.trim_end_matches('/');
-        let mut scope: Vec<PathBuf> = self
-            .own_dir
-            .iter()
-            .chain(&self.rule.read)
-            .chain(&self.rule.write)
-            .filter(|path| relative.is_empty() || under(path, relative))
-            .map(|path| {
-                let mut full = workspace.to_path_buf();
-                full.extend(path.split('/'));
-                full
-            })
-            .collect();
-        scope.sort();
-        scope.dedup();
-        scope
+        Some(Unreached::Unlisted {
+            reason,
+            relative,
+            asks,
+        })
     }
 
     /// This reach with `grant` added: what an owner-approved call runs
@@ -825,17 +956,16 @@ impl Reach {
     #[must_use]
     pub fn with_grant(&self, grant: &Grant) -> Self {
         let mut reach = self.clone();
-        let list = match grant {
-            Grant::Tool(_) => &mut reach.rule.tools,
-            Grant::Mcp(_) => &mut reach.rule.mcp,
-            Grant::Read(_) => &mut reach.rule.read,
-            Grant::Write(_) => &mut reach.rule.write,
+        let rule = &mut reach.rule;
+        match grant {
+            Grant::Tool(tool) => rule.tools.push(tool.clone()),
+            Grant::Mcp(server) => rule.mcp.push(server.clone()),
+            Grant::Read(path) => rule.granted.push((path.clone(), false)),
+            Grant::Write(path) => rule.granted.push((path.clone(), true)),
             Grant::Part(part) => {
-                reach.rule.parts.insert(part.clone(), Cell::Allow);
-                return reach;
+                rule.parts.insert(part.clone(), Cell::Allow);
             }
-        };
-        list.push(grant.value().to_string());
+        }
         reach
     }
 
@@ -853,6 +983,16 @@ impl Reach {
         }
         if !self.rule.read.is_empty() {
             parts.push(format!("read only: {}", list(&self.rule.read)));
+        }
+        let kept: Vec<String> = self
+            .rule
+            .paths
+            .iter()
+            .filter(|row| !row.cell.runs())
+            .map(|row| format!("`{}` ({})", row.resource(), row.cell.as_str()))
+            .collect();
+        if !kept.is_empty() {
+            parts.push(format!("except {}", kept.join(", ")));
         }
         if parts.is_empty() {
             "No workspace files are shared with this conversation.".into()
@@ -897,6 +1037,16 @@ fn clean(section: &str, key: &str, raw: &str) -> Result<String, String> {
         return bad("names the whole workspace; list the folders to share");
     }
     Ok(parts.join("/"))
+}
+
+/// `resource` as a column keeps its row, whatever spelling it is given in.
+/// A path no column would take is returned as it is.
+pub(super) fn row_of(resource: &str) -> String {
+    match resource.split_once(':') {
+        Some((kind @ ("read" | "write"), path)) => clean("", kind, path)
+            .map_or_else(|_| resource.to_string(), |path| format!("{kind}:{path}")),
+        _ => super::matrix::mcp_row(resource),
+    }
 }
 
 /// The folder an `own` template keeps conversations in: the template
@@ -953,13 +1103,7 @@ pub fn reach_by_keys(
     if !stamp.is_untrusted() {
         return None;
     }
-    let same_actor = |a: &str, b: &str| match (
-        a.parse::<peko_subject::ActorRef>(),
-        b.parse::<peko_subject::ActorRef>(),
-    ) {
-        (Ok(a), Ok(b)) => keys.same_actor(&a, &b),
-        _ => a == b,
-    };
+    let same_actor = |a: &str, b: &str| super::same_address(keys, a, b);
     Some(Access::load(workspace).for_stamp(stamp, &same_actor))
 }
 
@@ -974,16 +1118,11 @@ pub fn grant_always(
     same_actor: &dyn Fn(&str, &str) -> bool,
     grant: &Grant,
 ) -> Result<(), String> {
+    use super::access_edit::{current_text, ready, write_accepted};
     use toml_edit::{Array, DocumentMut, Item, Table};
 
-    let path = workspace.join(ACCESS_FILE);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            seed_text(&legacy_visitor_servers(workspace))
-        }
-        Err(e) => return Err(e.to_string()),
-    };
+    ready(workspace, None)?;
+    let text = current_text(workspace);
     // A file that is refused must be fixed by hand first: adding to it
     // would not take effect, and could hide what is wrong.
     let parsed = Access::parse(&text).map_err(|e| format!("ACCESS.toml is not valid ({e})"))?;
@@ -993,9 +1132,10 @@ pub fn grant_always(
     // ADR-134: a version-2 file, or a grant only cells can say, takes a
     // cell in the actor's column.
     if parsed.matrix.version >= 2 || matches!(grant, Grant::Part(_)) {
-        let updated = set_cell_in(&mut doc, actor, same_actor, &grant.resource(), "allow")?;
-        Access::parse(&updated).map_err(|e| format!("the change would not be valid ({e})"))?;
-        return super::access_edit::write_accepted(workspace, &updated);
+        let resource = grant.resource();
+        let updated =
+            super::access_edit::give(&text, workspace, actor, same_actor, &resource, Cell::Allow)?;
+        return write_accepted(workspace, &text, &updated);
     }
 
     let existing = doc
@@ -1049,69 +1189,12 @@ pub fn grant_always(
 
     let updated = doc.to_string();
     Access::parse(&updated).map_err(|e| format!("the change would not be valid ({e})"))?;
-    super::access_edit::write_accepted(workspace, &updated)
-}
-
-/// Write `resource = cell` in `actor`'s column of `doc` (ADR-134),
-/// making the file version 2 if it was not. A `[contact]` section the
-/// actor already has keeps its cells there (it still replaces
-/// `[visitors]` whole); otherwise the cell goes in `[actor."…".cells]`.
-/// Returns the new text.
-pub fn set_cell_in(
-    doc: &mut toml_edit::DocumentMut,
-    actor: &str,
-    same_actor: &dyn Fn(&str, &str) -> bool,
-    resource: &str,
-    cell: &str,
-) -> Result<String, String> {
-    use toml_edit::{Item, Table};
-    if doc.get("version").and_then(Item::as_integer).unwrap_or(1) < 2 {
-        let mut fresh = toml_edit::DocumentMut::new();
-        fresh.insert("version", toml_edit::value(2));
-        for (key, item) in doc.iter() {
-            fresh.insert(key, item.clone());
-        }
-        *doc = fresh;
-    }
-    let kind = ["contact", "actor"]
-        .into_iter()
-        .find_map(|kind| {
-            doc.get(kind).and_then(Item::as_table).and_then(|t| {
-                t.iter()
-                    .map(|(k, _)| k.to_string())
-                    .find(|k| k == actor || same_actor(k, actor))
-                    .map(|k| (kind, k))
-            })
-        })
-        .unwrap_or(("actor", actor.to_string()));
-    let (kind, key) = kind;
-    if !doc.contains_key(kind) {
-        let mut t = Table::new();
-        t.set_implicit(true);
-        doc.insert(kind, Item::Table(t));
-    }
-    let columns = doc[kind]
-        .as_table_mut()
-        .ok_or_else(|| format!("`{kind}` in ACCESS.toml is not a table"))?;
-    if !columns.contains_key(&key) {
-        columns.insert(&key, Item::Table(Table::new()));
-    }
-    let column = columns[key.as_str()]
-        .as_table_mut()
-        .ok_or("the actor's column in ACCESS.toml is not a table")?;
-    if !column.contains_key("cells") {
-        column.insert("cells", Item::Table(Table::new()));
-    }
-    let cells = column["cells"]
-        .as_table_mut()
-        .ok_or("`cells` in ACCESS.toml is not a table")?;
-    cells.insert(resource, toml_edit::value(cell));
-    Ok(doc.to_string())
+    write_accepted(workspace, &text, &updated)
 }
 
 /// What a sharing screen edits of one section of `ACCESS.toml`: the
-/// lists and the `ask_owner` switch. `own` and `own_max_bytes` are kept
-/// as the file has them.
+/// lists and the `ask_owner` switch. The rest of the section is kept as
+/// the file has it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Shared {
@@ -1129,63 +1212,77 @@ pub struct Shared {
 
 impl From<&Rule> for Shared {
     fn from(rule: &Rule) -> Self {
+        // Whoever has a folder has what is in it, and whoever may change it
+        // may read it: a row that another one speaks for adds nothing.
+        let decides = |path: &str, write: bool| {
+            path_rows::deciding(&rule.paths, Path::new(""), Path::new(path), write)
+                .map(|(row, _)| row)
+                .filter(|row| row.cell.runs())
+        };
+        let (mut read, mut write) = (Vec::new(), Vec::new());
+        for row in &rule.paths {
+            let changes = decides(&row.path, true);
+            if changes == Some(row) {
+                write.push(row.path.clone());
+            }
+            // A `write:` row that something keeps from writing still reads.
+            if decides(&row.path, false) == Some(row) && (!row.write || changes.is_none()) {
+                read.push(row.path.clone());
+            }
+        }
         Self {
             tools: rule.tools.clone(),
             mcp: rule.mcp.clone(),
-            read: rule.read.clone(),
-            write: rule.write.clone(),
+            read,
+            write,
             ask_owner: rule.ask_owner,
         }
     }
 }
 
-/// `[visitors]` and the contact sections of the file in `workspace`, as
-/// the file writes them (`public/` stays `public/`), for a sharing
-/// screen to edit. The seeded default when there is no file; an error
+impl Shared {
+    /// The rows the lists stand for, as a column of `section` keeps them.
+    fn rows(&self, section: &str) -> Result<Vec<String>, String> {
+        let mut rows = self.tools.clone();
+        rows.extend(self.mcp.iter().map(|id| row_of(&format!("mcp:{id}"))));
+        for (kind, paths) in [("read", &self.read), ("write", &self.write)] {
+            for path in paths {
+                rows.push(format!("{kind}:{}", clean(section, kind, path)?));
+            }
+        }
+        Ok(rows)
+    }
+}
+
+/// What `[visitors]` and each person with rules of their own in the file of
+/// `workspace` reach, for a sharing screen to edit: a version-1 file's
+/// sections as written (`public/` stays `public/`), and from version 2 on
+/// what each column comes to, a person's with everyone's below it. Someone
+/// whose column holds only what the screen has no place for is in
+/// [`unshown`] instead. The seeded default when there is no file; an error
 /// when it is refused.
 pub fn shared_as_written(workspace: &Path) -> Result<(Shared, Vec<(String, Shared)>), String> {
-    let text = match std::fs::read_to_string(workspace.join(ACCESS_FILE)) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            seed_text(&legacy_visitor_servers(workspace))
-        }
-        Err(e) => return Err(e.to_string()),
-    };
-    let access = Access::parse(&text)?;
+    let text = super::access_edit::in_force(workspace)?.unwrap_or_else(|| seeded_text(workspace));
+    shared_in(workspace, &text)
+}
+
+/// [`shared_as_written`] of `text`.
+fn shared_in(workspace: &Path, text: &str) -> Result<(Shared, Vec<(String, Shared)>), String> {
+    let access = Access::parse(text)?;
     if access.matrix.version >= 2 {
-        // ADR-134: a sharing screen edits each column's plain lists.
-        let shared = |column: &Column| {
-            let mut out = Shared {
-                ask_owner: column.unlisted == Some(Cell::Ask),
-                ..Shared::default()
-            };
-            for (key, rule) in column.ordered() {
-                if !rule.cell.runs() {
-                    continue;
-                }
-                if let Some(path) = key.strip_prefix("read:") {
-                    out.read.push(path.to_string());
-                } else if let Some(path) = key.strip_prefix("write:") {
-                    out.write.push(path.to_string());
-                } else if let Some(server) = key.strip_prefix("mcp:").filter(|s| !s.contains('/')) {
-                    out.mcp.push(server.to_string());
-                } else if !key.contains(':') {
-                    out.tools.push(key.clone());
-                }
+        let everyones = Shared::from(&access.visitors).rows("[visitors]")?;
+        let mut people: Vec<(String, Shared)> = Vec::new();
+        for (address, column) in &access.matrix.actors {
+            // The first of two sections is the one in force.
+            if !people.iter().any(|(listed, _)| listed == address)
+                && (column.is_empty() || column_parts(column, &everyones).0)
+            {
+                people.push((address.clone(), shown(workspace, text, address)?));
             }
-            out
-        };
-        return Ok((
-            shared(&access.matrix.visitors),
-            access
-                .matrix
-                .actors
-                .iter()
-                .map(|(address, column)| (address.clone(), shared(column)))
-                .collect(),
-        ));
+        }
+        return Ok((Shared::from(&access.visitors), people));
     }
-    let raw: RawFile = toml::from_str(&text).map_err(|e| e.to_string())?;
+    let raw: RawFile = toml::from_str(text).map_err(|e| e.to_string())?;
     let shared = |rule: RawRule| Shared {
         tools: rule.tools,
         mcp: rule.mcp,
@@ -1200,6 +1297,75 @@ pub fn shared_as_written(workspace: &Path) -> Result<(Shared, Vec<(String, Share
             .map(|(address, rule)| (address, shared(rule)))
             .collect(),
     ))
+}
+
+/// Whether a sharing screen shows `row` of a person's column: one that gives
+/// something, or keeps back what everyone has, everywhere and for good.
+fn on_screen(row: &str, rule: &CellRule, everyones: &[String]) -> bool {
+    super::matrix::kind_of(row).is_none()
+        && !row.starts_with("post:")
+        && rule.until.is_none()
+        && rule.in_.is_empty()
+        && (rule.cell.runs() || everyones.iter().any(|r| r == row))
+}
+
+/// Whether a person's column holds something a sharing screen shows, and
+/// whether it holds something the screen does not.
+fn column_parts(column: &Column, everyones: &[String]) -> (bool, bool) {
+    let mut cells = column.cells.iter();
+    let seen = |(row, rule): (&String, &CellRule)| on_screen(row, rule, everyones);
+    let shows = column.whole
+        || column.unlisted.is_some()
+        || column.unclear.is_some()
+        || cells.clone().any(seen);
+    let hides = column.clearance.is_some()
+        || column.budget.is_some()
+        || !column.tags.is_empty()
+        || !cells.all(seen);
+    (shows, hides)
+}
+
+/// Someone whose rules are not all on a sharing screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unshown {
+    pub address: String,
+    /// They have the owner's clearance, which the screen's rules do not
+    /// lessen.
+    pub cleared: bool,
+}
+
+/// The people with rules in the file of `workspace` that a sharing screen
+/// does not show: a clearance, tags, a budget, a rule about one workflow or
+/// one file, one for some conversations or until some day. None while the
+/// file is refused.
+#[must_use]
+pub fn unshown(workspace: &Path) -> Vec<Unshown> {
+    let access = Access::load(workspace);
+    let everyones = Shared::from(&access.visitors)
+        .rows("[visitors]")
+        .unwrap_or_default();
+    let same = |a: &str, b: &str| a == b;
+    let mut out: Vec<Unshown> = Vec::new();
+    for (address, column) in &access.matrix.actors {
+        let cleared = access
+            .matrix
+            .has_owner_clearance(&access.matrix.who(address, None, &same));
+        if (cleared || column_parts(column, &everyones).1)
+            && !out.iter().any(|listed| listed.address == *address)
+        {
+            out.push(Unshown {
+                address: address.clone(),
+                cleared,
+            });
+        }
+    }
+    out
+}
+
+/// What `address` reaches under `text`, as a sharing screen shows it.
+fn shown(workspace: &Path, text: &str, address: &str) -> Result<Shared, String> {
+    let access = Access::parse_at(text, workspace)?;
+    Ok(Shared::from(&access.rule_for(address, &|a, b| a == b)))
 }
 
 /// The MCP servers defined in `workspace/mcp/`, by id: what a visitor
@@ -1237,27 +1403,60 @@ pub fn mcp_servers(workspace: &Path) -> Vec<String> {
 }
 
 /// Write what a sharing screen chose: `visitors` for `[visitors]`, and
-/// `people` as the whole set of `[contact."<address>"]` sections (one
-/// missing from it is removed; a new one starts from `[visitors]`'s
-/// `own` settings). Only values that change are rewritten, so the
-/// file's comments and the owner's other settings stay. Nothing is
-/// written unless the result is valid; it replaces the file at once.
+/// `people` as everyone with rules of their own on it, each then reaching
+/// what it shows for them. One missing from it goes back to everyone's
+/// rules, but for what [`unshown`] says of them. Only what differs is
+/// written, so the file's comments and the owner's other rules stay. In a
+/// version-1 file a person is a `[contact."<address>"]` section, a new one
+/// starting from `[visitors]`'s `own` settings; from version 2 on, the
+/// differences are rows of the columns they are in ([`set_shared_rows`]).
+/// Nothing is written unless the result is valid; it replaces the file at
+/// once.
 pub fn set_shared(
     workspace: &Path,
     visitors: &Shared,
     people: &[(String, Shared)],
 ) -> Result<Access, String> {
+    use super::access_edit::{current_text, ready, write_accepted};
     use toml_edit::{DocumentMut, Item, Table};
 
-    let path = workspace.join(ACCESS_FILE);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            seed_text(&legacy_visitor_servers(workspace))
+    ready(workspace, None)?;
+    let text = current_text(workspace);
+    let parsed = Access::parse(&text)
+        .map_err(|e| format!("ACCESS.toml is not valid ({e}); fix it first"))?;
+    // Someone who has a column keeps it, by whichever address they are named.
+    let same = super::access_edit::same_actor_at(workspace);
+    let actors = &parsed.matrix.actors;
+    let people = &people
+        .iter()
+        .map(|(address, rules)| {
+            let address = address.trim();
+            let address = if actors.iter().any(|(a, _)| a == address) {
+                address.to_string()
+            } else {
+                super::access_edit::own_column(&parsed.matrix, address, &same)
+            };
+            (address, rules.clone())
+        })
+        .collect::<Vec<_>>()[..];
+    let mut seen: Vec<&str> = Vec::new();
+    for (address, _) in people {
+        let address = address.trim();
+        if address.is_empty() {
+            return Err("a person's section needs an address".into());
         }
-        Err(e) => return Err(e.to_string()),
-    };
-    Access::parse(&text).map_err(|e| format!("ACCESS.toml is not valid ({e}); fix it first"))?;
+        if seen.contains(&address) {
+            return Err(format!("`{address}` is listed twice"));
+        }
+        seen.push(address);
+    }
+    if parsed.matrix.version >= 2 {
+        let updated = set_shared_rows(workspace, text.clone(), visitors, people)
+            .map_err(|e| format!("the change would not be valid: {e}"))?;
+        let access = Access::parse(&updated)?;
+        write_accepted(workspace, &text, &updated)?;
+        return Ok(access);
+    }
     let mut doc: DocumentMut = text
         .parse()
         .map_err(|e: toml_edit::TomlError| e.to_string())?;
@@ -1279,17 +1478,6 @@ pub fn set_shared(
         })
         .collect();
 
-    let mut seen: Vec<&str> = Vec::new();
-    for (address, _) in people {
-        let address = address.trim();
-        if address.is_empty() {
-            return Err("a person's section needs an address".into());
-        }
-        if seen.contains(&address) {
-            return Err(format!("`{address}` is listed twice"));
-        }
-        seen.push(address);
-    }
     if people.is_empty() {
         doc.remove("contact");
     } else {
@@ -1328,8 +1516,350 @@ pub fn set_shared(
     let updated = doc.to_string();
     let access =
         Access::parse(&updated).map_err(|e| format!("the change would not be valid: {e}"))?;
-    super::access_edit::write_accepted(workspace, &updated)?;
+    write_accepted(workspace, &text, &updated)?;
     Ok(access)
+}
+
+/// [`set_shared`] for a matrix: `text` with what the owner changed.
+fn set_shared_rows(
+    workspace: &Path,
+    mut text: String,
+    visitors: &Shared,
+    people: &[(String, Shared)],
+) -> Result<String, String> {
+    use super::access_edit;
+    let (everyone, listed) = shared_in(workspace, &text)?;
+    let asked: Vec<&str> = people.iter().map(|(address, _)| address.trim()).collect();
+    let was = text.clone();
+    text = turn(workspace, text, None, &everyone, visitors)?;
+    let changed = text != was;
+    for (address, _) in listed.iter().filter(|(a, _)| !asked.contains(&a.as_str())) {
+        text = use_everyones(workspace, &text, address)?;
+    }
+    for (address, (_, wanted)) in asked.into_iter().zip(people) {
+        let mut doc: toml_edit::DocumentMut = text
+            .parse()
+            .map_err(|e: toml_edit::TomlError| e.to_string())?;
+        super::access_edit::actor_table(&mut doc, address)?;
+        text = doc.to_string();
+        let matrix = Access::parse(&text)?.matrix;
+        let same = |a: &str, b: &str| a == b;
+        let known = listed.iter().find(|(a, _)| a == address);
+        let mut untouched = false;
+        let had = match known {
+            // With the owner's clearance a person has more than the screen
+            // shows, and a row here would take it away: only what the owner
+            // changed for them counts.
+            Some((_, had)) if matrix.has_owner_clearance(&matrix.who(address, None, &same)) => {
+                had.clone()
+            }
+            // Everyone's rules just changed under theirs: they keep what
+            // they had, but for what the owner changed for them.
+            Some((_, had)) if changed => {
+                let (old, new) = (had.rows(address)?, wanted.rows(address)?);
+                let chosen: Vec<&String> = old
+                    .iter()
+                    .filter(|r| !new.contains(r))
+                    .chain(new.iter().filter(|r| !old.contains(r)))
+                    .collect();
+                untouched = chosen.is_empty() && had.ask_owner == wanted.ask_owner;
+                text = access_edit::keep(&was, &text, workspace, address, &same, &chosen)?;
+                had.clone()
+            }
+            _ => shown(workspace, &text, address)?,
+        };
+        text = turn(workspace, text, Some(address), &had, wanted)?;
+        if untouched && access_edit::keep(&was, &text, workspace, address, &same, &[])? != text {
+            return Err(access_edit::cannot_keep("what they may do", address, None));
+        }
+    }
+    Ok(text)
+}
+
+/// `text` with the rows and the switch that `had` and `wanted` differ in,
+/// for `person` or everyone. Each such row of the column is taken out. Then
+/// one turned on that no lower column gives is reviewed, as a listed one
+/// is, and one turned off that a lower column gives is denied, or put to
+/// the owner where the person's requests are, each with what is decided
+/// inside it as it was ([`access_edit::give`]). What may be changed may be
+/// read. A row can speak over another, so this is done until the screen
+/// shows `wanted`.
+///
+/// [`access_edit::give`]: super::access_edit::give
+fn turn(
+    workspace: &Path,
+    mut text: String,
+    person: Option<&str>,
+    had: &Shared,
+    wanted: &Shared,
+) -> Result<String, String> {
+    let column = person.map_or(Target::Visitors, |a| Target::Actor(a.to_string()));
+    let section = person.map_or("[visitors]".into(), |a| format!("[actor.\"{a}\"]"));
+    let row = |resource: &str, cell: Option<Cell>| Change::Cell {
+        column: column.clone(),
+        resource: resource.to_string(),
+        cell,
+        until: None,
+    };
+    let (old, new) = (had.rows(&section)?, wanted.rows(&section)?);
+    let off = old.iter().filter(|r| !new.contains(r));
+    let on: Vec<&String> = new.iter().filter(|r| !old.contains(r)).collect();
+    let mut changes: Vec<Change> = off
+        .chain(on.iter().copied())
+        .map(|r| row(r, None))
+        .collect();
+    // What may be changed on this screen may be read.
+    let read_too = on
+        .iter()
+        .filter_map(|r| r.strip_prefix("write:"))
+        .map(|path| format!("read:{path}"));
+    changes.extend(read_too.filter(|r| !new.contains(r)).map(|r| row(&r, None)));
+    if had.ask_owner != wanted.ask_owner {
+        let cell = if wanted.ask_owner {
+            Cell::Ask
+        } else {
+            Cell::Deny
+        };
+        changes.extend(["unlisted", "unclear"].map(|key| Change::Setting {
+            column: column.clone(),
+            key: key.into(),
+            value: Some(cell.as_str().into()),
+        }));
+    }
+    // A thing that is off asks the owner only where the switch says so.
+    let matrix = Access::parse(&text)?.matrix;
+    let own = person.and_then(|a| matrix.actors.iter().find(|(x, _)| x == a));
+    if had.ask_owner && !wanted.ask_owner {
+        let everyones = Shared::from(&Access::parse(&text)?.visitors).rows("[visitors]")?;
+        for (key, rule) in own.iter().flat_map(|(_, column)| &column.cells) {
+            if rule.cell == Cell::Ask && !on.contains(&key) && on_screen(key, rule, &everyones) {
+                changes.push(row(key, Some(Cell::Deny)));
+            }
+        }
+    }
+    let reader = person.unwrap_or(super::matrix::ANYONE);
+    let unread_before = unread(workspace, &text, reader, &new)?;
+    if !changes.is_empty() {
+        text = super::access_edit::apply(&text, &changes)?;
+    }
+    // With the owner's clearance a person has more than the screen shows:
+    // only what the owner changed for them is written.
+    let matrix = Access::parse_at(&text, workspace)?.matrix;
+    let same = |a: &str, b: &str| a == b;
+    let cleared = person.is_some_and(|a| matrix.has_owner_clearance(&matrix.who(a, None, &same)));
+    let ours = |r: &String| !cleared || old.contains(r) != new.contains(r);
+    // One row may take others with it.
+    let mut tried: Vec<String> = Vec::new();
+    while !tried.contains(&text) {
+        tried.push(text.clone());
+        let shows = shown(workspace, &text, reader)?.rows(&section)?;
+        let extra = shows.iter().find(|r| !new.contains(r) && ours(r));
+        let closed = unread(workspace, &text, reader, &new)?;
+        let closed =
+            |r: &String| closed.contains(r) && (on.contains(&r) || !unread_before.contains(r));
+        let missing = |of: &str| {
+            let mut rows = new.iter().filter(|r| r.starts_with(of));
+            rows.find(|r| (!shows.contains(r) || closed(r)) && ours(r))
+        };
+        let off = if wanted.ask_owner {
+            Cell::Ask
+        } else {
+            Cell::Deny
+        };
+        let (resource, cell) = match (missing("write:"), extra, missing("")) {
+            (Some(resource), ..) | (None, None, Some(resource)) => (resource, Cell::Review),
+            (None, Some(resource), _) => (resource, off),
+            (None, None, None) => return Ok(text),
+        };
+        text = match person {
+            Some(address) => {
+                let kept = if cell.runs() {
+                    None
+                } else {
+                    said_by(workspace, &text, address, resource, &new, &old)?
+                };
+                if let Some(kept) = kept {
+                    text = kept;
+                    continue;
+                }
+                let given =
+                    super::access_edit::give(&text, workspace, address, &same, resource, cell)?;
+                // What kept them from reading it goes.
+                let write = resource.strip_prefix("write:").filter(|_| cell.runs());
+                match write.map(|path| format!("read:{path}")) {
+                    Some(read) if !new.contains(&read) => {
+                        super::access_edit::apply(&given, &[row(&read, None)])?
+                    }
+                    _ => given,
+                }
+            }
+            // Nothing is below everyone's column.
+            None => {
+                let cell = Some(cell).filter(|cell| cell.runs());
+                super::access_edit::apply(&text, &[row(resource, cell)])?
+            }
+        };
+    }
+    Err("the choices cannot all be kept together".into())
+}
+
+/// Those of `rows` that let `reader` change what they may not read, without a
+/// row for reading among them.
+fn unread(
+    workspace: &Path,
+    text: &str,
+    reader: &str,
+    rows: &[String],
+) -> Result<Vec<String>, String> {
+    let rule = Access::parse_at(text, workspace)?.rule_for(reader, &|a, b| a == b);
+    let workspace = super::floor::resolve(workspace);
+    let closed = |row: &&String| {
+        let path = row.strip_prefix("write:");
+        path.is_some_and(|path| {
+            let target = super::floor::resolve(&workspace.join(path));
+            let reading = rule.path_cell(&workspace, &target, false);
+            !rows.contains(&format!("read:{path}")) && !reading.is_some_and(|(cell, _)| cell.runs())
+        })
+    };
+    Ok(rows.iter().filter(closed).cloned().collect())
+}
+
+/// Whether `chosen`, a row a person is to have, gives them `row`, one the
+/// screen shows beside it. Whoever may change a folder may read it, and
+/// whoever has a folder has what is in it, unless the owner just turned that
+/// off (`old` had it).
+fn speaks_for(chosen: &str, row: &str, old: &[String]) -> bool {
+    let (Some((writes, folder)), Some((write, path))) =
+        (path_rows::parse(chosen), path_rows::parse(row))
+    else {
+        return false;
+    };
+    let turned_off = old.iter().any(|r| r == row);
+    chosen != row
+        && if turned_off {
+            writes && !write
+        } else {
+            writes || !write
+        }
+        && path_rows::covers(Path::new(folder), Path::new(path)).is_some()
+}
+
+/// `text` where the row `resource` is not said of `address` any more, though
+/// they still have it: the closest of the rows `new` that give it is in their
+/// own column, which comes first. `None` where that says nothing new or would
+/// change something else.
+fn said_by(
+    workspace: &Path,
+    text: &str,
+    address: &str,
+    resource: &str,
+    new: &[String],
+    old: &[String],
+) -> Result<Option<String>, String> {
+    let by = new.iter().filter(|row| speaks_for(row, resource, old));
+    let Some(by) = by.max_by_key(|row| row.split('/').count()) else {
+        return Ok(None);
+    };
+    let matrix = Access::parse_at(text, workspace)?.matrix;
+    let same = |a: &str, b: &str| a == b;
+    let meets = matrix.meets(&matrix.who(address, None, &same), Utc::now());
+    let own = |row: &str| {
+        let own = matrix.actors.iter().find(|(a, _)| a == address);
+        own.and_then(|(_, column)| column.cells.get(row))
+    };
+    let row = |resource: &str, cell, until| Change::Cell {
+        column: Target::Actor(address.to_string()),
+        resource: resource.to_string(),
+        cell,
+        until,
+    };
+    let workspace = super::floor::resolve(workspace);
+    let decided = |row: &str| {
+        let (write, path) = path_rows::parse(row)?;
+        let target = super::floor::resolve(&workspace.join(path));
+        let (row, _) = path_rows::deciding(&meets.paths, &workspace, &target, write)?;
+        row.cell.runs().then_some(row)
+    };
+    let (Some(giver), Some(given)) = (decided(by), decided(resource)) else {
+        return Ok(None);
+    };
+    let mut changes = Vec::new();
+    // The screen does not show one for some conversations.
+    if own(resource).is_some_and(|rule| rule.in_.is_empty()) {
+        changes.push(row(resource, None, None));
+    }
+    // As it is now, for as long, and reviewed where either is.
+    let cell = giver.cell.min(given.cell);
+    if !own(by).is_some_and(|rule| rule.cell == cell && rule.holds(Utc::now(), None)) {
+        let from = meets.layers.iter().find(|(from, _)| *from == giver.from);
+        let until = from.and_then(|(_, c)| c.cells.get(&giver.resource())?.until);
+        changes.push(row(by, Some(cell), until));
+    }
+    if changes.is_empty() {
+        return Ok(None);
+    }
+    let next = super::access_edit::apply(text, &changes)?;
+    let kept = super::access_edit::keep(text, &next, &workspace, address, &same, &[]);
+    Ok(kept.ok().filter(|kept| kept != text))
+}
+
+/// `text` with `address` back on everyone's rules: without what a sharing
+/// screen shows of their own. What it never showed them (rows for a part or
+/// a path inside a shared folder, tags, settings) stays, in a column that
+/// adds to everyone's.
+fn use_everyones(workspace: &Path, text: &str, address: &str) -> Result<String, String> {
+    use toml_edit::{Item, Table};
+    let everyones = shown(workspace, text, super::matrix::ANYONE)?.rows("[visitors]")?;
+    let matrix = Access::parse(text)?.matrix;
+    let mut columns = matrix.actors.iter();
+    let column = columns.find(|(a, _)| a == address).map(|(_, c)| c);
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| e.to_string())?;
+    let mut kept = Table::new();
+    for kind in ["actor", "contact"] {
+        let columns = doc.get_mut(kind).and_then(Item::as_table_mut);
+        let Some(Item::Table(mut own)) = columns.and_then(|c| c.remove(address)) else {
+            continue;
+        };
+        for key in [
+            "tools",
+            "mcp",
+            "read",
+            "write",
+            "ask_owner",
+            "unlisted",
+            "unclear",
+        ] {
+            own.remove(key);
+        }
+        if kind == "contact" {
+            // Every such section has to name its folder.
+            own.remove("own");
+            own.remove("own_max_bytes");
+        }
+        if let Some(cells) = own.get_mut("cells").and_then(Item::as_table_mut) {
+            cells.retain(|key, _| {
+                let row = row_of(key);
+                let rule = column.and_then(|c| c.cells.get(&row));
+                !rule.is_some_and(|rule| on_screen(&row, rule, &everyones))
+            });
+            if cells.is_empty() {
+                own.remove("cells");
+            }
+        }
+        if let (Some(Item::Table(cells)), Some(Item::Table(more))) =
+            (kept.get_mut("cells"), own.get("cells"))
+        {
+            cells.extend(more.clone());
+            own.remove("cells");
+        }
+        kept.extend(own);
+    }
+    if !kept.is_empty() {
+        *super::access_edit::actor_table(&mut doc, address)? = kept;
+    }
+    Ok(doc.to_string())
 }
 
 /// Set `table`'s lists and switch to `shared`, leaving a value alone
@@ -1616,10 +2146,13 @@ pub fn seed(workspace: &Path) -> std::io::Result<bool> {
     if path.exists() {
         return Ok(false);
     }
-    let text = seed_text(&legacy_visitor_servers(workspace));
-    super::access_edit::write_accepted(workspace, &text).map_err(std::io::Error::other)?;
+    let text = seeded_text(workspace);
+    super::access_edit::write_accepted(workspace, &text, &text).map_err(std::io::Error::other)?;
     Ok(true)
 }
+
+#[cfg(test)]
+mod property_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2242,5 +2775,630 @@ own_max_bytes = 1000
             text.starts_with("Old brief.\n\n### ") && text.ends_with("New.\n"),
             "{text}"
         );
+    }
+
+    /// *Always* on a whole server keeps what its parts' rows keep back.
+    #[test]
+    fn always_on_a_server_keeps_its_denied_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        std::fs::write(
+            ws.join(ACCESS_FILE),
+            "version = 2\n[visitors.cells]\n\"mcp:orders\" = \"ask\"\n\
+             \"mcp:orders/refund\" = \"deny\"\n\"mcp:orders/void\" = \"ask\"\n\
+             \"mcp:orders/list\" = \"review\"\n\"mcp:mail/send\" = \"deny\"\n",
+        )
+        .unwrap();
+        grant_always(ws, "user:hub:bo", &exact, &Grant::Mcp("orders".into())).unwrap();
+        let access = Access::load(ws);
+        let own: Vec<&String> = access.matrix.actors[0].1.cells.keys().collect();
+        assert_eq!(own.len(), 3, "{own:?}");
+        let rule = access.rule_for("user:hub:bo", &exact);
+        for (resource, cell) in [
+            ("mcp:orders/other", Cell::Allow),
+            ("mcp:orders/refund", Cell::Deny),
+            ("mcp:orders/void", Cell::Ask),
+        ] {
+            assert_eq!(rule.call_cell(resource, Some("mcp:orders")), Some(cell));
+        }
+    }
+
+    /// ADR-134 `[mine]`: a workspace's file knows whose peko it is, so
+    /// every way of asking it finds the owner's other pekos.
+    #[test]
+    fn a_workspaces_file_knows_the_owners_other_pekos() {
+        use crate::security::owners;
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        std::fs::write(
+            ws.join(ACCESS_FILE),
+            "version = 2\n[mine]\ntools = [\"Contacts\"]\nbudget = \"3/day\"\nclearance = \
+             \"owner\"\n[mine.cells]\n\"post:chan_team\" = \"allow\"\n",
+        )
+        .unwrap();
+        let owner = "user:local:mine-ws".parse().unwrap();
+        owners::register("prin_ws_me", &owner);
+        owners::register("prin_ws_sib", &owner);
+        owners::settle("prin_ws_me", ws);
+        for (actor, mine) in [
+            ("principal:local:prin_ws_sib", true),
+            ("principal:local:prin_ws_me", false),
+            ("user:hub:ana", false),
+        ] {
+            let stamp = visitor(actor, "chan_1");
+            let access = Access::load(ws);
+            let who = access.matrix.who(actor, None, &exact);
+            assert_eq!(who.is_mine(), mine, "{actor}");
+            assert_eq!(access.matrix.budget(&who).is_some(), mine, "{actor}");
+            assert_eq!(access.stands_by_clearance(&stamp, &exact), mine, "{actor}");
+            let rule = access.rule_in(actor, Some("chan_1"), &exact);
+            assert_eq!(rule.parts.contains_key("post:chan_team"), mine, "{actor}");
+            let reach = reach_by_keys(ws, &stamp, &peko_subject::CanonicalKeys).unwrap();
+            assert_eq!(reach.rule.allows_tool("Contacts"), mine, "{actor}");
+        }
+        owners::forget("prin_ws_me");
+        assert_eq!(owners::peko_at(ws), None);
+    }
+
+    fn v2(text: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(ACCESS_FILE), text).unwrap();
+        dir
+    }
+
+    /// A sharing screen that changes one thing changes that alone in a
+    /// file with a matrix.
+    #[test]
+    fn a_sharing_screen_keeps_what_it_does_not_show() {
+        let dir = v2(
+            "version = 3\n# ours\n[visitors]\ntools = [\"Read\"]\nread = [\"public/\"]\n\
+             [visitors.cells]\n\"mcp:mail/send\" = \"deny\"\n[tag.customer]\n\
+             [actor.\"user:hub:ana\"]\ntags = [\"customer\"]\nclearance = \"visitors\"\n\
+             budget = \"1/day\"\n[actor.\"user:hub:ana\".cells]\n\"mcp:orders\" = \"allow\"\n\
+             \"mcp:orders/refund\" = \"deny\"\n\"read:public/pay.md\" = \"deny\"\n",
+        );
+        let ws = dir.path();
+        let file = || std::fs::read_to_string(ws.join(ACCESS_FILE)).unwrap();
+        let before = file();
+        let (mut visitors, people) = shared_as_written(ws).unwrap();
+        set_shared(ws, &visitors, &people).unwrap();
+        assert_eq!(file(), before, "nothing changed");
+
+        visitors.tools.push("Fetch".into());
+        set_shared(ws, &visitors, &people).unwrap();
+        // And the next save, with the view that came back.
+        let (visitors, mut people) = shared_as_written(ws).unwrap();
+        assert_eq!(people.len(), 1);
+        people[0].1.read.push("menu/".into());
+        let access = set_shared(ws, &visitors, &people).unwrap();
+        assert!(file().contains("# ours"), "{}", file());
+        assert!(access.visitors.allows_tool("Fetch"));
+        assert_eq!(access.matrix.actors.len(), 1);
+        let ana = &access.matrix.actors[0].1;
+        assert!(!ana.whole);
+        assert_eq!(ana.tags, ["customer"]);
+        assert_eq!(ana.clearance, Some(Clearance::Visitors));
+        assert!(ana.budget.is_some());
+        let rows: Vec<(&str, Cell)> = ana.ordered().map(|(k, r)| (k.as_str(), r.cell)).collect();
+        assert_eq!(
+            rows,
+            [
+                // Everyone was given it, and this person's box was empty.
+                ("Fetch", Cell::Deny),
+                ("mcp:orders", Cell::Allow),
+                ("mcp:orders/refund", Cell::Deny),
+                ("read:menu", Cell::Review),
+                ("read:public/pay.md", Cell::Deny),
+            ]
+        );
+    }
+
+    /// What a cell gives is on the screen, and turned off there.
+    #[test]
+    fn a_sharing_screen_turns_off_what_a_cell_gives() {
+        let dir = v2("version = 2\n[visitors.cells]\n\"Fetch\" = \"allow\"\n\
+             \"read:menu\" = \"review\"\n\"mcp:orders\" = \"ask\"\n");
+        let ws = dir.path();
+        let (mut visitors, people) = shared_as_written(ws).unwrap();
+        assert_eq!(visitors.tools, ["Fetch"]);
+        assert!(visitors.mcp.is_empty());
+        visitors.tools.clear();
+        visitors.read.clear();
+        visitors.mcp.push("orders".into());
+        visitors.ask_owner = true;
+        let access = set_shared(ws, &visitors, &people).unwrap();
+        assert!(!access.visitors.allows_tool("Fetch"));
+        assert!(access.visitors.read.is_empty());
+        assert_eq!(access.visitors.mcp, ["orders"]);
+        assert!(access.visitors.ask_owner && access.visitors.unclear_asks);
+        assert_eq!(shared_as_written(ws).unwrap().0, visitors);
+    }
+
+    /// A person shows with what they reach, everyone's rules included, and
+    /// each switch turned there holds for them.
+    #[test]
+    fn a_person_on_the_sharing_screen_differs_only_where_told() {
+        let dir = v2(
+            "version = 2\n[visitors]\ntools = [\"Read\", \"Fetch\"]\nmcp = [\"orders\"]\n\
+             read = [\"public\"]\n[visitors.cells]\n\"mcp:orders/refund\" = \"deny\"\n",
+        );
+        let ws = dir.path();
+        let (visitors, mut people) = shared_as_written(ws).unwrap();
+        let mut ana = visitors.clone();
+        ana.tools.retain(|t| t != "Fetch");
+        ana.read.push("drafts/".into());
+        people.push(("user:hub:ana".into(), ana));
+        people.push(("user:hub:bo".into(), visitors.clone()));
+        let access = set_shared(ws, &visitors, &people).unwrap();
+        let rule = access.rule_for("user:hub:ana", &exact);
+        assert!(!rule.allows_tool("Fetch") && rule.allows_tool("Read"));
+        assert_eq!(rule.read, ["drafts", "public"]);
+        assert_eq!(
+            rule.parts["mcp:orders/refund"],
+            Cell::Deny,
+            "still kept back"
+        );
+        let bo = access.rule_for("user:hub:bo", &exact);
+        assert_eq!(Shared::from(&bo), visitors);
+
+        let (visitors, mut people) = shared_as_written(ws).unwrap();
+        assert_eq!(people.len(), 2, "both are listed");
+        assert_eq!(people[0].1.tools, ["Read"]);
+
+        // "Use Everyone's rules."
+        people.clear();
+        let access = set_shared(ws, &visitors, &people).unwrap();
+        assert!(
+            access.matrix.actors.is_empty(),
+            "{:?}",
+            access.matrix.actors
+        );
+    }
+
+    /// A folder turned off for one person leaves what is on in it on.
+    #[test]
+    fn what_a_person_keeps_in_a_folder_turned_off_still_runs() {
+        for (visitors, read, write, target, other) in [
+            (
+                "read = [\"docs\", \"docs/pub\"]",
+                &["docs/pub"][..],
+                &[][..],
+                "docs/pub/x.md",
+                Cell::Deny,
+            ),
+            (
+                "read = [\"docs\"]\nwrite = [\"docs/drafts\"]",
+                &[],
+                &["docs/drafts"],
+                "docs/drafts/x.md",
+                Cell::Deny,
+            ),
+            // Whoever may change a folder may read it.
+            (
+                "read = [\"docs\"]\nwrite = [\"docs\"]",
+                &[],
+                &["docs"],
+                "docs/x.md",
+                Cell::Review,
+            ),
+        ] {
+            let dir = v2(&format!("version = 2\n[visitors]\n{visitors}\n"));
+            let ws = &floor::resolve(dir.path());
+            let (everyone, _) = shared_as_written(ws).unwrap();
+            let strings = |list: &[&str]| list.iter().map(ToString::to_string).collect();
+            let ana = Shared {
+                read: strings(read),
+                write: strings(write),
+                ..everyone.clone()
+            };
+            let people = vec![("user:hub:ana".to_string(), ana)];
+            let access = set_shared(ws, &everyone, &people).unwrap();
+            assert_eq!(shared_as_written(ws).unwrap(), (everyone, people));
+            let rule = access.rule_for("user:hub:ana", &exact);
+            let cell = |path: &str, write| {
+                let target = floor::resolve(&ws.join(path));
+                rule.path_cell(ws, &target, write).map(|(cell, _)| cell)
+            };
+            assert_eq!(cell(target, false), Some(Cell::Review), "{visitors}");
+            let changes = cell(target, true).is_some_and(Cell::runs);
+            assert_eq!(changes, !write.is_empty(), "{visitors}");
+            assert_eq!(cell("docs/other.md", false), Some(other), "{visitors}");
+        }
+    }
+
+    /// A rule for some conversations, or until some day, is not on the
+    /// screen: it is said that there is one, and it stays.
+    #[test]
+    fn a_rule_for_a_place_or_a_time_stays_off_the_sharing_screen() {
+        let own = "[actor.\"user:hub:ana\".cells]\nFetch = { cell = \"allow\", in = [\"g1\"] }\n\
+                   \"read:menu\" = { cell = \"allow\", until = \"2099-01-01T00:00:00Z\" }\n";
+        let dir = v2(&format!(
+            "version = 2\n[visitors]\ntools = [\"Read\"]\n{own}"
+        ));
+        let ws = dir.path();
+        let (everyone, people) = shared_as_written(ws).unwrap();
+        assert!(people.is_empty(), "{people:?}");
+        assert_eq!(unshown(ws)[0].address, "user:hub:ana");
+        let cells = |access: &Access| access.matrix.actors[0].1.cells.clone();
+        let before = cells(&Access::load(ws));
+        let access = set_shared(ws, &everyone, &[]).unwrap();
+        assert_eq!(cells(&access), before);
+        // Beside a rule that is on it, too.
+        let text = std::fs::read_to_string(ws.join(ACCESS_FILE)).unwrap();
+        std::fs::write(ws.join(ACCESS_FILE), text + "Contacts = \"review\"\n").unwrap();
+        assert_eq!(shared_as_written(ws).unwrap().1.len(), 1);
+        let access = set_shared(ws, &everyone, &[]).unwrap();
+        assert_eq!(cells(&access), before);
+    }
+
+    /// Back to everyone's rules, what the screen never showed stays.
+    #[test]
+    fn a_person_given_everyones_rules_keeps_what_was_not_shown() {
+        let dir = v2(
+            "version = 3\n[visitors]\ntools = [\"Fetch\"]\nmcp = [\"orders\"]\n[tag.vip]\n\
+             [contact.\"user:hub:ana\"]\ntools = [\"Read\"]\nask_owner = true\ntags = [\"vip\"]\n\
+             own = \"contacts/{conversation}/\"\n[contact.\"user:hub:ana\".cells]\n\
+             \"mcp:orders/refund\" = \"deny\"\n[contact.\"user:hub:bo\"]\ntools = [\"Read\"]\n\
+             [actor.\"user:hub:cy\".cells]\nFetch = \"deny\"\nCron = \"deny\"\n",
+        );
+        let ws = dir.path();
+        let (visitors, _) = shared_as_written(ws).unwrap();
+        let access = set_shared(ws, &visitors, &[]).unwrap();
+        let columns: Vec<&str> = access
+            .matrix
+            .actors
+            .iter()
+            .map(|(a, _)| a.as_str())
+            .collect();
+        assert_eq!(columns, ["user:hub:ana", "user:hub:cy"]);
+        let ana = access.rule_for("user:hub:ana", &exact);
+        assert_eq!(Shared::from(&ana), visitors);
+        assert_eq!(ana.parts["mcp:orders/refund"], Cell::Deny);
+        assert_eq!(access.matrix.holders("vip"), ["user:hub:ana"]);
+        let cy = access.rule_for("user:hub:cy", &exact);
+        assert!(cy.allows_tool("Fetch"));
+        assert_eq!(cy.denied_tools, ["Cron"]);
+    }
+
+    /// Peko 0.19 could leave one person in two sections: they are listed
+    /// once, as the first says, and can be saved again.
+    #[test]
+    fn a_person_in_two_sections_is_listed_once() {
+        let dir = v2(
+            "version = 2\n[visitors]\n[contact.\"user:hub:ana\"]\nmcp = [\"orders\"]\n\
+             [actor.\"user:hub:ana\".cells]\n\"mcp:orders/refund\" = \"deny\"\n",
+        );
+        let (mut visitors, people) = shared_as_written(dir.path()).unwrap();
+        assert_eq!(people.len(), 1);
+        assert_eq!(people[0].1.mcp, ["orders"]);
+        visitors.tools.push("Fetch".into());
+        set_shared(dir.path(), &visitors, &people).unwrap();
+    }
+
+    /// Two spellings of one row, which Peko 0.19 could write, do not leave
+    /// it to their order which one holds, and *Always* leaves one.
+    #[test]
+    fn a_row_is_in_a_column_once() {
+        for (a, b) in [
+            ("mcp:orders/list", "mcp:orders/mcp__orders__list"),
+            ("read:public", "read:./public/"),
+            ("mcp:orders", "mcp:orders/"),
+        ] {
+            for (one, other) in [("deny", "allow"), ("allow", "deny")] {
+                let text = format!(
+                    "version = 2\n[mine.cells]\n\"{a}\" = \"{one}\"\n\"{b}\" = \"{other}\"\n"
+                );
+                let mine = Access::parse(&text).unwrap().matrix.mine.unwrap();
+                assert_eq!(mine.order, [a]);
+                assert_eq!(mine.cells[a], CellRule::plain(Cell::Deny), "{b} {other}");
+            }
+        }
+        // The stricter holds wherever and as long as either does.
+        let text = "version = 2\n[visitors.cells]\n\
+                    \"read:a\" = { cell = \"deny\", until = \"2099-01-01T00:00:00Z\" }\n\
+                    \"read:a/\" = { cell = \"ask\", in = [\"chan_1\"] }\n";
+        let access = Access::parse(text).unwrap();
+        assert_eq!(
+            access.matrix.visitors.cells["read:a"],
+            CellRule::plain(Cell::Deny)
+        );
+        let dir = v2("version = 2\n[actor.\"user:hub:ana\".cells]\n\
+             \"mcp:orders/mcp__orders__list\" = \"ask\"\n\"mcp:orders/list\" = \"ask\"\n");
+        let grant = Grant::Part("mcp:orders/list".into());
+        grant_always(dir.path(), "user:hub:ana", &exact, &grant).unwrap();
+        let ana = &Access::load(dir.path()).matrix.actors[0].1;
+        assert_eq!(ana.order, ["mcp:orders/list"]);
+        assert_eq!(ana.cells["mcp:orders/list"].cell, Cell::Allow);
+    }
+
+    /// Whether `actor` may read (or write) `path`, as the file tools ask.
+    fn path_cell(ws: &Path, actor: &str, path: &str, write: bool) -> Cell {
+        let rule = Access::load(ws).rule_for(actor, &exact);
+        let ws = super::super::floor::resolve(ws);
+        let target = super::super::floor::resolve(&ws.join(path));
+        path_rows::deciding(&rule.paths, &ws, &target, write)
+            .map_or(Cell::Deny, |(row, _)| row.cell)
+    }
+
+    /// *Always* on a folder, and a request for one, keep back what a lower
+    /// column keeps back in it, and what that opens again.
+    #[test]
+    fn always_on_a_folder_keeps_what_is_kept_back_in_it() {
+        let rules = "version = 3\n[visitors]\ntools = [\"Read\", \"Grep\"]\nunlisted = \"ask\"\n\
+             [visitors.cells]\n\"read:public\" = \"ask\"\n\"read:public/pay.md\" = \"deny\"\n\
+             \"read:public/hr\" = \"ask\"\n\"read:public/hr/jobs.md\" = \"review\"\n\
+             \"read:public/list.md\" = \"review\"\n\"write:public/log.md\" = \"deny\"\n\
+             \"read:other/x.md\" = \"deny\"\n\
+             \"read:public/new.md\" = { cell = \"deny\", until = \"2099-01-01T00:00:00Z\" }\n\
+             \"read:public/team.md\" = { cell = \"deny\", in = [\"group:a\"] }\n[tag.t]\n";
+        for (grant, own) in [
+            (
+                Grant::Read("public".into()),
+                vec![
+                    "read:public",
+                    "read:public/hr",
+                    "read:public/hr/jobs.md",
+                    "read:public/new.md",
+                    "read:public/pay.md",
+                    "read:public/team.md",
+                ],
+            ),
+            (
+                Grant::Write("public".into()),
+                // Reading the folder still asks, so what that opens in it
+                // stays open.
+                vec![
+                    "read:public",
+                    "read:public/hr/jobs.md",
+                    "read:public/list.md",
+                    "read:public/new.md",
+                    "read:public/pay.md",
+                    "read:public/team.md",
+                    "write:public",
+                    "write:public/hr",
+                    "write:public/log.md",
+                ],
+            ),
+        ] {
+            let dir = v2(rules);
+            let ws = dir.path();
+            grant_always(ws, "user:hub:bo", &exact, &grant).unwrap();
+            let access = Access::load(ws);
+            let bo = &access.matrix.actors[0].1;
+            let rows: Vec<&str> = bo.cells.keys().map(String::as_str).collect();
+            assert_eq!(rows, own, "{grant:?}");
+            assert!(bo.cells["read:public/new.md"].until.is_some());
+            assert_eq!(bo.cells["read:public/team.md"].in_, ["group:a"]);
+            for (path, cell) in [
+                ("public/pay.md", Cell::Deny),
+                ("public/hr/x.md", Cell::Ask),
+                ("public/hr/jobs.md", Cell::Review),
+                ("public/new.md", Cell::Deny),
+            ] {
+                assert_eq!(path_cell(ws, "user:hub:bo", path, false), cell, "{path}");
+            }
+        }
+    }
+
+    /// A row the person's own column already decides is not written again,
+    /// and one a link leads into the folder is kept back too.
+    #[cfg(unix)]
+    #[test]
+    fn a_grant_leaves_the_persons_rows_and_follows_links() {
+        let dir = v2(
+            "version = 2\n[visitors]\ntools = [\"Read\"]\n[visitors.cells]\n\
+             \"read:public/a.md\" = \"deny\"\n\"read:latest.md\" = \"deny\"\n\
+             [actor.\"user:hub:bo\".cells]\n\"read:public/a.md\" = \"review\"\n",
+        );
+        let ws = dir.path();
+        std::fs::create_dir_all(ws.join("public")).unwrap();
+        std::fs::write(ws.join("public/b.md"), "x").unwrap();
+        std::os::unix::fs::symlink("public/b.md", ws.join("latest.md")).unwrap();
+        grant_always(ws, "user:hub:bo", &exact, &Grant::Read("public".into())).unwrap();
+        let read = |path| path_cell(ws, "user:hub:bo", path, false);
+        assert_eq!(read("public/a.md"), Cell::Review);
+        assert_eq!(read("public/b.md"), Cell::Deny);
+        assert_eq!(read("public/c.md"), Cell::Allow);
+    }
+
+    /// Something turned on for one person on the sharing screen keeps what
+    /// everyone's rules keep back in it, at once and turned off and on.
+    #[test]
+    fn a_sharing_screen_keeps_back_what_everyones_rules_do() {
+        let ana = "user:hub:ana";
+        for everyone in ["read = [\"public\"]\nmcp = [\"orders\"]\n", ""] {
+            let dir = v2(&format!(
+                "version = 2\n[visitors]\n{everyone}[visitors.cells]\n\
+                 \"mcp:orders/refund\" = \"deny\"\n\"read:public/pay.md\" = \"deny\"\n"
+            ));
+            let ws = dir.path();
+            let save = |on: bool| {
+                let (visitors, _) = shared_as_written(ws).unwrap();
+                let mut hers = visitors.clone();
+                (hers.read, hers.mcp) = if on {
+                    (vec!["public/".into()], vec!["orders".into()])
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+                set_shared(ws, &visitors, &[(ana.into(), hers)]).unwrap()
+            };
+            for on in [true, false, true] {
+                let access = save(on);
+                let rule = access.rule_for(ana, &exact);
+                let list = rule.call_cell("mcp:orders/list", Some("mcp:orders"));
+                assert_eq!(list.is_some_and(Cell::runs), on, "{list:?}");
+                assert_eq!(path_cell(ws, ana, "public/a.md", false).runs(), on);
+                let refund = rule.call_cell("mcp:orders/refund", Some("mcp:orders"));
+                assert_eq!(refund, Some(Cell::Deny));
+                assert_eq!(path_cell(ws, ana, "public/pay.md", false), Cell::Deny);
+            }
+        }
+    }
+
+    /// Everyone's change does not reach someone the screen shows without it;
+    /// someone it does not show follows everyone.
+    #[test]
+    fn a_change_for_everyone_leaves_a_person_as_shown() {
+        let dir = v2(
+            "version = 2\n[visitors]\ntools = [\"Read\"]\nread = [\"menu\"]\n\
+             [actor.\"user:hub:bo\"]\nread = [\"drafts\"]\n[actor.\"user:hub:cy\"]\n\
+             budget = \"1/day\"\n[actor.\"user:hub:lead\"]\nclearance = \"owner\"\n\
+             [actor.\"user:hub:lead\".cells]\n\"read:drafts\" = \"allow\"\n",
+        );
+        let ws = dir.path();
+        let (mut visitors, people) = shared_as_written(ws).unwrap();
+        let listed: Vec<&str> = people.iter().map(|(a, _)| a.as_str()).collect();
+        assert_eq!(listed, ["user:hub:bo", "user:hub:lead"]);
+        let bo = people[0].1.clone();
+        visitors.tools.push("Fetch".into());
+        visitors.read.clear();
+        let access = set_shared(ws, &visitors, &people).unwrap();
+        let rule = access.rule_for("user:hub:bo", &exact);
+        assert!(!rule.allows_tool("Fetch"));
+        assert_eq!(Shared::from(&rule), bo, "still has the menu");
+        assert!(access.rule_for("user:hub:cy", &exact).allows_tool("Fetch"));
+        // What everyone gets is not taken from the owner's stand-in.
+        let lead = access.matrix.who("user:hub:lead", None, &exact);
+        let denied =
+            access
+                .matrix
+                .owner_trust_denial(false, &lead, "Fetch", None, chrono::Utc::now());
+        assert_eq!(denied, None);
+    }
+
+    /// Everyone's change leaves someone it is not about with what they had:
+    /// a folder they may change can be read, what is off still asks. Where
+    /// they have it in one group only, no one row says so, and nothing is
+    /// saved.
+    #[test]
+    fn a_change_for_everyone_takes_nothing_from_a_person() {
+        let ana = "[actor.\"user:hub:ana\"]\ntools = [\"Fetch\"]\n";
+        let drafts = v2(&format!(
+            "version = 2\n[visitors]\ntools = [\"Read\"]\nwrite = [\"docs/drafts\"]\n{ana}"
+        ));
+        let ws = drafts.path();
+        let (mut everyone, people) = shared_as_written(ws).unwrap();
+        everyone.read.push("docs".into());
+        set_shared(ws, &everyone, &people).unwrap();
+        assert_eq!(shared_as_written(ws).unwrap(), (everyone, people));
+        let read = |path| path_cell(ws, "user:hub:ana", path, false);
+        assert_eq!(read("docs/drafts/x.md"), Cell::Review);
+        assert_eq!(read("docs/x.md"), Cell::Deny);
+
+        let asks = v2(&format!(
+            "version = 2\n[visitors]\ntools = [\"Read\"]\n{ana}ask_owner = true\n"
+        ));
+        let ws = asks.path();
+        let (mut everyone, people) = shared_as_written(ws).unwrap();
+        everyone.mcp.push("orders".into());
+        let access = set_shared(ws, &everyone, &people).unwrap();
+        let rule = access.rule_for("user:hub:ana", &exact);
+        assert_eq!(rule.call_cell("mcp:orders", None), Some(Cell::Ask));
+
+        let team = v2(&format!(
+            "version = 2\n[visitors]\ntools = [\"Read\"]\n{ana}[members.\"g1\"]\nmcp = [\"orders\"]\n"
+        ));
+        let ws = team.path();
+        let text = std::fs::read_to_string(ws.join(ACCESS_FILE)).unwrap();
+        let (mut everyone, mut people) = shared_as_written(ws).unwrap();
+        everyone.mcp.push("orders".into());
+        let said = set_shared(ws, &everyone, &people).unwrap_err();
+        for named in ["mcp:orders", "user:hub:ana", "g1"] {
+            assert!(said.contains(named), "{said}");
+        }
+        assert_eq!(std::fs::read_to_string(ws.join(ACCESS_FILE)).unwrap(), text);
+        // As it says, turned on for her too it can be saved.
+        people[0].1.mcp.push("orders".into());
+        set_shared(ws, &everyone, &people).unwrap();
+    }
+
+    /// Turned off on the screen, a thing is put to the owner where the
+    /// person's requests are, and no longer once they are not.
+    #[test]
+    fn a_thing_turned_off_asks_where_the_screen_says_so() {
+        let dir = v2("version = 2\n[visitors]\ntools = [\"Read\", \"Fetch\"]\nask_owner = true\n");
+        let ws = dir.path();
+        let (everyone, _) = shared_as_written(ws).unwrap();
+        let mut bo = everyone.clone();
+        bo.tools.retain(|t| t != "Fetch");
+        for (asks, cell) in [(true, Cell::Ask), (false, Cell::Deny)] {
+            bo.ask_owner = asks;
+            let people = vec![("user:hub:bo".to_string(), bo.clone())];
+            let access = set_shared(ws, &everyone, &people).unwrap();
+            let rule = access.rule_for("user:hub:bo", &exact);
+            assert_eq!(rule.call_cell("Fetch", None), Some(cell));
+            assert_eq!(shared_as_written(ws).unwrap().1, people);
+        }
+    }
+
+    /// A save the generator found, refused with words about something being
+    /// opened though it turned a thing off.
+    #[test]
+    fn a_folder_with_a_dated_row_in_it_can_be_turned_off() {
+        let dir = v2("version = 3\n[visitors.cells]\n\"write:docs/a\" = \"allow\"\n[tag.t.cells]\n\
+             \"write:docs/a/p.md\" = { cell = \"allow\", until = \"2098-01-01T00:00:00Z\", in = [\"g1\"] }\n\
+             [actor.\"user:hub:ana\"]\ntags = [\"t\"]\n[actor.\"user:hub:ana\".cells]\n\
+             \"read:docs\" = { cell = \"ask\", in = [\"g2\"] }\n");
+        let ws = dir.path();
+        let everyone = Shared {
+            read: vec!["docs".into(), "docs/a/p.md".into()],
+            write: vec!["docs/a".into()],
+            ..Shared::default()
+        };
+        let ana = Shared {
+            write: vec!["docs/a".into()],
+            ..Shared::default()
+        };
+        let people = vec![("user:hub:ana".to_string(), ana)];
+        set_shared(ws, &everyone, &people).unwrap();
+        assert_eq!(
+            path_cell(ws, "user:hub:ana", "docs/x.md", false),
+            Cell::Deny
+        );
+        assert!(path_cell(ws, "user:hub:ana", "docs/a/x.md", true).runs());
+        assert!(path_cell(ws, "user:hub:ana", "docs/a/x.md", false).runs());
+        assert_eq!(shared_as_written(ws).unwrap(), (everyone, people));
+    }
+
+    /// Someone with the owner's clearance loses nothing by being given
+    /// something.
+    #[test]
+    fn a_grant_takes_nothing_from_someone_with_the_owners_clearance() {
+        let text = "version = 2\n[visitors.cells]\n\"read:docs/pay.md\" = \"deny\"\n\
+                    \"Workflow:pay\" = \"deny\"\n[actor.\"user:hub:ana\"]\nclearance = \"owner\"\n";
+        for grant in [Grant::Read("docs".into()), Grant::Tool("Workflow".into())] {
+            let dir = v2(text);
+            let said = grant_always(dir.path(), "user:hub:ana", &exact, &grant).unwrap_err();
+            assert!(said.contains("your clearance"), "{said}");
+            let kept = std::fs::read_to_string(dir.path().join(ACCESS_FILE)).unwrap();
+            assert_eq!(kept, text);
+        }
+        let dir = v2(text);
+        let grant = Grant::Tool("Fetch".into());
+        grant_always(dir.path(), "user:hub:ana", &exact, &grant).unwrap();
+    }
+
+    /// The screen names whoever has rules it cannot show.
+    #[test]
+    fn a_sharing_screen_says_whose_rules_it_does_not_show() {
+        let dir = v2(
+            "version = 2\n[visitors]\ntools = [\"Read\"]\n[actor.\"user:hub:bo\"]\n\
+             tools = [\"Fetch\"]\nbudget = \"1/day\"\nclearance = \"owner\"\n\
+             [actor.\"user:hub:cy\".cells]\n\"read:menu\" = \"review\"\n\
+             [actor.\"user:hub:di\".cells]\n\"Workflow:pay\" = \"deny\"\n",
+        );
+        let ws = dir.path();
+        let named = || -> Vec<(String, bool)> {
+            let people = unshown(ws).into_iter();
+            people.map(|p| (p.address, p.cleared)).collect()
+        };
+        let hidden = [("user:hub:bo".into(), true), ("user:hub:di".into(), false)];
+        assert_eq!(named(), hidden);
+        let (visitors, people) = shared_as_written(ws).unwrap();
+        assert_eq!(people.len(), 2, "bo and cy");
+        // "Use Everyone's rules" for both.
+        set_shared(ws, &visitors, &[]).unwrap();
+        assert!(shared_as_written(ws).unwrap().1.is_empty());
+        assert_eq!(named(), hidden);
     }
 }

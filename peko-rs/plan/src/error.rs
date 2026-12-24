@@ -19,8 +19,8 @@ pub enum PlanError {
     /// the sense that calling it on an already-closed plan is a no-op for
     /// state, but it is *non-idempotent for return value*: the second
     /// call returns `AlreadyClosed` so callers can detect concurrent close
-    /// races.
-    AlreadyClosed,
+    /// races. Every change to a closed plan's steps returns it too.
+    AlreadyClosed { plan_id: String, reason: String },
     /// `get_for_principal` / `update` / `close` were called with a
     /// `PrincipalId` that does not match the on-disk record's
     /// `principal_id`. This is a corruption signal, not a permission
@@ -36,8 +36,8 @@ pub enum PlanError {
         plan_id: String,
         source: serde_json::Error,
     },
-    /// `NodeId::parse` rejected a string because it didn't match the
-    /// `node_<8 base36>` convention.
+    /// A node id cannot be used as it was: malformed, not in the plan,
+    /// already another step's, or part of a cycle. The text says which.
     InvalidNodeId(String),
     /// Filesystem failure during a read or write. The inner source is
     /// preserved for diagnostics.
@@ -51,7 +51,10 @@ impl fmt::Display for PlanError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             PlanError::NotFound => write!(f, "plan not found"),
-            PlanError::AlreadyClosed => write!(f, "plan is already closed"),
+            PlanError::AlreadyClosed { plan_id, reason } => write!(
+                f,
+                "plan {plan_id} is closed ({reason}); open a new plan to continue the work"
+            ),
             PlanError::PrincipalMismatch { expected, got } => write!(
                 f,
                 "plan principal_id mismatch: expected={expected}, got={got}"
@@ -59,7 +62,7 @@ impl fmt::Display for PlanError {
             PlanError::CorruptRecord { plan_id, source } => {
                 write!(f, "plan {plan_id} record is corrupt: {source}")
             }
-            PlanError::InvalidNodeId(s) => write!(f, "invalid node id: {s}"),
+            PlanError::InvalidNodeId(s) => write!(f, "{s}"),
             PlanError::Io(e) => write!(f, "plan storage io error: {e}"),
         }
     }

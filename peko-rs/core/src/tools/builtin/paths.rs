@@ -6,7 +6,21 @@
 //! implementation is identical to the root copy — tilde-expansion is
 //! purely lexical and the only external dep is `dirs::home_dir()`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Whether the last name in `path` is in its folder spelled exactly so.
+///
+/// A disk may open a file under other spellings than its own: other letter
+/// case or another Unicode form (macOS, Windows), a trailing dot or space or
+/// a short name (Windows). An owner's rule for a name holds for that name, so
+/// whatever is picked by name must be that name.
+pub(crate) fn is_name_on_disk(path: &Path) -> bool {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return false;
+    };
+    std::fs::read_dir(folder)
+        .is_ok_and(|entries| entries.flatten().any(|entry| entry.file_name() == name))
+}
 
 /// Expand a leading `~` or `~/` to the user's home directory.
 ///

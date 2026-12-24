@@ -2,10 +2,7 @@
 
 use super::completion_queue::{CompletionEvent, InboxItem, SteeringMessage};
 use super::dispatch::ToolDispatchContext;
-use super::registry::{
-    AsyncTaskEntry, AsyncTaskRegistry, SharedAsyncTaskRegistry, TaskMetadata,
-    PARTIAL_OUTPUT_PREVIEW_BYTES,
-};
+use super::registry::{AsyncTaskEntry, AsyncTaskRegistry, SharedAsyncTaskRegistry, TaskMetadata};
 use super::types::{AsyncTaskId, AsyncTaskReceipt, AsyncTaskStatus, AsyncToolConfig, WaitResult};
 use super::wake::{notify_completion_wake, CompletionWakeNotice};
 use crate::async_exec::inbox::SessionInbox;
@@ -246,17 +243,15 @@ impl AsyncExecutor {
         // closure was dropped mid-flight. Surface whatever the task
         // recorded in its progress buffer so the agent sees what happened
         // instead of an opaque error.
-        if !matches!(status, AsyncTaskStatus::Completed { .. }) {
-            if let Some(partial) = claimed.partial_output(PARTIAL_OUTPUT_PREVIEW_BYTES) {
-                result = match result {
-                    Value::Object(mut map) => {
-                        map.insert("partial_output".to_string(), Value::String(partial));
-                        Value::Object(map)
-                    }
-                    Value::Null => serde_json::json!({ "partial_output": partial }),
-                    other => serde_json::json!({ "result": other, "partial_output": partial }),
-                };
-            }
+        if let Some(partial) = claimed.partial_output() {
+            result = match result {
+                Value::Object(mut map) => {
+                    map.insert("partial_output".to_string(), Value::String(partial));
+                    Value::Object(map)
+                }
+                Value::Null => serde_json::json!({ "partial_output": partial }),
+                other => serde_json::json!({ "result": other, "partial_output": partial }),
+            };
         }
 
         // Registry keys are principal-scoped for the trunk (its id is the
@@ -607,7 +602,9 @@ impl AsyncExecutor {
         .await
     }
 
-    /// Execute an async task with a boxed future
+    /// Execute an async task with a boxed future. Cancelling the task
+    /// sends `true` on `cancel_signal`.
+    #[allow(clippy::too_many_arguments)]
     pub async fn execute_boxed(
         &self,
         task_id: AsyncTaskId,
@@ -615,6 +612,7 @@ impl AsyncExecutor {
         params: Value,
         parent_session_key: impl Into<String>,
         config: AsyncToolConfig,
+        cancel_signal: Option<tokio::sync::watch::Sender<bool>>,
         execution_fn: BoxedExecutionFn,
     ) -> Result<AsyncTaskReceipt> {
         let tool_name = tool_name.into();
@@ -627,7 +625,7 @@ impl AsyncExecutor {
             parent_session_key,
             config,
             TaskMetadata::None,
-            None,
+            cancel_signal,
             execution_fn,
         )
         .await
@@ -984,10 +982,7 @@ mod consolidation_tests {
         for _ in 0..500 {
             let has_progress = {
                 let registry = exec.registry.read().await;
-                registry
-                    .get(&id)
-                    .and_then(|e| e.partial_output(PARTIAL_OUTPUT_PREVIEW_BYTES))
-                    .is_some()
+                registry.get(&id).and_then(|e| e.partial_output()).is_some()
             };
             if has_progress {
                 break;
@@ -1000,7 +995,7 @@ mod consolidation_tests {
             registry.get(&id).cloned().expect("task must be registered")
         };
         let partial = entry
-            .partial_output(PARTIAL_OUTPUT_PREVIEW_BYTES)
+            .partial_output()
             .expect("running task must expose progress");
         assert!(partial.contains("halfway there"), "got {partial:?}");
 

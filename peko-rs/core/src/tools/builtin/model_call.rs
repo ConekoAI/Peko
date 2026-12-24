@@ -56,7 +56,7 @@ use serde_json::{json, Value};
 
 use peko_engine::compute_usage_cost_usd;
 use peko_message::{ContentBlock, TokenUsage};
-use peko_provider_api::ChatOptions;
+use peko_provider_api::{ChatOptions, StopReason};
 use peko_providers::catalog::ModelConfig;
 use peko_providers::resolver::{LlmResolver, ResolveRequest, ResolvedChoice};
 use peko_quota::{QuotaMeter, UsageAttribution};
@@ -118,23 +118,20 @@ impl ModelCallTool {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| {
                 anyhow!(
-                    "ModelCall requires a calling-peko context \
-                     (ToolContext.principal_name is unset); refusing to run an \
-                     unmetered LLM call"
+                    "ModelCall runs only for a peko, which pays for the call; this one names none"
                 )
             })?;
-        let manager = self.principals.upgrade().ok_or_else(|| {
-            anyhow!(
-                "ModelCall is not wired to a PrincipalManager on this runtime; \
-                 the tool is only available in daemon mode"
-            )
-        })?;
-        let principal = manager.get_by_name(name).await.ok_or_else(|| {
-            anyhow!("ModelCall: unknown peko '{name}'; refusing an unattributed LLM call")
-        })?;
-        let resolver = manager.llm_resolver().ok_or_else(|| {
-            anyhow!("ModelCall: no LlmResolver is bound to this runtime; cannot resolve models")
-        })?;
+        let manager = self
+            .principals
+            .upgrade()
+            .ok_or_else(|| anyhow!("ModelCall is not available: the engine is stopping"))?;
+        let principal = manager
+            .get_by_name(name)
+            .await
+            .ok_or_else(|| anyhow!("ModelCall: there is no peko '{name}' to charge the call to"))?;
+        let resolver = manager
+            .llm_resolver()
+            .ok_or_else(|| anyhow!("ModelCall: no models are set up on this computer"))?;
         Ok((principal, resolver))
     }
 
@@ -154,7 +151,7 @@ impl ModelCallTool {
                 ..Default::default()
             })
             .await
-            .map_err(|e| anyhow!("ModelCall: model resolution failed: {e}"))
+            .map_err(|e| anyhow!("ModelCall: {e} (ModelList shows the models you can use)"))
     }
 
     /// Completion mode: one non-streaming chat completion with
@@ -177,7 +174,7 @@ impl ModelCallTool {
             .await
             .with_context(|| {
                 format!(
-                    "ModelCall: failed to build provider for '{}'",
+                    "ModelCall: model '{}' is not ready to use",
                     choice.config.id
                 )
             })?;
@@ -188,12 +185,7 @@ impl ModelCallTool {
         let response = provider
             .chat_response_with_options(system, prompt, &choice.model_id, &options)
             .await
-            .with_context(|| {
-                format!(
-                    "ModelCall: completion against '{}' failed",
-                    choice.config.id
-                )
-            })?;
+            .with_context(|| format!("ModelCall: the call to '{}' failed", choice.config.id))?;
 
         let text: String = response
             .content
@@ -208,12 +200,16 @@ impl ModelCallTool {
         // request params).
         charge_meter(meter, &choice.config, &response.usage).await;
 
-        Ok(json!({
+        let mut out = json!({
             "mode": "completion",
             "text": text,
             "model": choice.config.id,
             "usage": usage_json(&response.usage),
-        }))
+        });
+        if response.stop_reason == StopReason::Length {
+            out["truncated"] = json!(true);
+        }
+        Ok(out)
     }
 
     /// Judgment mode: POST `{model, state, questions}` to the entry's
@@ -229,10 +225,9 @@ impl ModelCallTool {
         let config = &choice.config;
         if !config.spec.is_some_and(|s| s.decisions) {
             bail!(
-                "ModelCall judgment mode requires a judgment-class model: catalog entry \
-                 '{}' does not declare `decisions` in its ModelSpec. Hand-edit \
-                 `models.toml` to set `spec.decisions = true` on a decision-API entry \
-                 (ADR-061 D4).",
+                "ModelCall: model '{}' answers prompts only; `state` + `questions` needs a \
+                 model whose ModelList entry has `decisions: true` (ModelList with filter \
+                 `decisions` lists them)",
                 config.id
             );
         }
@@ -327,17 +322,11 @@ impl Tool for ModelCallTool {
     }
 
     fn description(&self) -> String {
-        "One-shot LLM call with no session, no tool loop, and no streaming. \
-         Two modes (exactly one per call): completion (`prompt`, optional \
-         `system` / `max_tokens`) returns `{text, model, usage}`; \
-         judgment (`state` + `questions`) POSTs to a judgment-class model's \
-         decision API and returns typed answers with probabilities. \
-         Judgment mode requires a catalog entry whose spec declares \
-         `decisions: true`. `model` defaults to this principal's preferred model. \
-         Use when: cheap inline classification or a single completion without \
-         spawning a subagent (e.g. from a workflow). Don't use when: you need \
-         tool use, multi-turn context, or streaming — that's a full turn. \
-         Every call charges this principal's quota meter."
+        "One model call without tools, session or streaming, charged to your budget. Give \
+         `prompt` for text, returning `{text, model, usage}`; or `state` and `questions` for \
+         typed answers with probabilities, from a model whose ModelList entry has \
+         `decisions: true`. Never both. `truncated: true` means the answer was cut at its token \
+         limit, which a model that thinks first also spends on thinking."
             .to_string()
     }
 
@@ -347,28 +336,28 @@ impl Tool for ModelCallTool {
             "properties": {
                 "model": {
                     "type": "string",
-                    "description": "Catalog id of a configured model (see ModelList). Defaults to the calling principal's preferred model."
+                    "description": "An `id` from ModelList. Default: your own model."
                 },
                 "prompt": {
                     "type": "string",
-                    "description": "Completion mode: the user prompt for a one-shot chat completion. Mutually exclusive with `state`/`questions`."
+                    "description": "What to ask the model."
                 },
                 "system": {
                     "type": "string",
-                    "description": "Completion mode only: optional system prompt prepended to the call."
+                    "description": "With `prompt`: a system prompt."
                 },
                 "max_tokens": {
                     "type": "integer",
-                    "description": "Completion mode only: maximum output tokens."
+                    "description": "With `prompt`: the most output tokens."
                 },
                 "state": {
                     "type": ["string", "object"],
-                    "description": "Judgment mode: unstructured state (string or object) for the judgment model to evaluate. Requires `questions`; only valid against models whose spec declares `decisions: true`."
+                    "description": "With `questions`: what to judge."
                 },
                 "questions": {
                     "type": "object",
                     "minProperties": 1,
-                    "description": "Judgment mode: map of question key to question spec (`{\"type\": \"boolean\"|\"choice\"|\"score\", \"instructions\": \"...\"}`, plus `options` for choice or `min`/`max` for score). Passed through to the judgment API verbatim."
+                    "description": "With `state`: your key for each question → `{\"type\": \"boolean\"|\"choice\"|\"score\", \"instructions\": \"...\"}`, plus `options` for choice or `min`/`max` for score."
                 }
             },
             "additionalProperties": false,
@@ -470,7 +459,7 @@ impl Tool for ModelCallTool {
                 let max_tokens = max_tokens
                     .map(u32::try_from)
                     .transpose()
-                    .map_err(|_| anyhow!("ModelCall: `max_tokens` exceeds u32 range"))?;
+                    .map_err(|_| anyhow!("ModelCall: `max_tokens` is too large"))?;
                 self.run_completion(
                     &resolver,
                     &meter,
@@ -496,7 +485,7 @@ impl Tool for ModelCallTool {
 }
 
 /// Completion-mode pre-flight against `cost_per_call_max`, mirroring
-/// the subagent spawn gate (`pre_flight_cost_ceiling` in
+/// the subagent spawn gate (`SubagentExecutor::check_cost_ceiling` in
 /// `agents::subagent_executor`): refuse before any LLM traffic when the
 /// conservative 4K-in + 1K-out projection against the entry's
 /// `PricingHint` exceeds the ceiling. No-op when either side is
@@ -867,6 +856,7 @@ mod tests {
         assert_eq!(out["text"], "hello one-shot");
         assert_eq!(out["model"], "mock", "catalog id, not the wire id");
         assert!(out["usage"]["output"].as_u64().unwrap_or(0) > 0);
+        assert!(out.get("truncated").is_none(), "{out}");
 
         // The request carried no tools and placed the system prompt first.
         let recorded = adapter.recorded_requests();
@@ -886,6 +876,53 @@ mod tests {
         let snap = meter.snapshot();
         assert_eq!(snap.request_count, 1);
         assert!(snap.output_tokens > 0, "provider-reported usage charged");
+    }
+
+    /// An answer cut at its token limit says so, also when nothing of it
+    /// is left to show.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn an_answer_cut_at_its_limit_says_so() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let adapter = MockAdapter::new();
+        for text in ["The three reasons are", ""] {
+            adapter.queue_chat_response(peko_providers::MockResponse::Success(
+                peko_provider_api::ChatResponse {
+                    content: vec![ContentBlock::Text { text: text.into() }],
+                    tool_calls: vec![],
+                    stop_reason: StopReason::Length,
+                    usage: TokenUsage {
+                        output: 10,
+                        total: 10,
+                        ..Default::default()
+                    },
+                    provider: "mock".into(),
+                    model: "mock".into(),
+                },
+            ));
+        }
+        let (resolver, _adapter) =
+            LlmResolver::mock(adapter, temp.path().join("models.toml")).await;
+        let manager = manager_with_principal(
+            &temp,
+            "caller",
+            Some("mock"),
+            Some(generous_quota()),
+            resolver,
+        )
+        .await;
+        let tool = ModelCallTool::new(Arc::downgrade(&manager));
+        for text in ["The three reasons are", ""] {
+            let out = tool
+                .execute_with_context(
+                    json!({"prompt": "Why?", "max_tokens": 10}),
+                    &ctx_for("caller"),
+                )
+                .await
+                .expect("completion");
+            assert_eq!(out["text"], text);
+            assert_eq!(out["truncated"], true, "{out}");
+        }
     }
 
     /// The call that crosses a limit is made and paid for, so its text
@@ -1225,6 +1262,10 @@ mod tests {
         let msg = format!("{err:#}");
         assert!(msg.contains("decisions"), "error names the flag: {msg}");
         assert!(msg.contains("mock"), "error names the model: {msg}");
+        assert!(
+            !msg.contains("ADR") && !msg.contains("models.toml"),
+            "in the caller's terms: {msg}"
+        );
     }
 
     // ── Mode + resolution gates ──────────────────────────────────────

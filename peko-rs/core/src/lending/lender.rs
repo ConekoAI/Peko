@@ -184,29 +184,37 @@ pub(crate) fn check_call(lent: &Lent, tool: &str, params: &mut Value) -> Result<
         }
     };
     let target = crate::security::floor::resolve(&expanded);
+    // Where a search starts: the folder its pattern names first may be a
+    // link out of what is lent.
+    let opened = match obj.get("pattern").and_then(Value::as_str) {
+        Some(pattern) if tool == "Glob" => crate::security::floor::resolve(
+            &crate::tools::builtin::fs::glob::start(&target, pattern),
+        ),
+        _ => target.clone(),
+    };
     let roots: Vec<PathBuf> = lent
         .roots
         .iter()
         .map(|r| crate::security::floor::resolve(Path::new(r)))
         .collect();
-    if !roots.iter().any(|r| target.starts_with(r)) {
+    if !roots.iter().any(|r| opened.starts_with(r)) {
         return Err(format!(
             "{} is outside the folders lent to you ({})",
-            target.display(),
+            opened.display(),
             lent.roots.join(", ")
         ));
     }
     let homes = peko_homes();
-    if homes.iter().any(|h| target.starts_with(h)) {
+    if homes.iter().any(|h| opened.starts_with(h)) {
         return Err(format!(
             "{} is this computer's own Peko folder, which is never lent",
-            target.display()
+            opened.display()
         ));
     }
-    if matches!(tool, "Glob" | "Grep") && homes.iter().any(|h| h.starts_with(&target)) {
+    if matches!(tool, "Glob" | "Grep") && homes.iter().any(|h| h.starts_with(&opened)) {
         return Err(format!(
             "{} holds this computer's own Peko folder; search a folder inside it",
-            target.display()
+            opened.display()
         ));
     }
     obj.insert(
@@ -1013,6 +1021,19 @@ mod tests {
 
         let mut p = json!({"file_path": "/etc/hosts"});
         assert!(check_call(&l, "Read", &mut p).is_err());
+
+        // A pattern that goes through a link out of the folder.
+        #[cfg(unix)]
+        {
+            let other = tempfile::tempdir().unwrap();
+            std::fs::create_dir(dir.path().join("in")).unwrap();
+            std::os::unix::fs::symlink(other.path(), dir.path().join("out")).unwrap();
+            for (pattern, inside) in [("in/*", true), ("*", true), ("out/*", false)] {
+                let mut p = json!({"path": ".", "pattern": pattern});
+                let checked = check_call(&l, "Glob", &mut p);
+                assert_eq!(checked.is_ok(), inside, "{pattern}: {checked:?}");
+            }
+        }
 
         let mut p = json!({"file_path": "a.txt"});
         assert!(check_call(&l, "Write", &mut p)

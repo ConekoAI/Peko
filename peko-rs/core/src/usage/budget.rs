@@ -386,12 +386,11 @@ impl VisitorBudgetGate {
             (Ok(a), Ok(b)) => keys.same_actor(&a, &b),
             _ => a == b,
         };
-        access.matrix.budget(&crate::security::matrix::Who {
-            actor: &self.actor,
-            conversation: self.conversation.as_deref(),
-            mine: false,
-            same_actor: &same_actor,
-        })
+        access.matrix.budget(&access.matrix.who(
+            &self.actor,
+            self.conversation.as_deref(),
+            &same_actor,
+        ))
     }
 }
 

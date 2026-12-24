@@ -506,24 +506,6 @@ pub fn identifiers(entry: &str) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
-/// The file `existing` as an `Edit` of it would leave it, or `None` when
-/// the tool would refuse the edit: `old` empty, absent, or found more
-/// than once without `replace_all`. Mirrors the `Edit` tool exactly.
-#[must_use]
-pub fn apply_edit(existing: &str, old: &str, new: &str, replace_all: bool) -> Option<String> {
-    let occurrences = if old.is_empty() {
-        0
-    } else {
-        existing.matches(old).count()
-    };
-    match occurrences {
-        0 => None,
-        1 => Some(existing.replacen(old, new, 1)),
-        _ if replace_all => Some(existing.replace(old, new)),
-        _ => None,
-    }
-}
-
 /// The sources the added entries of `candidate` cite, so the caller can
 /// classify each once.
 #[must_use]
@@ -1391,21 +1373,6 @@ mod tests {
         );
         assert_eq!(held.len(), 1);
         assert_eq!(held[0].entry, "- b is long\n  and not wrapped");
-    }
-
-    #[test]
-    fn edits_are_applied_as_the_edit_tool_would() {
-        assert_eq!(
-            apply_edit("a b a", "b", "c", false).as_deref(),
-            Some("a c a")
-        );
-        assert_eq!(
-            apply_edit("a b a", "a", "c", true).as_deref(),
-            Some("c b c")
-        );
-        assert_eq!(apply_edit("a b a", "a", "c", false), None, "ambiguous");
-        assert_eq!(apply_edit("a b a", "z", "c", false), None, "absent");
-        assert_eq!(apply_edit("a b a", "", "c", true), None, "empty");
     }
 
     #[test]

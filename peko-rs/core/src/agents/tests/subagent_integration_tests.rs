@@ -976,6 +976,7 @@ async fn test_executor_cancel() {
                 label: None,
                 wake_on_completion: true,
                 principal_root_session_key: None,
+                compartment: peko_tools_core::Compartment::Internal,
                 principal_id: peko_subject::PrincipalId::system().clone(),
                 deliver_completion: true,
                 progress: None,
@@ -1228,10 +1229,7 @@ async fn resume_refuses_nonexistent_target() {
         )
         .await
         .unwrap_err();
-    assert!(
-        err.to_string().contains("no child of") || err.to_string().contains("not found"),
-        "{err}"
-    );
+    assert!(err.to_string().contains("no session '"), "{err}");
 }
 
 #[tokio::test]
@@ -1266,7 +1264,10 @@ async fn resume_refuses_non_spawn_target() {
         )
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("only spawned"), "{err}");
+    assert!(
+        err.to_string().contains("was not started with Agent"),
+        "{err}"
+    );
 }
 
 #[tokio::test]
@@ -1625,24 +1626,14 @@ async fn a_new_session_takes_its_given_title_or_its_tasks_first_line() {
 async fn new_with_name_colliding_non_spawn_errors() {
     let (session_manager, registry, agent_name) = create_test_components().await;
     create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
-    // A session NOT created by an Agent spawn deeper in the caller's
-    // subtree already owns the slug "notes". Attach-on-collision only
-    // applies to spawn-created sessions; this one keeps the structured
-    // refusal. (Spawn-created collisions attach instead — see
+    // A session under the caller's that Agent did not start has the slug
+    // "notes". (One Agent started is continued instead; see
     // `spawn_with_name_stamps_child_slug`.)
     create_linked_session(
         &session_manager,
         &agent_name,
-        "mid-spawn",
-        Some("root-sess"),
-        "spawn",
-    )
-    .await;
-    create_linked_session(
-        &session_manager,
-        &agent_name,
         "plain-notes",
-        Some("mid-spawn"),
+        Some("root-sess"),
         "user",
     )
     .await;
@@ -1673,9 +1664,90 @@ async fn new_with_name_colliding_non_spawn_errors() {
         .await
         .unwrap_err();
     let msg = err.to_string();
-    assert!(msg.contains("not created by an Agent spawn"), "{msg}");
-    // Sprint 6: the colliding session id appears as its v5 UUID form.
-    assert!(msg.contains(&sid("plain-notes")), "{msg}");
+    assert!(
+        msg.contains("'sess:/notes' exists and was not started with Agent"),
+        "{msg}"
+    );
+}
+
+/// A bare slug names a session directly under the caller's. One with that
+/// name further down is another session: `new` and `branch` leave it alone
+/// and make the one asked for. The caller's own path plus one segment is
+/// the same address; no other missing path of several segments is made.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_bare_slug_is_a_session_directly_under_the_callers() {
+    let (session_manager, registry, agent_name) = create_test_components().await;
+    create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
+    for (id, parent, slug) in [
+        ("mid", "root-sess", "mid"),
+        ("deep-notes", "mid", "notes"),
+        ("deep-draft", "mid", "draft"),
+    ] {
+        create_linked_session(&session_manager, &agent_name, id, Some(parent), "spawn").await;
+        session_manager
+            .read()
+            .await
+            .set_session_slug(id, Some(slug.to_string()))
+            .await
+            .unwrap();
+    }
+    let executor = SubagentExecutor::with_registry(
+        registry.clone(),
+        session_manager.clone(),
+        agent_name,
+        peko_subject::PrincipalId::generate(),
+        crate::tools::runtime::ToolingRuntime::standalone(),
+    );
+    let new = |path: &str, caller: String| {
+        let config = ExecutionConfig {
+            slug: Some(path.to_string()),
+            ..Default::default()
+        };
+        let executor = executor.clone();
+        async move {
+            executor
+                .spawn_and_execute("task", &caller, config, None)
+                .await
+        }
+    };
+    let path_of_run = |run_id: String| {
+        let (executor, registry) = (executor.clone(), registry.clone());
+        async move {
+            let id = run_child_session_id(&registry, &run_id).await.unwrap();
+            executor.session_path(&id).await.unwrap()
+        }
+    };
+
+    let run = new("notes", sid("root-sess")).await.unwrap();
+    assert_eq!(path_of_run(run).await, "sess:/notes");
+
+    let branched = executor
+        .branch_and_execute(
+            None,
+            "draft",
+            "task",
+            &sid("root-sess"),
+            true,
+            ExecutionConfig::default(),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(path_of_run(branched.run_id).await, "sess:/draft");
+
+    let run = new("sess:/mid/report", sid("mid")).await.unwrap();
+    assert_eq!(path_of_run(run).await, "sess:/mid/report");
+
+    let refused = new("sess:/mid/report-2", sid("root-sess"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        refused,
+        "There is no session 'sess:/mid/report-2'. A bare slug creates one under yours; \
+         'sess:/<name>' creates one at the top."
+    );
 }
 
 #[tokio::test]
@@ -1717,7 +1789,7 @@ async fn new_with_name_attach_checks_declared_subagent_type() {
         .unwrap_err();
     let msg = err.to_string();
     assert!(
-        msg.contains("declared with subagent_type 'archivist'"),
+        msg.contains("'sess:/memory' runs the role 'archivist'"),
         "{msg}"
     );
     assert!(msg.contains("'writer'"), "{msg}");
@@ -1773,10 +1845,7 @@ async fn compact_refuses_nonexistent_target() {
         )
         .await
         .unwrap_err();
-    assert!(
-        err.to_string().contains("no child of") || err.to_string().contains("not found"),
-        "{err}"
-    );
+    assert!(err.to_string().contains("no session '"), "{err}");
 }
 
 #[tokio::test]
@@ -1940,7 +2009,8 @@ async fn agent_tool_runs_new_and_compact_through_the_production_runtime() {
         )
         .await
         .unwrap();
-    assert_eq!(spawned["success"], true, "{spawned}");
+    assert_eq!(spawned["status"], "completed", "{spawned}");
+    assert_eq!(spawned["path"], "sess:/worker", "{spawned}");
     assert_eq!(spawned["output"], "child finished", "{spawned}");
     assert_eq!(spawned["role"], "primary", "{spawned}");
     let system: String = mock.recorded_requests()[0]
@@ -1962,17 +2032,118 @@ async fn agent_tool_runs_new_and_compact_through_the_production_runtime() {
     let compacted = tool
         .execute_with_context(
             serde_json::json!({
-                "action": "compact", "path": "sess:/branch-a", "prompt": "carry on", "role": "primary"
+                "action": "compact", "path": "sess:/branch-a", "prompt": "carry on"
             }),
             &ctx,
         )
         .await
         .unwrap();
-    assert_eq!(compacted["success"], true, "{compacted}");
+    assert_eq!(compacted["path"], "sess:/branch-a", "{compacted}");
+    assert_eq!(compacted.get("role"), None, "{compacted}");
     assert_eq!(
         compacted["output"], "continued after compaction",
         "{compacted}"
     );
+}
+
+/// Stopping an `Agent` task ends the child run itself, not only the task
+/// that waits for it.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn stopping_an_agent_task_ends_the_child_run() {
+    use crate::agents::subagent_runtime_impl::SubagentExecutorRuntime;
+    use crate::async_exec::executor::{
+        standalone_inbox_registry, AsyncExecutor, AsyncExecutorRuntime,
+    };
+    use crate::tools::builtin::messaging::AgentTool;
+    use crate::tools::builtin::AsyncTool;
+    use peko_tools_core::Tool;
+
+    let (session_manager, registry, agent_name) = create_test_components().await;
+    create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(workspace.path().join("roles")).unwrap();
+    std::fs::write(workspace.path().join("roles/worker.md"), "You work.\n").unwrap();
+
+    let (provider, mock) = mock_provider();
+    mock.queue_text("never reached");
+    let _held = mock.hold_last();
+    let principal = peko_subject::PrincipalId::generate();
+    let tooling = crate::tools::runtime::ToolingRuntime::standalone();
+    let executor = SubagentExecutor::with_registry(
+        registry.clone(),
+        session_manager,
+        agent_name,
+        principal.clone(),
+        Arc::clone(&tooling),
+    )
+    .with_provider(provider)
+    .with_principal_workspace(workspace.path().to_path_buf());
+    tooling
+        .catalog()
+        .register(
+            Arc::new(AgentTool::new(Arc::new(SubagentExecutorRuntime::new(
+                Arc::new(executor),
+            )))),
+            crate::tools::metadata::ToolSource::BuiltIn,
+            peko_subject::PrincipalId::system(),
+        )
+        .await;
+    let tasks = AsyncTool::new(
+        Arc::new(AsyncExecutorRuntime::new(
+            Arc::new(AsyncExecutor::new(standalone_inbox_registry())),
+            Arc::downgrade(&tooling),
+            None,
+            principal,
+        ))
+        .as_shared(),
+    );
+    let ctx = peko_tools_core::ToolContext::default_for_tool("Async")
+        .with_acting_for(peko_tools_core::ActingFor::runtime())
+        .with_session_id(sid("root-sess"))
+        .with_workspace(workspace.path().to_string_lossy());
+    let receipt = tasks
+        .execute_with_context(
+            serde_json::json!({"action": "spawn", "tool": "Agent", "params": {
+                "action": "new", "path": "worker", "prompt": "work", "role": "worker"
+            }}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    let child = || async {
+        let registry = registry.read().await;
+        let run = registry.list_tasks(None).pop();
+        run.map(|run| run.status)
+    };
+    for _ in 0..200 {
+        if !mock.recorded_requests().is_empty() {
+            break;
+        }
+        sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        matches!(child().await, Some(AsyncTaskStatus::Running)),
+        "the child waits on its model: {:?}",
+        child().await
+    );
+
+    let stopped = tasks
+        .execute_with_context(
+            serde_json::json!({"action": "stop", "task_id": receipt["task_id"]}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(stopped["success"], true, "{stopped}");
+    for _ in 0..200 {
+        if matches!(child().await, Some(AsyncTaskStatus::Cancelled)) {
+            return;
+        }
+        sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the child run goes on after stop: {:?}", child().await);
 }
 
 /// ADR-114 D4: a delegated run that calls `Ask` ends normally, and its
@@ -2043,7 +2214,6 @@ async fn a_worker_that_asks_returns_needs_input() {
         )
         .await
         .unwrap();
-    assert_eq!(asked["success"], true, "{asked}");
     assert_eq!(asked["needs_input"], true, "{asked}");
     assert_eq!(asked["questions"][0]["text"], "Keep which file?", "{asked}");
     assert_eq!(
@@ -2116,10 +2286,7 @@ async fn validate_context_parent_resolves_path() {
         .validate_context_parent(path!("does-not-exist"), &sid("spawn-a"))
         .await
         .unwrap_err();
-    assert!(
-        err.to_string().contains("no child") || err.to_string().contains("not found"),
-        "{err}"
-    );
+    assert!(err.to_string().contains("no session '"), "{err}");
 }
 
 // ---------------------------------------------------------------------------
@@ -2554,7 +2721,10 @@ async fn streaming_resume_enforces_guard_stack() {
         )
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("only spawned"), "{err}");
+    assert!(
+        err.to_string().contains("was not started with Agent"),
+        "{err}"
+    );
 
     // Nonexistent target.
     let (sink, _e) = event_collector();
@@ -2569,10 +2739,7 @@ async fn streaming_resume_enforces_guard_stack() {
         )
         .await
         .unwrap_err();
-    assert!(
-        err.to_string().contains("no child of") || err.to_string().contains("not found"),
-        "{err}"
-    );
+    assert!(err.to_string().contains("no session '"), "{err}");
 }
 
 /// Cross-driver double-run refusal: a run registered through one
@@ -2991,7 +3158,11 @@ async fn new_with_absolute_path_attaches_or_mints_top_level() {
         )
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("intermediate segments"), "{err}");
+    assert!(
+        err.to_string()
+            .contains("There is no session 'sess:/no/such/deep'"),
+        "{err}"
+    );
 }
 
 // ─── ADR-053: Agent tool `branch` action ───────────────────────────
@@ -3475,4 +3646,192 @@ async fn a_guests_spawn_stays_in_its_conversation_and_cannot_reach_out() {
         format!("{refused:#}").contains("only sessions inside this conversation"),
         "{refused:#}"
     );
+}
+
+/// A catalog whose `mock` entry is cheap and whose `dear` entry is not,
+/// and a meter whose ceiling is between the two.
+async fn priced_models(
+    dir: &std::path::Path,
+) -> (
+    Arc<peko_providers::LlmResolver>,
+    Arc<peko_quota::meter::QuotaMeter>,
+) {
+    let (resolver, _) =
+        peko_providers::LlmResolver::mock(peko_providers::MockAdapter::new(), dir.join("m.toml"))
+            .await;
+    let mock = resolver.catalog().get_enabled("mock").await.unwrap();
+    for (id, input, output) in [("mock", 1.0, 5.0), ("dear", 15.0, 75.0)] {
+        let mut entry = mock.clone();
+        entry.id = id.to_string();
+        entry.model_id = format!("{id}-model");
+        entry.spec = Some(peko_providers::spec::ModelSpec {
+            pricing: Some(peko_providers::spec::PricingHint {
+                input_per_million: Some(input),
+                output_per_million: Some(output),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        resolver.catalog().upsert(entry).await.unwrap();
+    }
+    let meter = peko_quota::meter::QuotaMeter::new(
+        peko_quota::QuotaConfig {
+            cost_per_call_max: Some(0.05),
+            ..Default::default()
+        },
+        None,
+        chrono::Utc::now(),
+    );
+    (resolver, Arc::new(meter))
+}
+
+/// The per-call ceiling is checked against the model the run will use: a
+/// dearer pick is refused whatever the caller runs on, and a cheap one is
+/// not refused because the caller's own model is dear.
+#[tokio::test]
+#[serial_test::serial]
+async fn the_cost_ceiling_is_checked_against_the_picked_model() {
+    use crate::agents::subagent_runtime_impl::SubagentExecutorRuntime;
+    use crate::tools::builtin::messaging::{SpawnError, SubagentRuntime};
+
+    let (session_manager, registry, agent_name) = create_test_components().await;
+    create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
+    create_linked_session(
+        &session_manager,
+        &agent_name,
+        "spawn-a",
+        Some("root-sess"),
+        "spawn",
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (resolver, meter) = priced_models(dir.path()).await;
+    let (cheap, _) = resolver
+        .build(peko_providers::resolver::ResolveRequest {
+            override_model: Some("mock"),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let dear = {
+        let options = peko_providers::core::ProviderRuntimeOptions {
+            default_model_id: "dear-model".to_string(),
+            spec: resolver.catalog().get_enabled("dear").await.unwrap().spec,
+            ..Default::default()
+        };
+        let adapter = peko_providers::AnyAdapter::Mock(peko_providers::MockAdapter::new());
+        Arc::new(peko_providers::Provider::new(adapter, "k", options).unwrap())
+    };
+    let runtime = |provider: &Arc<peko_providers::Provider>| {
+        SubagentExecutorRuntime::new(Arc::new(
+            SubagentExecutor::with_registry(
+                registry.clone(),
+                session_manager.clone(),
+                agent_name.clone(),
+                peko_subject::PrincipalId::generate(),
+                crate::tools::runtime::ToolingRuntime::standalone(),
+            )
+            .with_provider(Arc::clone(provider))
+            .with_llm_resolver(Some(Arc::clone(&resolver)))
+            .with_quota_meter(Some(Arc::clone(&meter))),
+        ))
+    };
+    let pick = |model: Option<&str>| ExecutionConfig {
+        slug: Some("report".to_string()),
+        model_override: model.map(str::to_string),
+        ..Default::default()
+    };
+    let refused_for = |error: anyhow::Error| match error.downcast_ref::<SpawnError>() {
+        Some(SpawnError::CostCeilingExceeded { model_id, .. }) => model_id.clone(),
+        _ => panic!("not a cost refusal: {error:#}"),
+    };
+
+    let on_cheap = runtime(&cheap);
+    let new = on_cheap
+        .executor()
+        .spawn_and_execute("task", &sid("root-sess"), pick(Some("dear")), None)
+        .await
+        .unwrap_err();
+    assert_eq!(refused_for(new), "dear");
+    let resume = on_cheap
+        .executor()
+        .resume_and_execute(
+            "task",
+            path!("spawn-a"),
+            &sid("root-sess"),
+            pick(Some("dear")),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused_for(resume), "dear");
+    let branch = on_cheap
+        .branch_and_execute(
+            None,
+            "copy",
+            "task",
+            false,
+            None,
+            Some("dear".to_string()),
+            &sid("root-sess"),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused_for(branch), "dear");
+    let estimate = on_cheap.spawn_cost_estimate_usd(Some("dear")).await;
+    assert!((estimate.unwrap() - 0.135).abs() < 1e-9, "{estimate:?}");
+
+    let on_dear = runtime(&dear);
+    let own = on_dear
+        .executor()
+        .spawn_and_execute("task", &sid("root-sess"), pick(None), None)
+        .await
+        .unwrap_err();
+    assert_eq!(refused_for(own), "dear-model");
+    on_dear
+        .executor()
+        .spawn_and_execute("task", &sid("root-sess"), pick(Some("mock")), None)
+        .await
+        .expect("a cheap pick runs under a dear caller");
+}
+
+/// A branch cannot replace the session it is made from, and says so as a
+/// branch.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_branch_onto_the_callers_own_session_is_refused_by_path() {
+    let (session_manager, registry, agent_name) = create_test_components().await;
+    create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
+    create_linked_session(
+        &session_manager,
+        &agent_name,
+        "spawn-a",
+        Some("root-sess"),
+        "spawn",
+    )
+    .await;
+    let executor = SubagentExecutor::with_registry(
+        registry,
+        session_manager,
+        agent_name,
+        peko_subject::PrincipalId::generate(),
+        crate::tools::runtime::ToolingRuntime::standalone(),
+    );
+    let refused = executor
+        .branch_and_execute(
+            None,
+            path!("spawn-a"),
+            "task",
+            &sid("spawn-a"),
+            true,
+            ExecutionConfig::default(),
+            None,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("a branch cannot replace it"), "{refused}");
+    assert!(!refused.contains(&sid("spawn-a")), "{refused}");
 }

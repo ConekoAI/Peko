@@ -113,7 +113,7 @@ impl PlanStorage {
         for (i, node) in nodes.iter().enumerate() {
             if nodes[i + 1..].iter().any(|n| n.node_id == node.node_id) {
                 return Err(PlanError::InvalidNodeId(format!(
-                    "plan has duplicate node ids in initial nodes: {}",
+                    "nodeId {} is used by two steps; each needs its own",
                     node.node_id
                 )));
             }
@@ -196,9 +196,7 @@ impl PlanStorage {
             .await?
             .ok_or(PlanError::NotFound)?;
         check_principal(&record, principal_id)?;
-        if record.closed.is_some() {
-            return Err(PlanError::AlreadyClosed);
-        }
+        record.ensure_open()?;
         record.closed = Some(ClosedState {
             closed_at: Utc::now(),
             reason,
@@ -528,7 +526,7 @@ mod tests {
             .close(&created.plan_id, &p, "double-close".into())
             .await
             .expect_err("second close returns AlreadyClosed");
-        assert!(matches!(err, PlanError::AlreadyClosed));
+        assert!(matches!(err, PlanError::AlreadyClosed { .. }));
     }
 
     #[tokio::test]

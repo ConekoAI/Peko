@@ -175,7 +175,7 @@ fn schemas_accept_valid_calls_and_reject_incomplete_or_conflicting_calls() {
         ),
         (
             "Agent",
-            json!({"action":"branch", "prompt":"work", "role":"worker", "path":"child", "overwrite":true, "page_limit":10000}),
+            json!({"action":"branch", "prompt":"work", "path":"child", "overwrite":true, "page_limit":10000}),
             true,
         ),
         (
@@ -266,8 +266,8 @@ fn schemas_accept_valid_calls_and_reject_incomplete_or_conflicting_calls() {
         ),
         (
             "Cron",
-            json!({"action":"update", "id":"job", "label":"legacy", "enabled":false}),
-            true,
+            json!({"action":"update", "id":"job", "label":"l", "enabled":false}),
+            false,
         ),
         ("Cron", json!({"action":"update", "id":"job"}), false),
         (
@@ -326,6 +326,39 @@ fn schemas_accept_valid_calls_and_reject_incomplete_or_conflicting_calls() {
         let validator = jsonschema::validator_for(&wire).unwrap();
         assert_eq!(validator.is_valid(&args), expected, "wire {name}: {args}");
     }
+}
+
+/// The model reads one description per field, whichever action it calls, so
+/// a field has one and it is the same in every action that gives it one.
+#[test]
+fn each_field_of_a_multi_action_tool_has_one_description() {
+    let mut problems = Vec::new();
+    for tool in tools() {
+        let schema = tool.parameters();
+        if schema["properties"]["action"].is_null() {
+            continue;
+        }
+        for (field, shared) in schema["properties"].as_object().unwrap() {
+            if field == "action" {
+                continue;
+            }
+            let Some(description) = shared["description"].as_str() else {
+                problems.push(format!("{} `{field}` has no description", tool.name()));
+                continue;
+            };
+            for variant in schema["oneOf"].as_array().into_iter().flatten() {
+                let own = &variant["properties"][field]["description"];
+                if own.as_str().is_some_and(|own| own != description) {
+                    problems.push(format!(
+                        "{} `{field}` reads differently in {}: {own}",
+                        tool.name(),
+                        variant["properties"]["action"]["const"]
+                    ));
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 #[test]
@@ -511,7 +544,7 @@ fn agent_and_session_runtime_validation_matches_the_advertised_action_schemas() 
         Some("compact"),
         Some("branch"),
     ] {
-        let mut base = json!({"prompt":"work", "role":"worker", "path":"sess:/worker"});
+        let mut base = json!({"prompt":"work", "path":"sess:/worker"});
         if let Some(action) = action {
             base["action"] = json!(action);
         }
@@ -529,6 +562,7 @@ fn agent_and_session_runtime_validation_matches_the_advertised_action_schemas() 
             ("model", Value::Null),
             ("page_limit", Value::Null),
             ("agent", json!("old-role")),
+            ("role", json!("worker")),
             ("title", json!("unused")),
         ] {
             let mut call = base.clone();
@@ -541,6 +575,7 @@ fn agent_and_session_runtime_validation_matches_the_advertised_action_schemas() 
                         && matches!(call[field].to_string().as_str(), "0" | "1" | "1.0")
                 }
                 "title" => matches!(action, None | Some("new")),
+                "role" => matches!(action, None | Some("new" | "resume")),
                 _ => false,
             };
             assert_eq!(agent.is_valid(&call), expected, "Agent: {call}");
@@ -557,7 +592,8 @@ fn agent_and_session_runtime_validation_matches_the_advertised_action_schemas() 
         ("history", "limit"),
         ("read_page", "limit"),
         ("read_page", "offset"),
-        ("search_pages", "max_results"),
+        ("search_pages", "limit"),
+        ("history", "offset"),
         ("list", "active_minutes"),
     ] {
         for value in [
@@ -579,7 +615,7 @@ fn agent_and_session_runtime_validation_matches_the_advertised_action_schemas() 
                 call["page"] = json!(1);
             }
             call[field] = value;
-            let expected = matches!(call[field].as_f64(), Some(0.0 | 1.0));
+            let expected = matches!(call[field].as_f64(), Some(0.0 | 1.0 | 1e30));
             assert_eq!(session.is_valid(&call), expected, "Session: {call}");
             assert_eq!(
                 SessionTool::validate_params(&call).is_ok(),
@@ -619,7 +655,7 @@ async fn caller_aware_agent_and_session_share_the_stock_contract_and_validate_be
     for (tool, params, field) in [
         (
             &agent as &dyn Tool,
-            json!({"action":"compact", "prompt":"work", "role":"worker", "path":"sess:/child", "model":"unused"}),
+            json!({"action":"compact", "prompt":"work", "path":"sess:/child", "model":"unused"}),
             "model",
         ),
         (
@@ -843,7 +879,7 @@ async fn argument_errors_name_the_problem_for_the_chosen_action() {
         (
             "Cron",
             json!({"action":"create","message":"m","delay":"5m","cron":"* * * * *"}),
-            "'delay' cannot be combined with: 'at', 'interval_ms', 'cron', 'idle_ms'",
+            "give only one of: 'delay', 'at', 'interval_ms', 'cron', 'idle_ms'",
         ),
         (
             "Cron",

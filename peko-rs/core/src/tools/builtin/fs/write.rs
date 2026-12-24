@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use peko_fs_persistence::{WorkspaceFileLock, DEFAULT_WORKSPACE_LOCK_TIMEOUT_MS};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Component, PathBuf};
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
 
@@ -82,14 +82,16 @@ impl WriteTool {
     /// Resolve a path - expands `~`, then converts relative paths to
     /// absolute using workspace.
     fn resolve_path(&self, path: &str) -> PathBuf {
-        let path_buf = crate::tools::builtin::paths::expand_tilde(path);
-        if path_buf.is_absolute() {
-            path_buf
-        } else if let Some(ref workspace) = self.workspace_dir {
-            workspace.join(path_buf)
-        } else {
-            path_buf
+        let mut full = crate::tools::builtin::paths::expand_tilde(path);
+        if let Some(workspace) = self.workspace_dir.as_ref().filter(|_| full.is_relative()) {
+            full = workspace.join(full);
         }
+        // `new/../a.txt` is `a.txt`: making the folders of the path as
+        // given would leave `new` behind.
+        if full.components().any(|c| c == Component::ParentDir) {
+            full = crate::security::floor::resolve(&full);
+        }
+        full
     }
 
     /// Write file with specified mode and encoding
@@ -113,11 +115,7 @@ impl WriteTool {
         };
 
         // Decode content if base64 encoded
-        let decoded_content = if encoding == "base64" {
-            base64_decode(content).map_err(|e| anyhow::anyhow!("Invalid base64: {e}"))?
-        } else {
-            content.as_bytes().to_vec()
-        };
+        let decoded_content = decode(content, encoding)?;
 
         // Check mode constraints
         match mode {
@@ -187,9 +185,15 @@ impl Default for WriteTool {
     }
 }
 
-fn base64_decode(input: &str) -> Result<Vec<u8>, base64::DecodeError> {
+/// The bytes a `Write` of `content` puts in the file.
+pub(crate) fn decode(content: &str, encoding: &str) -> Result<Vec<u8>> {
     use base64::Engine;
-    base64::engine::general_purpose::STANDARD.decode(input)
+    if encoding != "base64" {
+        return Ok(content.as_bytes().to_vec());
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(content)
+        .map_err(|e| anyhow::anyhow!("Invalid base64: {e}"))
 }
 
 #[async_trait]
@@ -199,8 +203,7 @@ impl Tool for WriteTool {
     }
 
     fn description(&self) -> String {
-        r#"Write a file (relative to the workspace, or absolute), creating parent folders. `mode`: "overwrite" (default; creates the file if missing), "create_new" (fails if it exists), or "append". `encoding: "base64"` writes binary content given as base64. Use Edit for targeted changes to an existing file."#
-            .to_string()
+        "Write a file, creating parent folders. Edit changes part of an existing file.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -209,21 +212,21 @@ impl Tool for WriteTool {
             "properties": {
                 "file_path": {
                     "type": "string",
-                    "description": "Path to the file (relative to workspace or absolute)"
+                    "description": "Path to the file (relative to the workspace, or absolute)"
                 },
                 "content": {
                     "type": "string",
-                    "description": "Content to write to the file"
+                    "description": "What to write"
                 },
                 "mode": {
                     "type": "string",
-                    "description": "Write mode (default: overwrite)",
+                    "description": "overwrite creates or replaces the file, create_new fails if it exists, append adds to its end",
                     "enum": ["overwrite", "create_new", "append"],
                     "default": "overwrite"
                 },
                 "encoding": {
                     "type": "string",
-                    "description": "Content encoding",
+                    "description": "base64: `content` is base64 of binary data",
                     "enum": ["utf8", "base64"],
                     "default": "utf8"
                 }

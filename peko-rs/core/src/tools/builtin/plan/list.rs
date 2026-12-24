@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use peko_tools_core::{Tool, ToolContext};
 use serde_json::json;
 
-use crate::tools::builtin::plan::{require_principal_id, SharedPlanPort};
+use crate::tools::builtin::plan::{plan_view, require_principal_id, SharedPlanPort};
 
 /// List all plans owned by the calling principal.
 pub struct PlanListAction {
@@ -25,8 +25,7 @@ impl Tool for PlanListAction {
     }
 
     fn description(&self) -> String {
-        r"Every plan you own, open and closed, oldest first: `{count, plans}`. A closed plan has a non-null `closed`."
-            .to_string()
+        "Your open plans, then closed ones as `{planId, title, closed}`, oldest first.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -46,7 +45,20 @@ impl Tool for PlanListAction {
         ctx: &ToolContext,
     ) -> anyhow::Result<serde_json::Value> {
         let principal_id = require_principal_id(ctx)?;
-        let plans = self.plan_port.list_for_principal(&principal_id).await?;
+        let records = self.plan_port.list_for_principal(&principal_id).await?;
+        let mut plans = Vec::with_capacity(records.len());
+        for plan in records.iter().filter(|p| p.closed.is_none()) {
+            plans.push(plan_view(plan, false)?);
+        }
+        for plan in &records {
+            if let Some(closed) = &plan.closed {
+                plans.push(json!({
+                    "planId": plan.plan_id,
+                    "title": plan.title,
+                    "closed": closed,
+                }));
+            }
+        }
         Ok(json!({
             "count": plans.len(),
             "plans": plans,
@@ -97,7 +109,7 @@ mod tests {
             .await
             .unwrap();
 
-        let tool = PlanListAction::new(port);
+        let tool = PlanListAction::new(port.clone());
         let r1 = tool
             .execute_with_context(json!({}), &ctx_with_principal(p1.clone()))
             .await
@@ -108,6 +120,23 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r2["count"], 1);
+
+        // Closed plans come last, without their steps.
+        let first = r1["plans"][0]["planId"].as_str().unwrap();
+        port.close(first, &p1, "shipped".into()).await.unwrap();
+        let r1 = tool
+            .execute_with_context(json!({}), &ctx_with_principal(p1.clone()))
+            .await
+            .unwrap();
+        assert_eq!(r1["plans"][0]["title"], "p1b");
+        assert_eq!(r1["plans"][0]["nodes"][0]["status"], "pending");
+        let closed = &r1["plans"][1];
+        assert_eq!(closed["title"], "p1a");
+        assert_eq!(closed["closed"]["reason"], "shipped");
+        assert!(closed.get("nodes").is_none(), "{closed}");
+        for internal in ["principalId", "schemaVersion", "createdAt"] {
+            assert!(r1["plans"][0].get(internal).is_none(), "{r1}");
+        }
     }
 
     #[tokio::test]

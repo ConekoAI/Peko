@@ -83,30 +83,18 @@ pub async fn declared_subagent_type(sessions_dir: &Path, session_id: &str) -> Op
     })
 }
 
-/// `Agent` `new` with `name` colliding with a session that was NOT
-/// created by an Agent spawn (rename semantics live in the session
-/// tool). Spawn-created sessions attach by name; anything else refuses.
-pub fn err_name_not_spawned(name: &str, session_id: &str) -> anyhow::Error {
-    anyhow::anyhow!(
-        "cannot spawn with name '{name}': session '{session_id}' already uses that slug but was \
-         not created by an Agent spawn — only spawn-created sessions (Agent `new` results and \
-         [children]-declared standing children) attach by name; pick a different name, or manage \
-         the existing session with the session tool"
-    )
+/// `Agent` `new` or `branch` on the path of a session no Agent call
+/// started. Sessions Agent started are continued instead.
+pub fn err_name_not_spawned(path: &str) -> anyhow::Error {
+    anyhow::anyhow!("'{path}' exists and was not started with Agent; use another name.")
 }
 
-/// `Agent` `new` attach whose `subagent_type` disagrees with the
-/// declaration recorded on the standing child.
-pub fn err_declared_type_mismatch(
-    name: &str,
-    session_id: &str,
-    declared: &str,
-    requested: &str,
-) -> anyhow::Error {
+/// `Agent` `new` attach whose role disagrees with the declaration
+/// recorded on the standing child.
+pub fn err_declared_type_mismatch(path: &str, declared: &str, requested: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "cannot attach to standing child '{name}' (session '{session_id}'): it was declared \
-         with subagent_type '{declared}' but this call requested '{requested}' — match the \
-         declaration or pick a different name"
+        "'{path}' runs the role '{declared}', not '{requested}': pass that role, or use another \
+         `path`."
     )
 }
 
@@ -151,13 +139,12 @@ mod tests {
     #[test]
     fn refusals_are_actionable() {
         for err in [
-            err_name_not_spawned("memory", "sess_x"),
-            err_declared_type_mismatch("memory", "sess_x", "archivist", "writer"),
+            err_name_not_spawned("sess:/memory"),
+            err_declared_type_mismatch("sess:/memory", "archivist", "writer"),
         ] {
             let msg = err.to_string();
             assert!(msg.len() > 40, "refusal too terse: {msg}");
-            assert!(msg.contains("memory"), "{msg}");
-            assert!(msg.contains("sess_x"), "{msg}");
+            assert!(msg.contains("sess:/memory"), "{msg}");
         }
     }
 }

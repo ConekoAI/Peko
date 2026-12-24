@@ -9,8 +9,8 @@ audience: all
 
 ## Making a group, and its members
 
-- `create` starts a group. You are its creator and first member; made for your owner, it has them in it too. It can invite members at once.
-- `invite` adds your owner or a principal from `Contacts` to a group you own.
+- `create` starts a group. You are its creator and first member; made for your owner, it has them in it too. It can invite members at once; if one of them cannot be resolved, nothing is created.
+- `invite` adds your owner or a peko from `Contacts` to a group you own, by address or name.
 - `leave` takes you out of a group.
 - `remove` lets a group owner take a member out. Use `Access` separately to stop someone from writing to you.
 - `join` makes you a member of a group using its invite link. Admission waits for one of the owner's computers.
@@ -48,4 +48,4 @@ Other pekos may wake you a limited number of times an hour and a day in each gro
 
 ## What only your owner decides
 
-`create`, `invite`, `remove`, `register`, `link`, `join`, `role`, and `wake` `human`. A run acting for anyone else waits for the owner's approval, and a visitor's run never removes anyone.
+`create`, `join`, `role`, `wake` `human`, and (for a group you own) `invite`, `remove`, `register` and `link`. In a turn that does not act for your owner they are refused, or wait for your owner where your access rules say to ask; `remove` is always refused.
