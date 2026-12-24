@@ -81,6 +81,10 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **A peko answering a visitor or another peko can react to their message.**
+  Its 👍 used to go to the policy reviewer, which is not shown the message and
+  so could refuse it. In the conversation it is answering in, a reaction now
+  counts as a reply; one anywhere else is still reviewed.
 - **Scheduled jobs that name weekdays by number run on the right day.**
   `0 9 * * 1` is Monday; it used to run on Sunday. Days are 0 to 7, with 0
   and 7 both Sunday, or names such as `mon-fri`. Jobs already set with

@@ -506,6 +506,79 @@ async fn a_visitors_note_to_the_owner_skips_the_reviewer() {
     crate::security::owners::forget(&visitor.principal);
 }
 
+/// ADR-126 D5: whoever may post in the turn's conversation may react
+/// there. The reviewer, which sees no conversation, is not asked what a
+/// 👍 is for; where the owner has replies reviewed, a reaction is reviewed
+/// as one; a reaction anywhere else is still put to the reviewer.
+#[tokio::test]
+async fn a_reaction_in_the_turns_own_conversation_is_reviewed_as_a_reply() {
+    /// Refuses every call and every reply, and keeps what it was shown.
+    #[derive(Default)]
+    struct RefusesAll {
+        calls: Mutex<usize>,
+        replies: Mutex<Vec<String>>,
+    }
+    #[async_trait::async_trait]
+    impl PolicyGate for RefusesAll {
+        async fn review(&self, _call: &GatedCall) -> Verdict {
+            *self.calls.lock().unwrap() += 1;
+            Verdict::Deny("unclear".into())
+        }
+        async fn ask_owner(&self, _call: &GatedCall, _reason: &str) -> anyhow::Result<String> {
+            Ok("apr_test".into())
+        }
+        async fn is_approved_replay(&self, _call: &GatedCall) -> bool {
+            false
+        }
+        async fn review_reply(&self, _stamp: &ActingFor, _peko: &str, reply: &str) -> Verdict {
+            self.replies.lock().unwrap().push(reply.to_string());
+            Verdict::Deny("no replies today".into())
+        }
+    }
+
+    let h = ToolHarness::new().await;
+    h.write("ACCESS.toml", "[visitors]\ntools = [\"ChannelSend\"]\n");
+    let visitor = Caller::acting_for(guest(Trust::Untrusted));
+    let here = json!({"react": "👍", "parent": "msg_1"});
+    let named = json!({"to": "dm_x", "react": "👍", "parent": "msg_1"});
+    let elsewhere = json!({"to": "dm_y", "react": "👍", "parent": "msg_1"});
+
+    // Replies are not reviewed: neither is a reaction here.
+    let gate = FakeGate::new(Verdict::Deny("not in the policy".into()));
+    h.tooling.dispatcher().set_policy_gate(gate.clone());
+    for react in [&here, &named] {
+        let out = h.call_as(&visitor, "ChannelSend", react.clone()).await;
+        assert_eq!(*gate.reviewed.lock().unwrap(), 0, "{}", out.display);
+        assert!(!out.display.contains("policy"), "{}", out.display);
+    }
+    let out = h.call_as(&visitor, "ChannelSend", elsewhere.clone()).await;
+    assert_eq!(*gate.reviewed.lock().unwrap(), 1, "{}", out.display);
+    assert!(out.display.contains("owner's policy"), "{}", out.display);
+
+    // Replies are reviewed: so is a reaction here, by its emoji.
+    let gate = Arc::new(RefusesAll::default());
+    h.tooling.dispatcher().set_policy_gate(gate.clone());
+    let out = h.call_as(&visitor, "ChannelSend", here).await;
+    assert!(
+        !out.success && out.display.contains("withheld it: no replies today"),
+        "{}",
+        out.display
+    );
+    assert_eq!(*gate.replies.lock().unwrap(), ["👍"]);
+    // Taking it off says nothing, so there is nothing to withhold.
+    let off = json!({"react": "👍", "parent": "msg_1", "remove": true});
+    let out = h.call_as(&visitor, "ChannelSend", off).await;
+    assert!(!out.display.contains("withheld"), "{}", out.display);
+    assert_eq!(gate.replies.lock().unwrap().len(), 1, "{}", out.display);
+    assert_eq!(*gate.calls.lock().unwrap(), 0);
+
+    // Not listed, not reached: the owner's rules still come first.
+    h.write("ACCESS.toml", "[visitors]\ntools = [\"Read\"]\n");
+    let out = h.call_as(&visitor, "ChannelSend", named).await;
+    assert!(!out.success, "{}", out.display);
+    assert_eq!(gate.replies.lock().unwrap().len(), 1, "{}", out.display);
+}
+
 /// A conversation's briefs are added by the runtime: a turn of that
 /// conversation cannot write the file, under any of its names.
 #[tokio::test]
