@@ -1652,7 +1652,7 @@ pub fn accept_hand_edit(sessions: &Path, workspace: &Path, card: &Pending) -> Re
     Ok(())
 }
 
-fn short_hash(text: &str) -> String {
+pub(super) fn short_hash(text: &str) -> String {
     use sha2::Digest;
     let digest = sha2::Sha256::digest(text.as_bytes());
     digest.iter().take(8).fold(String::new(), |mut out, b| {

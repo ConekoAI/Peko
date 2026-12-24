@@ -58,6 +58,7 @@ pub(super) async fn set(
     name: &str,
     visitors: &Shared,
     people: &[AccessPerson],
+    revision: Option<&str>,
     caller: &CallerContext,
     host: &dyn PrincipalHost,
 ) -> ResponsePacket {
@@ -71,7 +72,8 @@ pub(super) async fn set(
         .iter()
         .map(|p| (p.address.trim().to_string(), p.rule.clone()))
         .collect();
-    if let Err(e) = access::set_shared(&principal.workspace_path, visitors, &sections) {
+    let workspace = &principal.workspace_path;
+    if let Err(e) = access::set_shared_since(workspace, revision, visitors, &sections) {
         return error(request_id, e);
     }
     if let Some(audit) = host.observability() {
@@ -104,9 +106,9 @@ async fn view(
         Some(port) => known_people(principal, port).await,
         None => BTreeMap::new(),
     };
-    let (visitors, people, problem) = match access::shared_as_written(workspace) {
-        Ok((visitors, people)) => (visitors, people, None),
-        Err(problem) => (Shared::default(), Vec::new(), Some(problem)),
+    let (visitors, people, revision, problem) = match access::shared_and_revision(workspace) {
+        Ok((visitors, people, revision)) => (visitors, people, Some(revision), None),
+        Err(problem) => (Shared::default(), Vec::new(), None, Some(problem)),
     };
     let name_of = |address: String| {
         let (known, port) = (&known, &port);
@@ -154,6 +156,7 @@ async fn view(
         unshown,
         servers,
         workspace: workspace.display().to_string(),
+        revision,
         problem,
     }
 }

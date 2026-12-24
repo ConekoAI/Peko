@@ -803,18 +803,23 @@ export async function principalAccess(name: string): Promise<PekoAccess> {
 
 /**
  * Replace what a local peko's visitors reach: `visitors` for everyone,
- * `people` as the whole set of per-person rules. Resolves to the rules
- * now in force; rejects with the runtime's reason when refused.
+ * `people` as the whole set of per-person rules. `revision` is that of the
+ * rules the change was made on: when others are in force by now, it rejects
+ * with an `[access_changed]`-prefixed message and nothing is written.
+ * Resolves to the rules now in force; rejects with the runtime's reason
+ * when refused.
  */
 export async function principalSetAccess(
   name: string,
   visitors: AccessRule,
   people: AccessPerson[],
+  revision?: string | null,
 ): Promise<PekoAccess> {
   return invoke<PekoAccess>("principal_set_access", {
     name,
     visitors,
     people: people.map(({ address, rule }) => ({ address, rule })),
+    revision: revision ?? null,
   });
 }
 

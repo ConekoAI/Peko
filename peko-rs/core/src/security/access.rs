@@ -1402,6 +1402,42 @@ pub fn mcp_servers(workspace: &Path) -> Vec<String> {
     servers
 }
 
+/// [`shared_as_written`], and what names those rules, so that a save can
+/// say which ones it changes ([`set_shared_since`]).
+pub fn shared_and_revision(
+    workspace: &Path,
+) -> Result<(Shared, Vec<(String, Shared)>, String), String> {
+    let text = super::access_edit::in_force(workspace)?.unwrap_or_else(|| seeded_text(workspace));
+    let (visitors, people) = shared_in(workspace, &text)?;
+    let revision = revision_of(workspace, &text)?;
+    Ok((visitors, people, revision))
+}
+
+/// What names the rules in `text` for a sharing screen: what everyone
+/// reaches, and what everyone with a column of their own does. That is more
+/// people than the screen lists ([`unshown`]), since it can give any of them
+/// rules. A comment leaves it as it is.
+fn revision_of(workspace: &Path, text: &str) -> Result<String, String> {
+    let (visitors, listed) = shared_in(workspace, text)?;
+    let actors = Access::parse(text)?.matrix.actors;
+    let mut people = std::collections::BTreeMap::new();
+    for (address, _) in &actors {
+        people.insert(address, shown(workspace, text, address)?);
+    }
+    let listed: std::collections::BTreeMap<_, _> = listed.into_iter().collect();
+    let rules = serde_json::json!([visitors, listed, people]);
+    Ok(super::access_edit::short_hash(&rules.to_string()))
+}
+
+/// [`set_shared_since`], whatever the rules were.
+pub fn set_shared(
+    workspace: &Path,
+    visitors: &Shared,
+    people: &[(String, Shared)],
+) -> Result<Access, String> {
+    set_shared_since(workspace, None, visitors, people)
+}
+
 /// Write what a sharing screen chose: `visitors` for `[visitors]`, and
 /// `people` as everyone with rules of their own on it, each then reaching
 /// what it shows for them. One missing from it goes back to everyone's
@@ -1412,8 +1448,14 @@ pub fn mcp_servers(workspace: &Path) -> Vec<String> {
 /// differences are rows of the columns they are in ([`set_shared_rows`]).
 /// Nothing is written unless the result is valid; it replaces the file at
 /// once.
-pub fn set_shared(
+///
+/// `revision` is that of the rules the screen was working from
+/// ([`shared_and_revision`]). When
+/// the rules have changed since, nothing is written: the screen would put
+/// back what it was shown, and with it what the owner took away meanwhile.
+pub fn set_shared_since(
     workspace: &Path,
+    revision: Option<&str>,
     visitors: &Shared,
     people: &[(String, Shared)],
 ) -> Result<Access, String> {
@@ -1424,6 +1466,16 @@ pub fn set_shared(
     let text = current_text(workspace);
     let parsed = Access::parse(&text)
         .map_err(|e| format!("ACCESS.toml is not valid ({e}); fix it first"))?;
+    if let Some(revision) = revision {
+        // Of `text`, which `write_accepted` holds the file to.
+        if revision_of(workspace, &text)? != revision {
+            return Err(
+                "[access_changed] these rules changed after they were read, so nothing was \
+                 saved. Read them again and make the change on the new ones"
+                    .into(),
+            );
+        }
+    }
     // Someone who has a column keeps it, by whichever address they are named.
     let same = super::access_edit::same_actor_at(workspace);
     let actors = &parsed.matrix.actors;
@@ -3264,6 +3316,73 @@ own_max_bytes = 1000
                 .matrix
                 .owner_trust_denial(false, &lead, "Fetch", None, chrono::Utc::now());
         assert_eq!(denied, None);
+    }
+
+    /// A save made from rules that have changed since is refused, whichever
+    /// way they changed; what the screen does not show changes nothing.
+    #[test]
+    fn a_save_from_rules_that_changed_since_writes_nothing() {
+        let first = "[visitors]\ntools = [\"Read\", \"Fetch\"]\n\
+                     [contact.\"user:hub:bo\"]\ntools = [\"Read\"]\n";
+        let second = "version = 2\n[visitors]\ntools = [\"Read\", \"Fetch\"]\n\
+                      [actor.\"user:hub:bo\".cells]\nFetch = \"deny\"\n";
+        for start in [first, second] {
+            let dir = v2(start);
+            let ws = dir.path();
+            let file = ws.join(ACCESS_FILE);
+            let (everyone, people, shown) = shared_and_revision(ws).unwrap();
+            assert_eq!(people.len(), 1, "{start}");
+            let save = |everyone: &Shared, people: &[(String, Shared)]| {
+                set_shared_since(ws, Some(&shown), everyone, people)
+            };
+
+            // Taken from everyone elsewhere: the old screen may not give it back.
+            let mut less = everyone.clone();
+            less.tools.retain(|t| t != "Fetch");
+            set_shared(ws, &less, &people).unwrap();
+            let text = std::fs::read_to_string(&file).unwrap();
+            let said = save(&everyone, &people).unwrap_err();
+            assert!(said.starts_with("[access_changed]"), "{said}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+
+            // Given rules of her own elsewhere: nor may it take them away.
+            std::fs::write(&file, start).unwrap();
+            let mut more = people.clone();
+            more.push(("user:hub:ana".into(), less.clone()));
+            set_shared(ws, &everyone, &more).unwrap();
+            assert!(save(&everyone, &people).is_err());
+            assert_eq!(shared_as_written(ws).unwrap().1.len(), 2);
+
+            // A comment is not a change of the rules.
+            std::fs::write(&file, format!("# mine\n{start}")).unwrap();
+            save(&less, &people).unwrap();
+            assert_eq!(shared_as_written(ws).unwrap().0, less);
+        }
+    }
+
+    /// Someone the screen does not list may be given rules on it all the
+    /// same, so what was taken from them meanwhile counts too.
+    #[test]
+    fn a_save_does_not_give_back_what_an_unlisted_person_lost_meanwhile() {
+        let start = "version = 3\n[visitors]\ntools = [\"Read\", \"Fetch\"]\n\
+                     [tag.away.cells]\nFetch = \"deny\"\n";
+        for lost in [
+            "[actor.\"user:hub:ana\"]\ntags = [\"away\"]\n",
+            "[actor.\"user:hub:ana\".cells]\nFetch = { cell = \"deny\", until = \"2099-01-01T00:00:00Z\" }\n",
+        ] {
+            let dir = v2(start);
+            let ws = dir.path();
+            let (everyone, _, read_at) = shared_and_revision(ws).unwrap();
+            let text = format!("{start}{lost}");
+            std::fs::write(ws.join(ACCESS_FILE), &text).unwrap();
+            let (now, people, _) = shared_and_revision(ws).unwrap();
+            assert_eq!((&now, people.len()), (&everyone, 0), "looks the same");
+
+            let ana = [("user:hub:ana".to_string(), everyone.clone())];
+            let said = set_shared_since(ws, Some(&read_at), &everyone, &ana).unwrap_err();
+            assert!(said.starts_with("[access_changed]"), "{said}");
+            assert_eq!(std::fs::read_to_string(ws.join(ACCESS_FILE)).unwrap(), text);
+        }
     }
 
     /// Everyone's change leaves someone it is not about with what they had:

@@ -241,7 +241,8 @@
     "unshown": "Estas pessoas também têm regras que esta página não mostra: {{people}}. Pergunte a {{name}} sobre elas.",
     "own": "Cada conversa também guarda as próprias notas, que só ela acessa.",
     "saved": "Salvo",
-    "discard": "Descartar alterações"
+    "discard": "Descartar alterações",
+    "changed": "Estas regras mudaram depois que você começou, então suas alterações não podem ser salvas. Descarte-as para ver as regras atuais e faça-as de novo."
   },
   "avatar": {
     "upload": "Enviar uma imagem",

@@ -153,6 +153,7 @@ let mockAccess = {
   ],
   servers: ["orders", "calendar"],
   workspace: "/Users/you/.peko/pekos/aria",
+  revision: "1",
   problem: null as string | null,
 };
 const ago = (mins: number) => new Date(now - mins * 60_000).toISOString();
@@ -1157,7 +1158,7 @@ function handle(cmd: string, args: Record<string, unknown> = {}): unknown {
       return mockAccess;
     case "principal_set_access": {
       const a = args as { visitors: typeof mockAccess.visitors; people: typeof mockAccess.people };
-      mockAccess = { ...mockAccess, visitors: a.visitors, people: a.people.map((p) => ({ ...p, display_name: mockAccess.known.find((k) => k.address === p.address)?.display_name ?? null })) };
+      mockAccess = { ...mockAccess, revision: String(Number(mockAccess.revision) + 1), visitors: a.visitors, people: a.people.map((p) => ({ ...p, display_name: mockAccess.known.find((k) => k.address === p.address)?.display_name ?? null })) };
       return mockAccess;
     }
     case "principal_turn_changes":

@@ -2769,12 +2769,14 @@ impl IpcClient {
 
     /// Mirror of `RequestPacket::PrincipalAccessSet`: replace what
     /// everyone reaches (`visitors`) and the per-person sections
-    /// (`people`, the whole set). Answers with the rules now in force.
+    /// (`people`, the whole set), when the rules are still those of
+    /// `revision`. Answers with the rules now in force.
     pub async fn principal_access_set(
         &self,
         name: &str,
         visitors: serde_json::Value,
         people: serde_json::Value,
+        revision: Option<String>,
     ) -> Result<serde_json::Value> {
         ensure_daemon().await?;
         let req = serde_json::json!({
@@ -2784,6 +2786,7 @@ impl IpcClient {
             "name": name,
             "visitors": visitors,
             "people": people,
+            "revision": revision,
         });
         self.request_response(req).await
     }

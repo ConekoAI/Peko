@@ -240,7 +240,8 @@
     "unshown": "Für diese Personen gelten auch Regeln, die diese Seite nicht zeigt: {{people}}. Frag {{name}} danach.",
     "own": "Jedes Gespräch hat außerdem eigene Notizen, die nur dieses Gespräch erreicht.",
     "saved": "Gespeichert",
-    "discard": "Änderungen verwerfen"
+    "discard": "Änderungen verwerfen",
+    "changed": "Diese Regeln wurden geändert, nachdem du angefangen hast, deshalb lassen sich deine Änderungen nicht speichern. Verwirf sie, um die aktuellen Regeln zu sehen, und nimm sie dann erneut vor."
   },
   "avatar": {
     "upload": "Bild hochladen",

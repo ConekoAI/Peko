@@ -1200,8 +1200,11 @@ pub enum RequestPacket {
     /// `people` as everyone with rules of their own (one left out goes
     /// back to `visitors`). The file keeps its comments and what these
     /// rules cannot say (`unshown` in the answer); nothing is written
-    /// unless the result is valid. Owner only. Answered with
-    /// `PrincipalAccess` as the file now is.
+    /// unless the result is valid. With the `revision` of the answer
+    /// these rules were changed from, a save on rules that are no longer
+    /// in force is refused (`[access_changed]`) and nothing is written;
+    /// without it, the save replaces whatever is there. Owner only.
+    /// Answered with `PrincipalAccess` as the file now is.
     #[serde(rename = "principal_access_set")]
     PrincipalAccessSet {
         request_id: u64,
@@ -1209,6 +1212,8 @@ pub enum RequestPacket {
         visitors: crate::security::access::Shared,
         #[serde(default)]
         people: Vec<AccessPerson>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<String>,
     },
     /// Follow everything a peko posts in its one-to-one conversations
     /// (owner only): one `PrincipalSentAppended` per post, naming whom it
@@ -4513,6 +4518,12 @@ pub enum ResponsePacket {
         /// The peko's workspace, absolute on this computer: the paths in
         /// the rules are relative to it.
         workspace: String,
+        /// Names what everyone, and each person with a rule about them,
+        /// reaches as of this answer, for `principal_access_set` to say
+        /// which rules it changes. Opaque. Absent
+        /// with a `problem`, and from older runtimes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<String>,
     },
@@ -8249,8 +8260,12 @@ mod tests {
             "people":[{"address":"visitor:local:+15550100","rule":{"read":["orders/"]}}]}"#;
         match RequestPacket::from_bytes(set.as_bytes()).unwrap() {
             RequestPacket::PrincipalAccessSet {
-                visitors, people, ..
+                visitors,
+                people,
+                revision,
+                ..
             } => {
+                assert_eq!(revision, None, "older clients name none");
                 assert!(visitors.ask_owner);
                 assert_eq!(visitors.mcp, Vec::<String>::new());
                 assert_eq!(people[0].rule.read, vec!["orders/"]);
@@ -8269,10 +8284,12 @@ mod tests {
             unshown: Vec::new(),
             servers: vec!["orders".into()],
             workspace: "/home/me/.peko/pekos/desk".into(),
+            revision: Some("1f".into()),
             problem: None,
         };
         let raw = String::from_utf8(resp.to_bytes().unwrap()).unwrap();
         assert!(raw.contains(r#""type":"principal_access""#), "{raw}");
+        assert!(raw.contains(r#""revision":"1f""#), "{raw}");
         assert!(!raw.contains("problem"), "{raw}");
         assert!(matches!(
             ResponsePacket::from_bytes(raw.as_bytes()).unwrap(),

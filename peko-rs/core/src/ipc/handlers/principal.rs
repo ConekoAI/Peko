@@ -868,9 +868,13 @@ impl RequestHandler for PrincipalHandler {
                 name,
                 visitors,
                 people,
+                revision,
             } => {
-                let response =
-                    access::set(request_id, &name, &visitors, &people, caller, host).await;
+                let revision = revision.as_deref();
+                let response = access::set(
+                    request_id, &name, &visitors, &people, revision, caller, host,
+                )
+                .await;
                 send_response(sink, response).await?;
             }
             RequestPacket::PrincipalSentWatch {
@@ -7895,6 +7899,7 @@ mod tests {
                 visitors,
                 people,
                 known,
+                revision,
                 problem,
                 ..
             } = access::get(1, "loggable", &local, &fx.host).await
@@ -7917,11 +7922,15 @@ mod tests {
                 display_name: None,
                 rule: theirs,
             };
-            let ResponsePacket::PrincipalAccess { people, .. } = access::set(
+            let read_at = revision.expect("the rules it shows have a revision");
+            let ResponsePacket::PrincipalAccess {
+                people, revision, ..
+            } = access::set(
                 2,
                 "loggable",
                 &visitors,
                 std::slice::from_ref(&person),
+                Some(&read_at),
                 &local,
                 &fx.host,
             )
@@ -7932,6 +7941,16 @@ mod tests {
             assert_eq!(people.len(), 1);
             assert_eq!(people[0].address, alice);
             assert!(people[0].rule.read.contains(&"playbooks/".to_string()));
+            assert_ne!(revision.as_deref(), Some(read_at.as_str()));
+
+            // A screen still on the rules from before alice had her own.
+            let late = Some(read_at.as_str());
+            match access::set(6, "loggable", &visitors, &[], late, &local, &fx.host).await {
+                ResponsePacket::Error { message, .. } => {
+                    assert!(message.starts_with("[access_changed]"), "{message}");
+                }
+                other => panic!("expected Error, got {other:?}"),
+            }
 
             let stranger = CallerContext::from_jwt("alice".into());
             assert!(matches!(
@@ -7939,10 +7958,10 @@ mod tests {
                 ResponsePacket::Error { .. }
             ));
             assert!(matches!(
-                access::set(4, "loggable", &visitors, &[], &stranger, &fx.host).await,
+                access::set(4, "loggable", &visitors, &[], None, &stranger, &fx.host).await,
                 ResponsePacket::Error { .. }
             ));
-            // The refused change was not written.
+            // Neither refused change was written.
             let ResponsePacket::PrincipalAccess { people, .. } =
                 access::get(5, "loggable", &local, &fx.host).await
             else {

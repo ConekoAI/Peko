@@ -927,6 +927,9 @@ export interface PekoAccess {
   servers: string[];
   /** The peko's folder, absolute on this computer. */
   workspace: string;
+  /** Names the rules as they are here; sent back with a save, which is
+   *  refused when others are in force by then. */
+  revision?: string | null;
   /** Why the peko's rules file is refused, when it is. */
   problem?: string | null;
 }
