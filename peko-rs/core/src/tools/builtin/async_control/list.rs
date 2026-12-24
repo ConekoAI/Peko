@@ -1,14 +1,14 @@
-//! Async action list tool — list background tasks in this runtime's scope.
+//! Async action list tool — list background tasks the calling run reaches.
 
 use async_trait::async_trait;
 use serde_json::json;
 
-use peko_tools_core::traits::Tool;
+use peko_tools_core::{traits::Tool, ToolContext};
 
 use crate::tools::builtin::async_control::build_list_response;
 use crate::tools::builtin::async_control::{AsyncTaskHelper, SharedAsyncRuntime};
 
-/// List async tasks in this runtime's scope.
+/// List the async tasks the calling run reaches.
 pub struct AsyncListAction {
     helper: AsyncTaskHelper,
 }
@@ -30,7 +30,7 @@ impl Tool for AsyncListAction {
     }
 
     fn description(&self) -> String {
-        r"Your background tasks, optionally filtered. Returns `{total, active, tasks}`.".to_string()
+        "your tasks, optionally by `status_filter` and `tool_filter`.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -51,9 +51,21 @@ impl Tool for AsyncListAction {
     }
 
     async fn execute(&self, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+        self.execute_with_context(params, &ToolContext::default_for_tool("Async"))
+            .await
+    }
+
+    async fn execute_with_context(
+        &self,
+        params: serde_json::Value,
+        ctx: &ToolContext,
+    ) -> anyhow::Result<serde_json::Value> {
         let status_filter = params.get("status_filter").and_then(|v| v.as_str());
         let tool_filter = params.get("tool_filter").and_then(|v| v.as_str());
-        let tasks = self.helper.list_tasks(status_filter, tool_filter).await;
+        let tasks = self
+            .helper
+            .list_tasks(status_filter, tool_filter, &ctx.acting_for())
+            .await;
         Ok(build_list_response(tasks))
     }
 }

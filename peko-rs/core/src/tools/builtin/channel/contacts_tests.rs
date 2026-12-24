@@ -68,17 +68,21 @@ async fn list_and_alias_resolution_are_scoped_to_current_channels() {
         .iter()
         .find(|c| c["channel"] == dm.as_str())
         .unwrap();
-    assert_eq!(dm_result["binding"], "/human");
-    assert_eq!(dm_result["participants"].as_array().unwrap().len(), 2);
+    // Each channel names its participants by address; `actors` has the rest.
     assert_eq!(
-        listed["channels"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|c| c["channel"] == group.as_str())
-            .unwrap()["binding"],
-        Value::Null
+        dm_result["participants"],
+        json!([me.address, human.address]),
+        "{dm_result}"
     );
+    assert!(dm_result.get("binding").is_none(), "{dm_result}");
+    let group_result = listed["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["channel"] == group.as_str())
+        .unwrap();
+    assert_eq!(group_result["name"], "team");
+    assert_eq!(group_result["kind"], "group");
     assert_eq!(
         actors
             .iter()

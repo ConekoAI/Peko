@@ -89,6 +89,19 @@ pub struct HubAnswer {
     pub text: String,
 }
 
+impl HubAnswer {
+    /// PekoHub's own sentence for a refusal, where it gave one, with
+    /// runtime tags defused.
+    #[must_use]
+    pub fn said(&self) -> Option<String> {
+        let body: Value = serde_json::from_str(&self.text).ok()?;
+        let said = body["error"]
+            .as_str()
+            .or_else(|| body["message"].as_str())?;
+        Some(peko_tools_core::neutralize_runtime_tags(said))
+    }
+}
+
 /// What a call needs of this computer: where it is signed in, and its key.
 pub struct HubCaller {
     resolver: PathResolver,

@@ -6,8 +6,9 @@
 //! `Browser`'s page), and how a control keeps its number across reads.
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -621,86 +622,282 @@ pub fn same_text(a: &str, b: &str) -> bool {
 
 // ─── What changed (ADR-138) ────────────────────────────────────────────
 
-/// A line's control number, when it shows a control (`[12] button …`).
-fn line_number(line: &str) -> Option<u64> {
-    line.strip_prefix('[')?.split_once(']')?.0.parse().ok()
+/// Readings are compared when the lines between the first and the last that
+/// differ make at most this many pairs.
+const MAX_PAIRS: usize = 10_000_000;
+
+/// What names a control in its line: its number and kind (`[12] button`).
+fn control_key(line: &str) -> Option<&str> {
+    let (number, rest) = line.strip_prefix('[')?.split_once("] ")?;
+    number.parse::<u64>().ok()?;
+    let kind = rest.split(' ').next().unwrap_or_default();
+    Some(&line[..number.len() + 3 + kind.len()])
 }
 
-/// What changed between two readings of a window, for an action's
-/// result: the lines that are new or different (`+` / `~`), each under
-/// the nearest heading above it, then the lines that went away (`-`).
-/// Controls are matched by number, other lines by their text. `None` when
-/// the whole window says it better: the change is more than half of it.
-/// An empty string: nothing changed.
+fn counts<'a>(lines: impl Iterator<Item = &'a str>) -> HashMap<&'a str, usize> {
+    let mut counts = HashMap::new();
+    for line in lines {
+        *counts.entry(line).or_default() += 1;
+    }
+    counts
+}
+
+/// The lines of a reading that say something.
+fn lines(text: &str) -> Vec<&str> {
+    text.lines().filter(|l| !l.trim().is_empty()).collect()
+}
+
+/// The lines of two readings matched to each other, controls by number and
+/// kind and others by their text, and which of them are controls. `None`
+/// when that is too much to compare.
+#[allow(clippy::type_complexity)]
+fn compare<'a>(
+    before: &[&'a str],
+    after: &[&'a str],
+) -> Option<(Vec<Edit>, [Vec<Option<&'a str>>; 2])> {
+    // Text of the page can read like a control (`[1] Smith, On tea`): what
+    // is there twice names nothing.
+    let counted = [before, after].map(|l| counts(l.iter().filter_map(|l| control_key(l))));
+    let control = |line: &&'a str| {
+        control_key(line).filter(|key| counted.iter().all(|c| c.get(key).is_none_or(|n| *n == 1)))
+    };
+    let controls = [before, after].map(|l| l.iter().map(control).collect::<Vec<_>>());
+    let [old, new] = [(before, &controls[0]), (after, &controls[1])].map(|(lines, controls)| {
+        let keys = lines.iter().zip(controls);
+        keys.map(|(line, control)| control.unwrap_or(line))
+            .collect::<Vec<_>>()
+    });
+    Some((edits(&old, &new)?, controls))
+}
+
+/// What changed between two readings of a window or a page, for an action's
+/// result: in the window's order, each line after its mark, `~` for a control
+/// whose line is different, `+` for a new line, `-` for one that went away
+/// and `=` for one that is as it was, to show where. Controls are matched by
+/// number and kind, other lines by their text, and only in the same order:
+/// text that moved is gone in one place and new in another. Each change is
+/// under its nearest heading, and a new or gone line also under the lines
+/// above it, from one that is there only once, so that its place is certain.
+/// The line after a new heading shows what is under it now.
+/// `None` when the whole window says it better: more than half of it
+/// changed, or a control or a heading moved. An empty string: nothing changed.
 #[must_use]
 pub fn changes(before: &str, after: &str) -> Option<String> {
-    let numbered = |text: &str| -> HashMap<u64, String> {
-        text.lines()
-            .filter_map(|l| line_number(l).map(|n| (n, l.to_string())))
-            .collect()
-    };
-    let (old, new) = (numbered(before), numbered(after));
-    // Lines without a number, counted, so a repeated line is matched once.
-    let mut old_text: HashMap<&str, usize> = HashMap::new();
-    for line in before.lines().filter(|l| line_number(l).is_none()) {
-        *old_text.entry(line).or_default() += 1;
-    }
-    let mut out: Vec<String> = Vec::new();
-    let mut heading: Option<&str> = None;
-    let mut heading_shown = false;
-    for line in after.lines() {
-        let is_heading = line.starts_with("# ");
-        if is_heading {
-            heading = Some(line);
-            heading_shown = false;
-        }
-        let mark = match line_number(line) {
-            Some(n) => match old.get(&n) {
-                None => Some('+'),
-                Some(was) if was != line => Some('~'),
-                Some(_) => None,
-            },
-            None => match old_text.get_mut(line) {
-                Some(count) if *count > 0 => {
-                    *count -= 1;
-                    None
-                }
-                _ => Some('+'),
-            },
-        };
-        let Some(mark) = mark else {
-            continue;
-        };
-        if !is_heading && !heading_shown {
-            if let Some(h) = heading {
-                out.push(h.to_string());
-            }
-        }
-        heading_shown = true;
-        out.push(format!("{mark} {line}"));
-    }
-    let mut gone: Vec<(u64, &String)> = old
+    let (before, after) = (lines(before), lines(after));
+    let (edits, [old, new]) = compare(&before, &after)?;
+    let is_heading =
+        |line: &str| line.starts_with('#') && line.trim_start_matches('#').starts_with(' ');
+    let gone: HashSet<&str> = edits
         .iter()
-        .filter(|(n, _)| !new.contains_key(n))
-        .map(|(n, l)| (*n, l))
+        .filter_map(|edit| match edit {
+            Edit::Gone(i) => old[*i].or(is_heading(before[*i]).then_some(before[*i])),
+            _ => None,
+        })
         .collect();
-    gone.sort_by_key(|(n, _)| *n);
-    out.extend(gone.into_iter().map(|(_, l)| format!("- {l}")));
-    for line in before.lines().filter(|l| line_number(l).is_none()) {
-        if let Some(count) = old_text.get_mut(line) {
-            if *count > 0 {
-                *count -= 1;
-                out.push(format!("- {line}"));
+    let there = counts(after.iter().copied());
+
+    let mut out: Vec<String> = Vec::new();
+    // The heading that is not shown yet, and where the lines shown end.
+    let (mut heading, mut shown) = (None, 0);
+    let mut under_new_heading = false;
+    let mut at = 0;
+    for edit in &edits {
+        let (mark, line) = match *edit {
+            Edit::Both(i, j) if before[i] == after[j] => (' ', after[j]),
+            Edit::Both(_, j) => ('~', after[j]),
+            Edit::New(j) if gone.contains(new[j].unwrap_or(after[j])) => return None,
+            Edit::New(j) => ('+', after[j]),
+            Edit::Gone(i) => ('-', before[i]),
+        };
+        let is_heading = mark != '-' && is_heading(line);
+        if is_heading {
+            heading = (mark == ' ').then_some(at);
+        }
+        if mark == ' ' {
+            at += 1;
+            if std::mem::take(&mut under_new_heading) {
+                out.push(format!("= {line}"));
+                (heading, shown) = (None, at);
+            }
+            continue;
+        }
+        let mut from = at;
+        while mark != '~' && from > shown {
+            from -= 1;
+            if there[after[from]] == 1 {
+                break;
             }
         }
+        out.extend(
+            heading
+                .take()
+                .filter(|h| *h < from)
+                .map(|h| format!("= {}", after[h])),
+        );
+        out.extend(after[from..at].iter().map(|line| format!("= {line}")));
+        out.push(format!("{mark} {line}"));
+        if mark != '-' {
+            at += 1;
+            under_new_heading = is_heading && mark == '+';
+        }
+        shown = at;
     }
     let text = out.join("\n");
-    (text.chars().count() * 2 <= after.chars().count().max(1)).then_some(text)
+    let whole: usize = after.iter().map(|l| l.chars().count() + 1).sum();
+    (text.chars().count() * 2 <= whole).then_some(text)
+}
+
+/// The part of a reading a run was given, counted in characters.
+pub enum Given {
+    /// From the start up to here.
+    UpTo(usize),
+    /// These parts, further on or picked out.
+    Parts(Vec<Range<usize>>),
+}
+
+impl Given {
+    /// One piece, from `offset` up to `end`.
+    #[must_use]
+    pub fn piece(offset: usize, end: usize) -> Self {
+        if offset == 0 {
+            Self::UpTo(end)
+        } else {
+            Self::Parts(std::iter::once(offset..end).collect())
+        }
+    }
+}
+
+/// What a run that knew `before` knows once it was given a part of `now`:
+/// the lines it was given as they are now, the others as it knew them, so
+/// that it is told later what changed there. What it was given from the start
+/// of a reading that is mostly new stands for all of that reading. `None`
+/// when what it knows cannot be said: it has to be given the whole again.
+#[must_use]
+pub fn known(before: Option<&str>, now: &str, given: &Given) -> Option<String> {
+    let Some(before) = before else {
+        return Some(now.to_string());
+    };
+    let (parts, from_start) = match given {
+        Given::UpTo(end) => (std::iter::once(0..*end).collect(), true),
+        Given::Parts(parts) => (parts.clone(), false),
+    };
+    let covers = |from: usize, to: usize| {
+        parts
+            .iter()
+            .any(|part| part.start <= from && to <= part.end)
+    };
+    if covers(0, now.chars().count()) {
+        return Some(now.to_string());
+    }
+    if changes(before, now).is_none() {
+        return from_start.then(|| now.to_string());
+    }
+    // Each line of `now` that says something, and where it is.
+    let mut end = 0;
+    let mut at: Vec<Range<usize>> = Vec::new();
+    for line in now.split('\n') {
+        let start = end;
+        end += line.chars().count() + 1;
+        if !line.trim().is_empty() {
+            at.push(start..end - 1);
+        }
+    }
+    let (before, now) = (lines(before), lines(now));
+    let was_given = |j: usize| -> Option<bool> {
+        let line = &at[j];
+        let some = parts
+            .iter()
+            .any(|p| p.start < line.end && line.start < p.end);
+        // Half of a line that changed is neither.
+        (!some || covers(line.start, line.end)).then_some(some)
+    };
+    let mut known = Vec::new();
+    let mut next = 0usize;
+    for edit in compare(&before, &now)?.0 {
+        match edit {
+            Edit::Both(i, j) if before[i] == now[j] => known.push(now[j]),
+            Edit::Both(i, j) => known.push(if was_given(j)? { now[j] } else { before[i] }),
+            Edit::New(j) if was_given(j)? => known.push(now[j]),
+            Edit::New(_) => {}
+            Edit::Gone(i) => {
+                let above = next.checked_sub(1).map_or(0, |j| at[j].end);
+                if !covers(above, at.get(next).map_or(end - 1, |line| line.start)) {
+                    known.push(before[i]);
+                }
+            }
+        }
+        if let Edit::Both(_, j) | Edit::New(j) = edit {
+            next = j + 1;
+        }
+    }
+    Some(known.join("\n"))
+}
+
+/// A line of two readings: in both, or in one of them.
+enum Edit {
+    Both(usize, usize),
+    Gone(usize),
+    New(usize),
+}
+
+/// The lines of `old` and `new` in order, as many as can be matched.
+/// `None` when that is too much to compare.
+fn edits(old: &[&str], new: &[&str]) -> Option<Vec<Edit>> {
+    let same = |(a, b): &(&&str, &&str)| a == b;
+    let start = old.iter().zip(new).take_while(same).count();
+    let rest = old[start..].iter().rev().zip(new[start..].iter().rev());
+    let end = rest.take_while(same).count();
+    let (a, b) = (&old[start..old.len() - end], &new[start..new.len() - end]);
+    if a.len() * b.len() > MAX_PAIRS {
+        return None;
+    }
+    // How many lines match from `i` and `j` on.
+    let mut matched = vec![vec![0u32; b.len() + 1]; a.len() + 1];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            matched[i][j] = if a[i] == b[j] {
+                matched[i + 1][j + 1] + 1
+            } else {
+                matched[i + 1][j].max(matched[i][j + 1])
+            };
+        }
+    }
+    let mut edits: Vec<Edit> = (0..start).map(|n| Edit::Both(n, n)).collect();
+    let (mut i, mut j) = (0, 0);
+    // How many more lines are gone than new since the last that matched: of
+    // two ways to match as many lines, the one that moves them less.
+    let mut gone = 0i64;
+    while i < a.len() || j < b.len() {
+        if i < a.len() && j < b.len() && a[i] == b[j] {
+            edits.push(Edit::Both(start + i, start + j));
+            (i, j, gone) = (i + 1, j + 1, 0);
+            continue;
+        }
+        let is_gone = if i < a.len() && j < b.len() {
+            let more = matched[i + 1][j].cmp(&matched[i][j + 1]);
+            more.is_gt() || more.is_eq() && gone <= 0
+        } else {
+            j == b.len()
+        };
+        if is_gone {
+            edits.push(Edit::Gone(start + i));
+            (i, gone) = (i + 1, gone + 1);
+        } else {
+            edits.push(Edit::New(start + j));
+            (j, gone) = (j + 1, gone - 1);
+        }
+    }
+    edits.extend(
+        (0..end)
+            .rev()
+            .map(|n| Edit::Both(old.len() - 1 - n, new.len() - 1 - n)),
+    );
+    Some(edits)
 }
 
 #[cfg(test)]
 mod changes_tests {
-    use super::changes;
+    use super::{changes, known, Given};
 
     const FORM: &str = "# Shipping\n\
         [3] field \"Address\" = (empty)\n\
@@ -719,7 +916,7 @@ mod changes_tests {
         [27] link \"Security\"\n[28] link \"Cookies\"\n[29] link \"Accessibility\"";
 
     #[test]
-    fn a_change_is_shown_under_its_heading_with_what_went_away_last() {
+    fn a_change_is_shown_where_it_is_on_the_page() {
         let after = FORM
             .replace(
                 "[3] field \"Address\" = (empty)",
@@ -730,13 +927,15 @@ mod changes_tests {
             .replacen("Total: 0", "Total: 12", 1);
         assert_eq!(
             changes(FORM, &after).unwrap(),
-            "# Shipping\n\
+            "= # Shipping\n\
              ~ [3] field \"Address\" = \"1 Main St\"\n\
              ~ [4] button \"Save\"\n\
-             # Billing\n\
+             = # Billing\n\
+             = [8] button \"Save card\"\n\
+             - Total: 0\n\
              + Total: 12\n\
-             - [10] link \"Privacy\"\n\
-             - Total: 0"
+             = [9] link \"Terms\"\n\
+             - [10] link \"Privacy\""
         );
     }
 
@@ -752,8 +951,164 @@ mod changes_tests {
         let after = format!("{FORM}\n# Dialog\n[12] button \"OK\"");
         assert_eq!(
             changes(FORM, &after).unwrap(),
-            "+ # Dialog\n+ [12] button \"OK\""
+            "= [29] link \"Accessibility\"\n+ # Dialog\n+ [12] button \"OK\""
         );
+    }
+
+    /// Many lines nothing happens to.
+    fn long(page: &str) -> String {
+        let rest: Vec<String> = (100..160)
+            .map(|n| format!("[{n}] link \"Tea number {n}\""))
+            .collect();
+        format!("{page}\n# More\n{}", rest.join("\n"))
+    }
+
+    fn changed(before: &str, after: &str) -> Option<String> {
+        changes(&long(before), &long(after))
+    }
+
+    #[test]
+    fn lines_that_changed_places_are_shown() {
+        // A table sorted by its second column.
+        assert_eq!(
+            changed(
+                "Red | 90\nBlue | 20\nGreen | 50",
+                "Blue | 20\nGreen | 50\nRed | 90"
+            )
+            .unwrap(),
+            "- Red | 90\n= Green | 50\n+ Red | 90"
+        );
+        // Two values swapped, under headings and under plain lines.
+        for order in ["### Order", "Order"] {
+            let swapped = changed(
+                &format!("{order} 1\nShipped\n{order} 2\nPending"),
+                &format!("{order} 1\nPending\n{order} 2\nShipped"),
+            );
+            assert_eq!(
+                swapped.unwrap(),
+                format!("= {order} 1\n- Shipped\n+ Pending\n= {order} 2\n- Pending\n+ Shipped")
+            );
+        }
+        // Controls and headings that changed places need the whole page.
+        let rows = "[1] row \"Red\"\n[2] row \"Blue\"\n[3] row \"Green\"";
+        let sorted = "[2] row \"Blue\"\n[3] row \"Green\"\n[1] row \"Red\"";
+        assert_eq!(changed(rows, sorted), None);
+        let sections = "## Red\n90\nSold\n## Blue\n20\nNew";
+        let sorted = "## Blue\n20\nNew\n## Red\n90\nSold";
+        assert_eq!(changed(sections, sorted), None);
+    }
+
+    #[test]
+    fn a_change_between_repeated_lines_says_which_of_them() {
+        let before = "Order 1\n12 EUR\nShipped\nOrder 2\n12 EUR\nShipped\nOrder 3\n12 EUR\nShipped";
+        let after = "Order 1\n12 EUR\nShipped\nOrder 2\n12 EUR\nLost\nOrder 3\n12 EUR\nShipped";
+        assert_eq!(
+            changed(before, after).unwrap(),
+            "= Order 2\n= 12 EUR\n- Shipped\n+ Lost"
+        );
+    }
+
+    #[test]
+    fn a_line_shown_for_its_place_is_not_taken_for_a_change() {
+        // Lines of a page may begin like marks themselves.
+        let cart = "# Your cart\n- Tea, 2\n- Pot, 1\n- Cups, 4";
+        assert_eq!(
+            changed(cart, &format!("{cart}\n- Honey, 1")).unwrap(),
+            "= # Your cart\n= - Cups, 4\n+ - Honey, 1"
+        );
+        assert_eq!(
+            changed(cart, &cart.replace("- Pot, 1\n", "")).unwrap(),
+            "= # Your cart\n= - Tea, 2\n- - Pot, 1"
+        );
+    }
+
+    #[test]
+    fn a_new_heading_is_shown_between_the_lines_it_parts() {
+        let orders = "Order 1\nOrder 2\nOrder 3";
+        for (at, wanted) in [
+            ("Order 1", "+ ## Lost\n= Order 1"),
+            ("Order 2", "= Order 1\n+ ## Lost\n= Order 2"),
+            ("Order 3", "= Order 2\n+ ## Lost\n= Order 3"),
+        ] {
+            let after = orders.replace(at, &format!("## Lost\n{at}"));
+            assert_eq!(changed(orders, &after).unwrap(), wanted);
+        }
+        // What is new under it is shown in its place.
+        let after = orders.replace("Order 2", "## Lost\nOrder 0");
+        assert_eq!(
+            changed(orders, &after).unwrap(),
+            "= Order 1\n- Order 2\n+ ## Lost\n+ Order 0"
+        );
+    }
+
+    #[test]
+    fn a_run_knows_what_it_was_last_given() {
+        let page = |top: &str, end: &str| long(&format!("Price: {top}")) + "\nStock: " + end;
+        let (first, now) = (page("10", "5"), page("99", "4"));
+        let all = now.chars().count();
+        let knows = |given: Given| known(Some(&first), &now, &given);
+        assert_eq!(known(None, &now, &Given::UpTo(9)).unwrap(), now);
+        assert_eq!(knows(Given::UpTo(all)).unwrap(), now);
+        // Each part it was given is known as it is now, the rest as before.
+        assert_eq!(knows(Given::UpTo(100)).unwrap(), page("99", "5"));
+        assert_eq!(knows(Given::piece(100, all)).unwrap(), page("10", "4"));
+        assert_eq!(knows(Given::Parts(vec![])).unwrap(), first);
+        // Between two lines it was given, something may still be there.
+        let ends = vec![0..9, all - 8..all];
+        let both = page("99", "5\nStock: 4");
+        assert_eq!(knows(Given::Parts(ends)).unwrap(), both);
+        // Half of a line that changed cannot be known.
+        assert_eq!(knows(Given::piece(all - 3, all)), None);
+        // A line that is new or gone counts only where it was given.
+        let more = now.replace("Stock: 4", "Sold out\nStock: 4");
+        let end = more.chars().count();
+        assert_eq!(known(Some(&now), &more, &Given::UpTo(100)).unwrap(), now);
+        let given = Given::piece(100, end);
+        assert_eq!(known(Some(&now), &more, &given).unwrap(), more);
+        assert_eq!(known(Some(&more), &now, &given).unwrap(), now);
+        assert_eq!(known(Some(&more), &now, &Given::UpTo(100)).unwrap(), more);
+        // What is new after a line that was given by half is not known yet.
+        let until = "Price: 9".len();
+        assert_eq!(known(Some(&first), &now, &Given::UpTo(until)), None);
+        // Another page: from its start it is the one known now, from
+        // further on what the run knows is no longer there.
+        let other = now.replace("link", "tab");
+        assert_eq!(known(Some(&now), &other, &Given::UpTo(100)).unwrap(), other);
+        assert_eq!(known(Some(&now), &other, &given), None);
+    }
+
+    #[test]
+    fn text_that_reads_like_a_control_is_not_taken_for_one() {
+        let paper = "# Paper\n[1] button \"Add\"\n[2] link \"Next\" /next\n\
+            [1] Smith, On tea, 2020.\n[2] Jones, On coffee, 2021.\n[2] button \"Loose\"\nEnd.";
+        assert_eq!(changed(paper, paper).unwrap(), "");
+        let cut = paper.replace("[2] Jones, On coffee, 2021.\n", "");
+        assert_eq!(
+            changed(paper, &cut).unwrap(),
+            "= # Paper\n= [1] Smith, On tea, 2020.\n- [2] Jones, On coffee, 2021."
+        );
+        // Not a change of the control that had the number before.
+        let without = paper.replace("[2] link \"Next\" /next\n", "");
+        assert_eq!(
+            changed(paper, &without).unwrap(),
+            "= # Paper\n= [1] button \"Add\"\n- [2] link \"Next\" /next"
+        );
+        // Two that read alike are told apart by the whole line.
+        let twice = "[3] Smith, On tea\n[3] Smith, On coffee\nEnd.";
+        assert_eq!(
+            changed(twice, "[3] Smith, On coffee\nEnd.").unwrap(),
+            "- [3] Smith, On tea"
+        );
+    }
+
+    #[test]
+    fn pages_too_long_to_compare_are_given_whole() {
+        let page = |from: usize| -> String {
+            let lines: Vec<_> = (from..from + 4_000).map(|n| n.to_string()).collect();
+            lines.join("\n")
+        };
+        assert_eq!(changes(&page(0), &page(1)), None);
+        assert_eq!(changes(&page(0), &page(0)).unwrap(), "");
     }
 }
 

@@ -128,6 +128,7 @@ urlencoding = "2.1"
 
 # Glob pattern matching for `glob` tool's `Pattern` API.
 glob = "0.3"
+globset = "0.4"
 # Glob/Grep walk the workspace the way ripgrep does: .gitignore-aware.
 ignore = "0.4"
 # Regular expression engine for the `grep` tool.

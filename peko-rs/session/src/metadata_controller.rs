@@ -272,7 +272,7 @@ impl MetadataController {
     /// format is validated (`crate::path::validate_slug`) and
     /// per-parent uniqueness is enforced by scanning the session's
     /// siblings (`crate::path::slug_conflict`) — a conflict is a
-    /// structured error naming the conflicting session id. Passing
+    /// structured error naming the conflicting session. Passing
     /// `None` clears the slug without checks. Errors when the session
     /// does not exist.
     pub async fn set_slug(&mut self, session_id: &str, slug: Option<String>) -> Result<()> {
@@ -291,11 +291,7 @@ impl MetadataController {
                 slug,
                 SessionId::from(session_id),
             ) {
-                return Err(crate::path::err_slug_conflict(
-                    slug,
-                    conflict,
-                    entry.parent_session_id,
-                ));
+                return Err(crate::path::err_slug_conflict(&siblings, conflict));
             }
         }
 
@@ -1016,14 +1012,15 @@ mod tests {
             Some("task")
         );
 
-        // Sibling conflict: names the conflicting session id.
+        // Sibling conflict: names the conflicting session.
         let err = controller
             .set_slug("sess_b", Some("task".to_string()))
             .await
             .unwrap_err();
-        let sess_a_uuid = SessionId::from("sess_a").to_string();
-        assert!(err.to_string().contains(&sess_a_uuid), "{err}");
-        assert!(err.to_string().contains("unique per parent"), "{err}");
+        assert!(
+            err.to_string().contains("'sess:/task' already exists"),
+            "{err}"
+        );
 
         // Keeping your own slug is not a conflict (self excluded).
         controller

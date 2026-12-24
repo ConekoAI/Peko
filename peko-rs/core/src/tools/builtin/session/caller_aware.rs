@@ -285,6 +285,7 @@ fn this_run(
                 "own_folder": reach.own_dir,
                 "tools": reach.rule.tools,
                 "mcp_servers": reach.rule.mcp,
+                "denied": reach.rule.denied(),
                 "requests_go_to_owner": reach.rule.ask_owner,
             });
         }
@@ -483,6 +484,19 @@ mod this_run_tests {
         assert_eq!(run["reaches"]["own_folder"], "contacts/dm_x");
         assert_eq!(run["reaches"]["tools"], serde_json::json!(["Read", "Glob"]));
         assert_eq!(run["reaches"]["requests_go_to_owner"], true);
+        assert_eq!(run["reaches"]["denied"], serde_json::json!([]));
+
+        std::fs::write(
+            ws.path().join("ACCESS.toml"),
+            "version = 2\n[visitors]\nmcp = [\"orders\"]\n[visitors.cells]\n\
+             \"Fetch\" = \"deny\"\n\"mcp:orders/refund\" = \"deny\"\n",
+        )
+        .unwrap();
+        let run = this_run(ws.path(), None, &visitor);
+        assert_eq!(
+            run["reaches"]["denied"],
+            serde_json::json!(["Fetch", "mcp:orders/refund"])
+        );
 
         let owner = ActingFor {
             trust: Trust::Owner,

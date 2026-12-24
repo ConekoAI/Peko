@@ -21,7 +21,7 @@ GET /v1/search   query: q, kinds, limit, topic, place, category, tags, status
     -> { q, exact, groups: { services, posts, pekos, people, seeds, mods }, more: { ...a boolean per group } }
 ```
 
-`kinds` is a comma list of `service`, `post`, `peko`, `person`, `seed`, `mod`; left out, all. Text search is all the words, in any case. Results come grouped by kind, not ranked across kinds. `exact` holds the one person, peko or seed an exact ID names, listed or not. Each result has `type` and `can`, what the searcher can do with it:
+`kinds` is a comma list of `service`, `post`, `peko`, `person`, `seed`, `mod`; left out, all. `limit` is per group: 5 unless given, at most 20. Text search is all the words, in any case. Results come grouped by kind, not ranked across kinds. `exact` holds the one person, peko or seed an exact ID names, listed or not. Each result has `type` and `can`, what the searcher can do with it:
 
 | `type` | What matches | `can` |
 |---|---|---|

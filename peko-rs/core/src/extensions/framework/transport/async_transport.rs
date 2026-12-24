@@ -35,7 +35,9 @@ pub type BoxedExecutionFn = Box<
 #[async_trait::async_trait]
 pub trait AsyncTaskTransport: Send + Sync {
     /// Spawn a task from the execution closure `AsyncExecutionRouter`
-    /// has already built.
+    /// has already built. Cancelling the task sends `true` on
+    /// `cancel_signal`.
+    #[allow(clippy::too_many_arguments)]
     async fn spawn_task_boxed(
         &self,
         task_id: AsyncTaskId,
@@ -44,6 +46,7 @@ pub trait AsyncTaskTransport: Send + Sync {
         session_key: String,
         workspace: std::path::PathBuf,
         config: AsyncToolConfig,
+        cancel_signal: Option<tokio::sync::watch::Sender<bool>>,
         execution_fn: BoxedExecutionFn,
     ) -> Result<AsyncTaskReceipt>;
 
@@ -103,6 +106,7 @@ impl AsyncTaskTransport for LocalAsyncTransport {
         session_key: String,
         _workspace: std::path::PathBuf,
         config: AsyncToolConfig,
+        cancel_signal: Option<tokio::sync::watch::Sender<bool>>,
         execution_fn: BoxedExecutionFn,
     ) -> Result<AsyncTaskReceipt> {
         self.executor
@@ -112,6 +116,7 @@ impl AsyncTaskTransport for LocalAsyncTransport {
                 params,
                 session_key,
                 config,
+                cancel_signal,
                 execution_fn,
             )
             .await

@@ -5,6 +5,7 @@ pub mod config;
 #[cfg(test)]
 mod http_tests;
 mod proxy;
+pub(crate) use proxy::registered_name;
 #[cfg(test)]
 mod tests;
 
@@ -50,6 +51,16 @@ struct Cache {
     owner: PrincipalId,
     identity: String,
     inventory: Inventory,
+}
+
+/// The names of the tools `server` last listed, from the inventories kept in
+/// `cache_dir`; `None` when it never has.
+pub(crate) fn last_listed_tools(cache_dir: &std::path::Path, server: &str) -> Option<Vec<String>> {
+    let bytes = std::fs::read(cache_dir.join(format!("{server}.json"))).ok()?;
+    let cache: Cache = serde_json::from_slice(&bytes).ok()?;
+    let names = cache.inventory.tools.iter().map(|tool| &tool["name"]);
+    let names = names.filter_map(Value::as_str).map(String::from);
+    Some(names.collect())
 }
 
 struct Server {
@@ -340,12 +351,20 @@ impl PrincipalMcpRuntime {
     }
 
     async fn server(&self, id: &str) -> Result<Arc<Server>> {
-        self.servers
-            .read()
-            .await
-            .get(id)
-            .cloned()
-            .with_context(|| format!("MCP server '{id}' unavailable; use MCP status"))
+        if let Some(server) = self.servers.read().await.get(id) {
+            return Ok(server.clone());
+        }
+        if let Some((_, error)) = self.invalid.read().await.get(id) {
+            bail!("its configuration is invalid: {error}");
+        }
+        let ids: Vec<_> = self.servers.read().await.keys().cloned().collect();
+        if ids.is_empty() {
+            bail!("there is no such server, and none is set up");
+        }
+        bail!(
+            "there is no such server; the servers are {}",
+            ids.join(", ")
+        )
     }
 
     async fn start(self: &Arc<Self>, server: &Arc<Server>) -> Result<Arc<client::Client>> {
@@ -374,11 +393,11 @@ impl PrincipalMcpRuntime {
             if server.definition.max_restarts > 0
                 && server.attempts.load(Ordering::Acquire) > server.definition.max_restarts
             {
-                bail!("MCP restart limit reached; use MCP reconnect");
+                bail!("it failed as often as its max_restarts allows; MCP reconnect tries again");
             }
             ensure!(
                 now() >= server.retry_after.load(Ordering::Acquire),
-                "MCP reconnect is in backoff; use MCP status or reconnect"
+                "waiting before the next try after a failure; MCP reconnect tries now"
             );
             // Clear failed/closed state before publishing the replacement startup,
             // so sibling callers join it instead of launching another process.
@@ -767,7 +786,13 @@ impl PrincipalMcpRuntime {
         tokio::select! {
             () = self.stopped.cancelled() => bail!("MCP peko stopped"),
             () = cancelled => bail!("MCP request cancelled"),
-            result = self.operate_inner(action,id,params,context) => result.map_err(|error| anyhow::anyhow!("{}",self.sanitize(id.unwrap_or_default(),format!("{error:#}")))),
+            result = self.operate_inner(action,id,params,context) => result.map_err(|error| {
+                let error = self.sanitize(id.unwrap_or_default(), format!("{error:#}"));
+                match id {
+                    Some(id) => anyhow::anyhow!("MCP server '{id}': {error}"),
+                    None => anyhow::anyhow!(error),
+                }
+            }),
         }
     }
 
@@ -780,16 +805,42 @@ impl PrincipalMcpRuntime {
     ) -> Result<Value> {
         self.reconcile().await?;
         if action == "status" {
-            return Ok(self.status().await);
+            let mut status = self.status().await;
+            if let (Some(id), Some(rows)) = (id, status["servers"].as_array_mut()) {
+                rows.retain(|row| row["server"] == id);
+                if rows.is_empty() {
+                    self.server(id).await?;
+                }
+            }
+            return Ok(status);
         }
         if action == "refresh" && id.is_none() {
-            let ids: Vec<_> = self.servers.read().await.keys().cloned().collect();
-            for id in ids {
-                let server = self.server(&id).await?;
-                let client = self.start(&server).await?;
-                self.discover(&server, &client).await?;
+            let servers: Vec<_> = self.servers.read().await.values().cloned().collect();
+            let mut failed = BTreeMap::new();
+            for server in servers {
+                let refreshed = match self.start(&server).await {
+                    Ok(client) => self.discover(&server, &client).await,
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = refreshed {
+                    let error = self.sanitize(&server.id, format!("{error:#}"));
+                    failed.insert(server.id.clone(), error);
+                }
             }
-            return Ok(self.status().await);
+            let mut status = self.status().await;
+            for row in status["servers"].as_array_mut().into_iter().flatten() {
+                let Some(error) = row["server"].as_str().and_then(|id| failed.get(id)) else {
+                    continue;
+                };
+                // A server still in its retry wait was not tried again: keep
+                // why it failed beside that.
+                let error = match row["error"].as_str() {
+                    Some(last) if last != error => format!("{error}; last failure: {last}"),
+                    _ => error.clone(),
+                };
+                row["error"] = json!(error);
+            }
+            return Ok(status);
         }
         let id = id.context("this MCP action requires server")?;
         let server = self.server(id).await?;

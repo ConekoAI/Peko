@@ -63,10 +63,11 @@ request, whoever it claims to be from.
 
 ## Conversations are kept apart
 
-Each conversation is its own compartment: its history, its sessions, and a
-folder for what the peko learns about that person. A run in one compartment
-lists, reads and resumes only that compartment. The peko's work for you sees
-that other conversations have new messages, and how many, but not their text.
+Each conversation is its own compartment: its history, its sessions, its
+background tasks, and a folder for what the peko learns about that person. A
+run in one compartment lists, reads, resumes and stops only what is in that
+compartment. The peko's work for you sees that other conversations have new
+messages, and how many, but not their text.
 
 Memory has the same guard. Scheduled memory updates keep only claims they can
 trace to a message, a second model checks each against its source, and what a

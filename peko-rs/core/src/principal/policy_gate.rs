@@ -151,6 +151,16 @@ fn summarize(call: &GatedCall) -> String {
         text.truncate(end);
         text.push('…');
     }
+    // Whom a change to a group is about: every one of them, past the cut.
+    if call.tool_name == "Channel" {
+        let members = p["members"].as_array().into_iter().flatten();
+        for named in [&p["channel"], &p["actor"]].into_iter().chain(members) {
+            if let Some(named) = named.as_str() {
+                text.push(' ');
+                text.push_str(named);
+            }
+        }
+    }
     peko_tools_core::neutralize_runtime_tags(&text)
 }
 
@@ -1286,6 +1296,9 @@ fn access_records(principal: &Principal) -> Vec<ApprovalRecord> {
     use crate::security::access_edit;
     let path = access_edit::local_file(&principal.memory.sessions_dir(), access_edit::PENDING_FILE);
     let now = Utc::now();
+    // An edit of the file made since anything last asked has its card too,
+    // and one taken back has none.
+    let _ = crate::security::access::Access::load(&principal.workspace_path);
     access_edit::pending(&path)
         .into_iter()
         .map(|item| {
@@ -1295,7 +1308,7 @@ fn access_records(principal: &Principal) -> Vec<ApprovalRecord> {
                     item.by_name.as_deref().unwrap_or(&item.by),
                     item.why
                 ),
-                access_edit::PendingKind::Change => format!(
+                access_edit::PendingKind::Change | access_edit::PendingKind::Undo => format!(
                     "Held because {}. Confirm applies it; Deny drops it.",
                     item.why
                 ),
@@ -1352,14 +1365,41 @@ fn access_records(principal: &Principal) -> Vec<ApprovalRecord> {
         .collect()
 }
 
-/// The owner's answer on an access card (ADR-134 D11).
+/// The owner's answer on an access card (ADR-134 D11). A card whose answer
+/// could not be carried out goes on waiting.
 fn decide_access(principal: &Principal, id: &str, decision: Decision) -> Result<String> {
-    use crate::security::access_edit;
+    use crate::security::access_edit::{self, PendingKind};
     let sessions = principal.memory.sessions_dir();
     let path = access_edit::local_file(&sessions, access_edit::PENDING_FILE);
-    let item = access_edit::take(&path, id).map_err(anyhow::Error::msg)?;
+    let mut item = access_edit::take(&path, id).map_err(anyhow::Error::msg)?;
+    let answered = answer_access(principal, &mut item, decision);
+    // A hand edit has a new card from the file as it is, and an undo whose
+    // change is no longer the last has nothing to take back.
+    let moot = match (&item.kind, &item.text) {
+        (PendingKind::HandEdit, _) => true,
+        (PendingKind::Undo, Some(change)) => {
+            let log = access_edit::local_file(&sessions, access_edit::LOG_FILE);
+            access_edit::ready(&principal.workspace_path, sessions.parent()).is_ok()
+                && access_edit::undoable(&principal.workspace_path, &log, Some(change)).is_err()
+        }
+        _ => false,
+    };
+    if answered.is_err() && !moot {
+        if let Err(e) = access_edit::hold(&path, item) {
+            tracing::error!("an access card was not put back: {e}");
+        }
+    }
+    answered
+}
+
+fn answer_access(
+    principal: &Principal,
+    item: &mut crate::security::access_edit::Pending,
+    decision: Decision,
+) -> Result<String> {
+    use crate::security::{access, access_edit};
+    let sessions = principal.memory.sessions_dir();
     let workspace = &principal.workspace_path;
-    let before = access_edit::current_text(workspace);
     // ADR-143 D12: a hook waits until the owner confirms it.
     if item.kind == access_edit::PendingKind::Hook {
         let hook = item.text.clone().unwrap_or_default();
@@ -1368,35 +1408,74 @@ fn decide_access(principal: &Principal, id: &str, decision: Decision) -> Result<
                 "Hook `{hook}` stays written but not loaded. Change it by hand, or tell your peko."
             ));
         }
-        if let Err(e) = crate::principal::turn_hooks::set_pending(&sessions, &hook, None) {
-            // Still waiting, so the card is too.
-            let _ = access_edit::hold(&path, item);
-            anyhow::bail!("Hook `{hook}` still waits, because the confirmation was not saved: {e}");
-        }
+        crate::principal::turn_hooks::set_pending(&sessions, &hook, None).map_err(|e| {
+            anyhow::anyhow!(
+                "Hook `{hook}` still waits, because the confirmation was not saved: {e}"
+            )
+        })?;
         return Ok(format!("Hook `{hook}` loads from the next turn."));
     }
     if matches!(decision, Decision::Deny) {
         if item.kind == access_edit::PendingKind::HandEdit {
-            if let Err(e) = access_edit::refuse_hand_edit(&sessions, workspace) {
-                let _ = access_edit::hold(&path, item);
-                anyhow::bail!(e);
-            }
+            access_edit::refuse_hand_edit(&sessions, workspace).map_err(anyhow::Error::msg)?;
         }
         return Ok(format!("Left as it was: {}.", item.summary));
     }
-    let after = match (&item.kind, &item.text) {
-        (access_edit::PendingKind::HandEdit, _) => {
-            crate::security::access_edit::accept_hand_edit(&sessions, workspace);
-            return Ok(format!("Kept your edit: {}.", item.summary));
-        }
-        _ => access_edit::apply(&before, &item.changes).map_err(anyhow::Error::msg)?,
-    };
-    let touched: Vec<String> = item
-        .changes
+    if item.kind == access_edit::PendingKind::HandEdit {
+        access_edit::accept_hand_edit(&sessions, workspace, item).map_err(anyhow::Error::msg)?;
+        return Ok(format!("Kept your edit: {}.", item.summary));
+    }
+    access_edit::ready(workspace, sessions.parent()).map_err(anyhow::Error::msg)?;
+    if let (access_edit::PendingKind::Undo, Some(change)) = (&item.kind, &item.text) {
+        let log = access_edit::local_file(&sessions, access_edit::LOG_FILE);
+        access_edit::undo(workspace, &log, Some(change)).map_err(anyhow::Error::msg)?;
+        return Ok(format!("Done: {}.", item.summary));
+    }
+    let before = access_edit::current_text(workspace);
+    let rules = access::Access::parse_at(&before, workspace)
+        .map_err(anyhow::Error::msg)?
+        .matrix;
+    let same = access_edit::same_actor_at(workspace);
+    let changes = access_edit::by_own_address(&rules, item.changes.clone(), &same);
+    let after = match &item.kind {
+        // What the asker's own column would otherwise open of what others
+        // keep back stays back, as with *Always*.
+        access_edit::PendingKind::Request => match changes.as_slice() {
+            [access_edit::Change::Cell {
+                column: access_edit::Target::Actor(actor),
+                resource,
+                cell: Some(cell),
+                ..
+            }] => access_edit::give(&before, workspace, actor, &same, resource, *cell),
+            changes => access_edit::apply(&before, changes),
+        },
+        _ => access_edit::apply(&before, &changes),
+    }
+    .map_err(anyhow::Error::msg)?;
+    // The file may have changed since the card was made. A yes is to what
+    // the card said, so where the change does more now it is asked again.
+    let then = access::Access::parse(&after)
+        .map_err(anyhow::Error::msg)?
+        .matrix;
+    let name = |t: &access_edit::Target| t.describe();
+    let judged = access_edit::judge(&rules, &then, &changes, &name, &same);
+    let said = |row: &String| item.summary.contains(&format!("`{row}`"));
+    if !judged.risks.iter().all(|risk| item.risks.contains(risk)) || !judged.also.iter().all(said) {
+        item.summary = access_edit::summary(&changes, &judged, &name);
+        item.risks = judged.risks;
+        item.changes = changes;
+        item.id.clear();
+        anyhow::bail!(
+            "ACCESS.toml has changed since this card was made and the change would do more now, \
+             so nothing was changed. A new card says what: {}",
+            item.summary
+        );
+    }
+    let touched: Vec<String> = changes
         .iter()
         .flat_map(access_edit::Change::touched)
         .collect();
-    let applied = match access_edit::write_with(
+    let applied = access_edit::write_with(
         workspace,
         &access_edit::local_file(&sessions, access_edit::LOG_FILE),
         "owner",
@@ -1405,14 +1484,8 @@ fn decide_access(principal: &Principal, id: &str, decision: Decision) -> Result<
         &after,
         item.words.as_deref(),
         &touched,
-    ) {
-        Ok(applied) => applied,
-        Err(e) => {
-            // Nothing was written, so the card still waits.
-            let _ = access_edit::hold(&path, item);
-            anyhow::bail!(e);
-        }
-    };
+    )
+    .map_err(anyhow::Error::msg)?;
     Ok(format!(
         "Done: {}. `peko access <peko> undo {applied}` takes it back.",
         item.summary
@@ -2163,6 +2236,17 @@ pub async fn decide_request_via(
              without always."
         );
     }
+    // The yes would run the call once and be lost for good: nothing is added
+    // to the file while an edit of it waits.
+    if matches!(decision, Decision::Approve { always: true })
+        && load_record(&dir, id).is_some_and(|r| r.grant.is_some())
+    {
+        crate::security::access_edit::ready(
+            &principal.workspace_path,
+            principal.memory.sessions_dir().parent(),
+        )
+        .map_err(|e| anyhow::anyhow!("Not approved for good: {e}."))?;
+    }
     let reply = match decision {
         Decision::Deny => {
             let record = decide(&dir, id, ApprovalStatus::Denied)?;
@@ -2318,10 +2402,7 @@ fn remember_allowance(
     let actor = &record.call.stamp.actor;
     if let Some(grant) = &record.grant {
         let keys = crate::security::shared_actor_keys(manager.channel_port());
-        let same_actor = |a: &str, b: &str| match (a.parse::<ActorRef>(), b.parse::<ActorRef>()) {
-            (Ok(a), Ok(b)) => keys.same_actor(&a, &b),
-            _ => a == b,
-        };
+        let same_actor = |a: &str, b: &str| crate::security::same_address(&*keys, a, b);
         return match crate::security::access::grant_always(
             &principal.workspace_path,
             actor,
@@ -2332,7 +2413,10 @@ fn remember_allowance(
                 " Added {} to {actor}'s section of ACCESS.toml.",
                 grant.describe()
             ),
-            Err(e) => format!(" ACCESS.toml could not be updated: {e}."),
+            Err(e) => format!(
+                " This was allowed once, but ACCESS.toml was not changed: {}.",
+                e.trim_end_matches('.')
+            ),
         };
     }
     let path = principal.workspace_path.join(policy::POLICY_FILE);
@@ -2502,6 +2586,9 @@ async fn replay(
         wake_on_completion: true,
         label: Some(format!("approved {}", record.id)),
         principal_id: principal.id.clone(),
+        // The result goes to the conversation that asked, an owner task's
+        // too, so its runs can read all of it.
+        compartment: call.stamp.compartment.clone(),
         ..Default::default()
     };
     let executor = core
@@ -2724,5 +2811,29 @@ mod tests {
     #[test]
     fn summaries_name_the_tool_and_target() {
         assert_eq!(summarize(&call()), "`Read` (file_path=docs/q3.md)");
+    }
+
+    /// The owner decides about a group by reading who is meant.
+    #[test]
+    fn a_channel_calls_summary_names_everyone_it_is_about() {
+        let mut call = call();
+        call.tool_name = "Channel".into();
+        call.params = serde_json::json!({
+            "action": "invite", "channel": "group:crew",
+            "members": ["principal:local:ada", "user:local:sam"],
+        });
+        let text = summarize(&call);
+        for named in [
+            "invite",
+            "group:crew",
+            "principal:local:ada",
+            "user:local:sam",
+        ] {
+            assert!(text.contains(named), "{named}: {text}");
+        }
+        call.params = serde_json::json!({
+            "action": "remove", "channel": "group:crew", "actor": "visitor:local:v",
+        });
+        assert!(summarize(&call).contains("visitor:local:v"));
     }
 }

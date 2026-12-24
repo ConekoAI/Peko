@@ -8,7 +8,7 @@
 //! Label and ID resolution are scoped to the current Principal from
 //! the tool execution context.
 
-use crate::tools::RuntimeBinding;
+use crate::tools::{CronJob, RuntimeBinding, ID_TEXT, LABEL_TEXT};
 use async_trait::async_trait;
 use peko_tools_core::exec::ToolContext;
 use peko_tools_core::traits::Tool;
@@ -45,8 +45,7 @@ impl Tool for CronDeleteAction {
     }
 
     fn description(&self) -> String {
-        r"Cancel a job. The runtime's own jobs (`keepalive`, `memory`) are deleted only at the owner's own request; retune them with `update` instead."
-            .to_string()
+        "Cancel a job.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -59,14 +58,8 @@ impl Tool for CronDeleteAction {
         json!({
             "type": "object",
             "properties": {
-                "id": {
-                    "type": "string",
-                    "description": "Job id"
-                },
-                "label": {
-                    "type": "string",
-                    "description": "Job label (instead of id)"
-                }
+                "id": {"type": "string", "description": ID_TEXT},
+                "label": {"type": "string", "description": LABEL_TEXT}
             },
             "oneOf": [
                 { "required": ["id"] },
@@ -103,17 +96,14 @@ impl Tool for CronDeleteAction {
         let args: CronDeleteArgs = serde_json::from_value(params.clone())
             .map_err(|e| anyhow::anyhow!("Invalid Cron action delete arguments: {e}"))?;
 
-        let job_id = if let Some(id) = args.id.filter(|s| !s.is_empty()) {
-            verify_id_belongs_to_principal(&*runtime, &id, &principal_id, &ctx.acting_for())
-                .await?;
-            id
-        } else if let Some(label) = args.label {
-            resolve_id_by_label(&*runtime, &label, &principal_id, &ctx.acting_for()).await?
-        } else {
-            return Err(anyhow::anyhow!(
-                "Either id or label is required for Cron action delete"
-            ));
-        };
+        let job_id = resolve_job(
+            runtime.list_jobs().await?,
+            args.id.as_deref(),
+            args.label.as_deref(),
+            &principal_id,
+            &ctx.acting_for(),
+        )?
+        .id;
 
         if let Some(refusal) = crate::tools::seeded_job_refusal(&job_id, &ctx.acting_for()) {
             return Err(anyhow::anyhow!(refusal));
@@ -122,46 +112,50 @@ impl Tool for CronDeleteAction {
         runtime.delete_job(&owner, &job_id).await?;
         Ok(json!({
             "cancelled": true,
-            "job_id": job_id,
+            "id": job_id,
         }))
     }
 }
 
-/// Find a job ID by its label, restricted to the given Principal.
-pub(crate) async fn resolve_id_by_label(
-    runtime: &dyn crate::tools::CronRuntime,
-    label: &str,
+/// The job that `id` or `label` names among those `stamp` may see: the job
+/// with that id, or else the one with that label, whichever field it came in.
+pub(crate) fn resolve_job(
+    jobs: Vec<CronJob>,
+    id: Option<&str>,
+    label: Option<&str>,
     principal_id: &str,
     stamp: &peko_tools_core::ActingFor,
-) -> anyhow::Result<String> {
-    let jobs = runtime.list_jobs().await?;
-    jobs.into_iter()
-        .find(|j| {
-            j.name == label
-                && j.principal_id.0 == principal_id
-                && crate::tools::job_visible_to(j, stamp)
-        })
-        .ok_or_else(|| anyhow::anyhow!("Job with label '{label}' not found"))
-        .map(|j| j.id)
-}
-
-/// Verify that an explicit job ID belongs to the given Principal.
-pub(crate) async fn verify_id_belongs_to_principal(
-    runtime: &dyn crate::tools::CronRuntime,
-    job_id: &str,
-    principal_id: &str,
-    stamp: &peko_tools_core::ActingFor,
-) -> anyhow::Result<()> {
-    let jobs = runtime.list_jobs().await?;
-    if jobs.into_iter().any(|j| {
-        j.id == job_id
-            && j.principal_id.0 == principal_id
-            && crate::tools::job_visible_to(&j, stamp)
-    }) {
-        Ok(())
-    } else {
-        Err(anyhow::anyhow!(
-            "Job '{job_id}' not found for peko '{principal_id}'"
-        ))
+) -> anyhow::Result<CronJob> {
+    let wanted = [id, label]
+        .into_iter()
+        .flatten()
+        .find(|name| !name.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("give the job's id or label; `list` shows them"))?;
+    let mut jobs: Vec<CronJob> = jobs
+        .into_iter()
+        .filter(|j| j.principal_id.0 == principal_id && crate::tools::job_visible_to(j, stamp))
+        .collect();
+    if let Some(at) = jobs.iter().position(|j| j.id == wanted) {
+        return Ok(jobs.swap_remove(at));
+    }
+    let labelled: Vec<&CronJob> = jobs.iter().filter(|j| j.name == wanted).collect();
+    match labelled.as_slice() {
+        [job] => Ok((*job).clone()),
+        [] if jobs.is_empty() => anyhow::bail!("job '{wanted}' not found: you have no jobs"),
+        [] => {
+            let yours: Vec<String> = jobs
+                .iter()
+                .map(|j| format!("{} ({})", j.id, j.name))
+                .collect();
+            anyhow::bail!("job '{wanted}' not found. Your jobs: {}", yours.join(", "))
+        }
+        several => {
+            let ids: Vec<&str> = several.iter().map(|j| j.id.as_str()).collect();
+            anyhow::bail!(
+                "{} jobs are labelled '{wanted}': {}. Pass one of these as `id`",
+                ids.len(),
+                ids.join(", ")
+            )
+        }
     }
 }

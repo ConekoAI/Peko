@@ -1106,9 +1106,8 @@ impl CronEngine {
         // Retry budget enforcement. `update_job_after_run` just bumped
         // `consecutive_failures` (or reset it on success); re-read the
         // job to inspect the updated counter and disable the job when
-        // the budget is exhausted. `max_retries: None` means unlimited
-        // — that preserves the legacy behavior for callers that have
-        // not picked up the new field yet.
+        // the budget is exhausted. `max_retries: None` means
+        // `DEFAULT_MAX_RETRIES`.
         if peko_cron::status_resets_failures(&status) == Some(false) {
             if let Ok(Some(updated)) = scheduler.get_job(&job.id) {
                 let budget = updated.max_retries.unwrap_or(DEFAULT_MAX_RETRIES);
@@ -1556,7 +1555,7 @@ impl CronEngine {
         let id = channel.as_deref().and_then(peko_channel::ChannelId::parse);
         let watched = port.as_ref().zip(id.as_ref());
         let sink: crate::agents::subagent_executor::AgenticEventSink = Arc::new(|_| {});
-        let reply_owner = acting_for.is_owner() && acting_for.origin_actor.is_none();
+        let reply_owner = acting_for.writes_for_owner();
         let outcome = turns
             .drive_conversation_turn(
                 watched,
@@ -1965,6 +1964,7 @@ impl CronEngine {
             principal_root_session_key: Some(caller_session_key.clone()),
             label: Some(job.name.clone()),
             principal_id: PrincipalId(snapshot_principal_id.clone()),
+            compartment: acting_for.compartment.clone(),
             ..Default::default()
         };
 
@@ -1973,6 +1973,20 @@ impl CronEngine {
         let executor = core
             .async_executor_for(&principal.id, pm.shared_inbox_registry())
             .await;
+
+        // The job may be older than its tool's present fields.
+        let (tool_params, unknown) = core
+            .dispatcher()
+            .known_arguments(&principal.id, tool_name, tool_params.clone())
+            .await;
+        if !unknown.is_empty() {
+            warn!(
+                job = %job.id,
+                tool = %tool_name,
+                "scheduled call sent without {}, which the tool does not take",
+                unknown.join(", ")
+            );
+        }
 
         // F38: route through `executor.dispatch_tool(...)` so the F37
         // canonical-funnel closure construction lives inside the
@@ -1986,7 +2000,7 @@ impl CronEngine {
         // which is the F38 invariant we care about.
         let context = crate::async_exec::executor::ToolDispatchContext::builder(
             tool_name.clone(),
-            tool_params.clone(),
+            tool_params,
             caller_session_key.clone(),
         )
         .for_principal(snapshot_principal_id)
@@ -2744,6 +2758,105 @@ pub(crate) mod tests {
             "due tool must execute after first-open recovery: {history:?}"
         );
         assert!(loaded.list_running_runs().unwrap().is_empty());
+    }
+
+    /// Echoes the arguments it is called with.
+    struct EchoTool;
+
+    #[async_trait::async_trait]
+    impl peko_tools_core::Tool for EchoTool {
+        fn name(&self) -> &str {
+            "echo"
+        }
+        fn description(&self) -> String {
+            "echo".to_string()
+        }
+        fn parameters(&self) -> serde_json::Value {
+            serde_json::json!({"type": "object", "properties": {
+                "note": {"type": "string"}
+            }, "required": ["note"]})
+        }
+        /// `text` is another name for `note`.
+        async fn resolve_call(
+            &self,
+            params: &serde_json::Value,
+            _ctx: &peko_tools_core::ToolContext,
+        ) -> anyhow::Result<Option<serde_json::Value>> {
+            let mut out = params.clone();
+            Ok(out
+                .as_object_mut()
+                .and_then(|p| p.remove("text"))
+                .map(|text| {
+                    out["note"] = text;
+                    out
+                }))
+        }
+        async fn execute(&self, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+            Ok(params)
+        }
+    }
+
+    /// A job stored with a field its tool does not have runs without it;
+    /// another name for a field still reaches the tool.
+    #[tokio::test]
+    async fn a_stored_tool_job_with_a_stray_field_still_runs() {
+        let tmp = TempDir::new().unwrap();
+        let manager = setup_principal_manager(&tmp).await;
+        let principal = create_test_principal(&manager, &tmp.path().join("pekos"), "crony").await;
+        let did = PrincipalId::from_did(&principal.did().await);
+        let resolver = PathResolver::with_dirs(
+            tmp.path().to_path_buf(),
+            tmp.path().join("data"),
+            tmp.path().join("cache"),
+        );
+        let tooling = ToolRuntime::with_workspace(resolver.clone(), tmp.path())
+            .await
+            .unwrap();
+        tooling
+            .tooling()
+            .catalog()
+            .register_system(
+                Arc::new(EchoTool),
+                crate::tools::metadata::ToolSource::BuiltIn,
+            )
+            .await;
+        let scheduler = CronScheduler::new(resolver.cron_schedule("crony")).unwrap();
+        let engine = CronEngine::new(
+            resolver,
+            Arc::new(IdleDetector::new()),
+            Arc::new(Observability::new("daemon")),
+            Some(manager),
+            Arc::downgrade(tooling.tooling()),
+        );
+        for (id, params, status) in [
+            (
+                "stray",
+                serde_json::json!({"note": "hi", "timeout_ms": 1000}),
+                "success",
+            ),
+            (
+                "other-name",
+                serde_json::json!({"text": "hi", "timeout_ms": 1000}),
+                "success",
+            ),
+            ("missing", serde_json::json!({"timeout_ms": 1000}), "failed"),
+        ] {
+            let mut job = recovery_job(did.clone());
+            job.id = id.into();
+            job.action = CronJobAction::SpawnTool {
+                tool_name: "echo".into(),
+                tool_params: params,
+                wake_on_completion: Some(false),
+                timeout_secs: Some(10),
+            };
+            scheduler.add_job(&job).unwrap();
+            engine.execute_job(job).await.unwrap();
+            let run = scheduler.get_run_history(id, 1).unwrap().remove(0);
+            assert_eq!(run.status, status, "{run:?}");
+            let output = run.output.unwrap_or_default();
+            assert_eq!(output.contains("hi"), status == "success", "{output}");
+            assert!(!output.contains("timeout_ms"), "{output}");
+        }
     }
 
     #[tokio::test]
@@ -3593,7 +3706,9 @@ pub(crate) mod tests {
         for message in ["Can you read PDFs?", "And spreadsheets?"] {
             let taken = done(t.write(message)).await;
             assert!(
-                taken.as_ref().is_ok_and(|r| r.starts_with("Queued")),
+                taken
+                    .as_ref()
+                    .is_ok_and(|r| r == crate::principal::manager::QUEUED_NOTICE),
                 "{taken:?}"
             );
         }
@@ -3642,7 +3757,9 @@ pub(crate) mod tests {
 
         let taken = done(t.write("Is it cold out?")).await;
         assert!(
-            taken.as_ref().is_ok_and(|r| r.starts_with("Queued")),
+            taken
+                .as_ref()
+                .is_ok_and(|r| r == crate::principal::manager::QUEUED_NOTICE),
             "{taken:?}"
         );
         release.notify_one();
@@ -5423,6 +5540,10 @@ pub(crate) mod tests {
             .map(|t| t.task_id.clone())
             .expect("the dispatched task is registered in the principal's registry");
         assert_eq!(tasks[0].config.principal_id, principal.id);
+        assert_eq!(
+            tasks[0].config.compartment,
+            peko_tools_core::Compartment::Internal
+        );
 
         // Poll for the steer message to land in the trunk inbox: the
         // executor pushes it from its own task just after the status

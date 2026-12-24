@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use peko_subject::PrincipalId;
-use peko_tools_core::ToolResult;
+use peko_tools_core::{Compartment, ToolResult};
 use serde::{Deserialize, Serialize};
 
 // Shared background task status contracts
@@ -68,6 +68,11 @@ pub struct AsyncToolConfig {
     /// unattributed task can never leak across principals.
     #[serde(default = "system_owner")]
     pub principal_id: PrincipalId,
+    /// The compartment the task was started in (ADR-078). A run that does
+    /// not act for the owner reaches only tasks of its own compartment;
+    /// a `Detached` task (the default) is reached by owner runs alone.
+    #[serde(default = "no_compartment")]
+    pub compartment: Compartment,
     /// Whether reaching a terminal state pushes a `CompletionEvent`
     /// into the parent session's inbox at all.
     ///
@@ -101,6 +106,11 @@ fn system_owner() -> PrincipalId {
     PrincipalId::system().clone()
 }
 
+/// The compartment of a task nothing placed in one.
+fn no_compartment() -> Compartment {
+    Compartment::Detached
+}
+
 fn default_wake_on_completion() -> bool {
     true
 }
@@ -121,6 +131,7 @@ impl Default for AsyncToolConfig {
             wake_on_completion: default_wake_on_completion(),
             principal_root_session_key: None,
             principal_id: system_owner(),
+            compartment: no_compartment(),
             deliver_completion: default_deliver_completion(),
             progress: None,
         }

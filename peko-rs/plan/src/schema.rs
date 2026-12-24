@@ -48,6 +48,9 @@ pub const PLAN_SCHEMA_VERSION: u32 = 1;
 /// comfortable for in-process id generation.
 pub const ID_SUFFIX_LEN: usize = 8;
 
+/// The longest a [`NodeId`] can be.
+pub const NODE_ID_MAX_LEN: usize = 64;
+
 /// Lowercase base36 alphabet `[0-9a-z]`. Matches the convention in
 /// `DATA_MODEL.md` §1.4.
 const BASE36: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
@@ -62,24 +65,6 @@ fn base36_id(n: u32) -> String {
         v /= 36;
     }
     String::from_utf8(out.to_vec()).expect("BASE36 is valid ASCII; cannot fail")
-}
-
-fn parse_id_suffix(s: &str, prefix: &str) -> Result<String> {
-    let rest = s
-        .strip_prefix(prefix)
-        .ok_or_else(|| PlanError::InvalidNodeId(format!("missing {prefix} prefix: {s:?}")))?;
-    if rest.len() != ID_SUFFIX_LEN {
-        return Err(PlanError::InvalidNodeId(format!(
-            "expected {ID_SUFFIX_LEN} base36 chars after {prefix:?}, got {} in {s:?}",
-            rest.len()
-        )));
-    }
-    if !rest.bytes().all(|b| BASE36.contains(&b)) {
-        return Err(PlanError::InvalidNodeId(format!(
-            "non-base36 chars in suffix of {s:?}"
-        )));
-    }
-    Ok(rest.to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -180,6 +165,42 @@ impl PlanRecord {
             .collect()
     }
 
+    /// [`PlanError::AlreadyClosed`] when the plan is closed.
+    pub(crate) fn ensure_open(&self) -> Result<()> {
+        match &self.closed {
+            None => Ok(()),
+            Some(closed) => Err(PlanError::AlreadyClosed {
+                plan_id: self.plan_id.clone(),
+                reason: closed.reason.clone(),
+            }),
+        }
+    }
+
+    /// The step `node_id` of an open plan, to change.
+    pub(crate) fn node_to_change(&mut self, node_id: &NodeId) -> Result<&mut PlanNode> {
+        self.ensure_open()?;
+        let Some(at) = self.nodes.iter().position(|n| n.node_id == *node_id) else {
+            return Err(PlanError::InvalidNodeId(format!(
+                "step {node_id} not found in plan {}; its steps: {}",
+                self.plan_id,
+                self.steps_line()
+            )));
+        };
+        Ok(&mut self.nodes[at])
+    }
+
+    /// Every step's id and status on one line, for an error that has to
+    /// say which steps there are.
+    #[must_use]
+    pub fn steps_line(&self) -> String {
+        let steps: Vec<String> = self
+            .nodes
+            .iter()
+            .map(|n| format!("{} ({})", n.node_id, n.status.as_str()))
+            .collect();
+        steps.join(", ")
+    }
+
     /// All `InProgress` nodes. In v1, the schema permits multiple; the
     /// agent (not the storage layer) is responsible for single-track
     /// discipline. v2 may add a runtime-enforced single-focus invariant.
@@ -221,9 +242,8 @@ pub fn validate_nodes(nodes: &[PlanNode]) -> Result<()> {
         for dep in &n.depends_on {
             if !ids.contains(dep) {
                 return Err(PlanError::InvalidNodeId(format!(
-                    "node {} depends on missing node {}",
-                    n.node_id.as_str(),
-                    dep.as_str()
+                    "\"{}\" depends on missing node {dep}; dependsOn takes nodeIds of this plan",
+                    n.step
                 )));
             }
         }
@@ -312,7 +332,7 @@ pub fn validate_nodes(nodes: &[PlanNode]) -> Result<()> {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanNode {
-    /// `node_<8 base36 chars>`.
+    /// The step's id, unique in its plan.
     pub node_id: NodeId,
     /// Human title; max length is not enforced — caller can truncate if
     /// the runtime wants.
@@ -386,6 +406,20 @@ pub enum PlanNodeStatus {
     },
 }
 
+impl PlanNodeStatus {
+    /// The status as callers name it.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::InProgress => "in_progress",
+            Self::Completed { .. } => "completed",
+            Self::Blocked { .. } => "blocked",
+            Self::Failed { .. } => "failed",
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // NodeEvidence
 // ---------------------------------------------------------------------------
@@ -441,8 +475,8 @@ impl ClosedState {
 
 /// Typed identifier for a single node inside a plan.
 ///
-/// `node_<8 base36 chars>` (DATA_MODEL.md §1.4). Inner is `pub(crate)` —
-/// callers reach it via [`NodeId::as_str`].
+/// Chosen by whoever writes the plan, or generated as
+/// `node_<8 base36 chars>` (DATA_MODEL.md §1.4).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeId(String);
 
@@ -456,10 +490,17 @@ impl NodeId {
         Self(format!("{}{}", Self::PREFIX, base36_id(rand_u32())))
     }
 
-    /// Parse a string back into a `NodeId`, validating the prefix and
-    /// the 8 base36 suffix.
+    /// A `NodeId` from text: 1 to [`NODE_ID_MAX_LEN`] letters, digits,
+    /// `-` and `_`, kept as given.
     pub fn parse(s: &str) -> Result<Self> {
-        parse_id_suffix(s, Self::PREFIX)?;
+        let fits = (1..=NODE_ID_MAX_LEN).contains(&s.len())
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        if !fits {
+            return Err(PlanError::InvalidNodeId(format!(
+                "{s:?} is not a nodeId: use 1 to {NODE_ID_MAX_LEN} letters, digits, - and _"
+            )));
+        }
         Ok(Self(s.to_string()))
     }
 
@@ -761,15 +802,19 @@ mod tests {
     }
 
     #[test]
-    fn node_id_parse_rejects_invalid() {
-        // Wrong prefix
-        assert!(NodeId::parse("plan_abc12345").is_err());
-        // Too short
-        assert!(NodeId::parse("node_abc").is_err());
-        // Too long
-        assert!(NodeId::parse("node_abcdefghi").is_err());
-        // Non-base36 char (uppercase)
-        assert!(NodeId::parse("node_ABCDEFGH").is_err());
+    fn a_node_id_is_any_short_name_kept_as_given() {
+        let longest = "x".repeat(NODE_ID_MAX_LEN);
+        for ok in ["draft", "node_abc12345", "Step-2_b", "1", &longest] {
+            let id = NodeId::parse(ok).unwrap_or_else(|e| panic!("{ok}: {e}"));
+            let json = serde_json::to_string(&id).unwrap();
+            assert_eq!(json, format!("\"{ok}\""));
+            assert_eq!(serde_json::from_str::<NodeId>(&json).unwrap(), id);
+        }
+        let too_long = "x".repeat(NODE_ID_MAX_LEN + 1);
+        for bad in ["", "two words", "a.b", "../x", "étape", &too_long] {
+            let error = NodeId::parse(bad).unwrap_err().to_string();
+            assert!(error.contains("letters, digits, - and _"), "{error}");
+        }
     }
 
     #[test]

@@ -698,7 +698,8 @@ impl PrincipalUnpackager {
             self.data_dir.clone(),
             self.data_dir.clone(),
         );
-        let workspace_root = resolver.principal_layout(principal_name).shared.root;
+        let layout = resolver.principal_layout(principal_name);
+        let workspace_root = layout.shared.root;
 
         if let Some(policy) = files.get(crate::security::policy::POLICY_FILE) {
             let text = super::portable::rewrite_policy(&String::from_utf8_lossy(policy), rule);
@@ -721,7 +722,8 @@ impl PrincipalUnpackager {
             let dest = workspace_root.join(crate::security::access::ACCESS_FILE);
             reject_destination_links(&workspace_root, &dest)?;
             tokio::fs::create_dir_all(&workspace_root).await?;
-            tokio::fs::write(&dest, text).await?;
+            crate::security::access_edit::import(&workspace_root, &layout.local.root, &text)
+                .map_err(anyhow::Error::msg)?;
         }
         for (path, content) in files {
             // The named folders, and the rest of the workspace
@@ -2217,6 +2219,49 @@ principal_id = "prin_old"
         );
         assert!(!config.join("vault.enc").exists());
         assert!(!workspace.join("peko.toml").exists());
+    }
+
+    /// The rules a snapshot brings are the peko's: they are in force at once,
+    /// and no card asks about an edit nobody made.
+    #[tokio::test]
+    async fn an_imports_access_rules_are_not_a_hand_edit() {
+        use crate::security::access_edit as ae;
+        let temp = tempfile::tempdir().unwrap();
+        let (config, data) = (temp.path().join("cfg"), temp.path().join("data"));
+        let layout = PathResolver::with_dirs(config.clone(), data.clone(), data.clone())
+            .principal_layout("checked");
+        let (ws, sessions) = (layout.shared.root, layout.local.sessions_dir);
+        let rules = |tools: &str| format!("version = 2\n[visitors]\ntools = [{tools}]\n");
+        let base = valid_snapshot_files().await;
+        for text in [
+            rules("\"Read\""),
+            rules("\"Read\", \"Fetch\""),
+            "[broken".to_string(),
+            rules("\"Read\", \"Fetch\", \"Glob\""),
+        ] {
+            let mut files = base.clone();
+            files.insert("ACCESS.toml".into(), text.clone().into_bytes());
+            refresh_manifest(&mut files);
+            PrincipalUnpackager::new("unused", config.clone(), data.clone())
+                .import_from_files(
+                    files,
+                    PrincipalImportOptions {
+                        force: true,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            ae::register(&ws, &sessions, None);
+            let now = std::fs::read_to_string(ws.join("ACCESS.toml")).unwrap();
+            assert_eq!(now, text);
+            assert_eq!(ae::in_force(&ws).unwrap(), Some(now));
+            ae::ready(&ws, sessions.parent()).unwrap();
+            // An edit of the old rules that waits goes with them.
+            let edited = format!("{text}[conversation.\"g1\"]\ncap = \"driver\"\n");
+            std::fs::write(ws.join("ACCESS.toml"), edited).unwrap();
+            let _ = ae::in_force(&ws);
+        }
     }
 
     fn refresh_manifest(files: &mut HashMap<String, Vec<u8>>) {

@@ -45,11 +45,10 @@ impl TrustSource for PrincipalTrust {
             _ => a == b,
         };
         let address = actor.canonical_address();
-        let mine = crate::security::owners::is_mine(&principal.id.0, &address, &same_actor);
         if access.error.is_none()
             && access
                 .matrix
-                .has_owner_clearance(&address, mine, &same_actor)
+                .has_owner_clearance(&access.matrix.who(&address, None, &same_actor))
         {
             return Trust::Owner;
         }

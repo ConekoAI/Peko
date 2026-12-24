@@ -16,7 +16,9 @@
 //! the principal layer supplies trust through [`stamps::TrustSource`].
 
 pub mod access;
+mod access_compare;
 pub mod access_edit;
+mod access_give;
 pub mod computers;
 pub mod device_list;
 pub mod floor;
@@ -27,6 +29,7 @@ pub mod ledger;
 pub mod matrix;
 pub mod memory_gate;
 pub mod owners;
+pub mod path_rows;
 pub mod peko_keys;
 pub mod policy;
 pub mod proposals;
@@ -65,6 +68,17 @@ pub fn shared_actor_keys(
         Some(port) => Box::new(SharedPortKeys(port)),
         None => Box::new(peko_subject::CanonicalKeys),
     }
+}
+
+/// Whether two addresses are one actor's, as `keys` knows them.
+#[must_use]
+pub fn same_address(keys: &dyn peko_subject::ActorKeys, a: &str, b: &str) -> bool {
+    use peko_subject::ActorRef;
+    a == b
+        || match (a.parse::<ActorRef>(), b.parse::<ActorRef>()) {
+            (Ok(a), Ok(b)) => keys.same_actor(&a, &b),
+            _ => false,
+        }
 }
 
 /// The state file a store that lives in memory is opened from, and where

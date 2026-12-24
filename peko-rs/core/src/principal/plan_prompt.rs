@@ -155,8 +155,12 @@ fn render_plan_block(record: &PlanRecord, now: DateTime<Utc>) -> String {
     if !stuck.is_empty() {
         out.push_str("  Needs attention:\n");
         for (n, label, reason) in stuck {
+            let reason = match reason.as_str() {
+                "" => String::new(),
+                reason => format!(" ({reason})"),
+            };
             out.push_str(&format!(
-                "    - [{}] ({label}): {} ({reason}){}\n",
+                "    - [{}] ({label}): {}{reason}{}\n",
                 n.node_id.as_str(),
                 n.step,
                 check_label(n, now)
@@ -240,6 +244,18 @@ mod tests {
             stuck.contains("(blocked): Get review (needs reviewer)"),
             "{text}"
         );
+
+        // A step blocked without a reason shows none.
+        let blocked = PlanNodeStatus::Blocked {
+            reason: String::new(),
+            since: now,
+        };
+        storage
+            .create(p.clone(), "Other".into(), vec![node("Wait", blocked)])
+            .await
+            .unwrap();
+        let text = render_open_plans(&storage, &p).await.unwrap();
+        assert!(text.contains("(blocked): Wait\n"), "{text}");
     }
 
     /// ADR-084: a due check-in leads the plan (listed once); a future

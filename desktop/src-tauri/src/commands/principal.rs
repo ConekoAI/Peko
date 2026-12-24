@@ -2383,6 +2383,7 @@ fn access_envelope(value: serde_json::Value) -> Result<serde_json::Value, String
                 "visitors": field("visitors"),
                 "people": field("people"),
                 "known": field("known"),
+                "unshown": field("unshown"),
                 "servers": field("servers"),
                 "workspace": field("workspace"),
                 "problem": field("problem"),
@@ -2438,12 +2439,14 @@ mod access_tests {
             "visitors": {"tools": ["Read"], "read": ["public/"], "ask_owner": false},
             "people": [{"address": "visitor:local:+1", "rule": {"read": []}}],
             "known": [],
+            "unshown": [{"address": "user:hub:x", "cleared": true}],
             "servers": ["orders"],
             "workspace": "/w/desk",
         });
         let out = access_envelope(value).unwrap();
         assert_eq!(out["visitors"]["read"][0], "public/");
         assert_eq!(out["people"][0]["address"], "visitor:local:+1");
+        assert_eq!(out["unshown"][0]["cleared"], true);
         assert_eq!(out["servers"][0], "orders");
         assert_eq!(out["workspace"], "/w/desk");
         assert!(out["problem"].is_null());

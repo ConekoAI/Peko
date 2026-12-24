@@ -50,7 +50,7 @@ use peko_tools_core::traits::Tool;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{HistoryMessage, SessionInfo, SessionStatusResult, SharedSessionRuntime};
+use super::{SessionStatusResult, SharedSessionRuntime};
 
 /// Unified session introspection tool.
 pub struct SessionTool {
@@ -59,19 +59,19 @@ pub struct SessionTool {
 
 impl SessionTool {
     pub(crate) fn tool_description() -> String {
-        r#"Inspect and manage your principal's stored sessions with 10 actions. Storage only: no model runs here; to run work in a session use Agent.
+        r#"Inspect and manage your principal's stored sessions with 10 actions. No model runs here; to run work in a session use Agent.
 
 `path` and `target` are absolute slug paths such as `sess:/user-bob/writer-1` (the `path` field from `list`); raw ids and relative slugs are refused. `sess:/` is your trunk: readable and usable as a list or find scope, never moved or removed. Actions on one session default to your current one.
 - status: one session's metadata and token usage, and (`this_run`) whom this run acts for and what it may reach: files, tools, MCP servers, whether requests go to the owner.
 - list: sessions, optionally under `path` and filtered by `peer`, `agent_name`, or `active_minutes`.
-- history: a session's messages.
+- history: a session's own record since its last compaction, tool calls and results included (`include_tools: false` gives only what was said): the newest `limit` messages, oldest first; `omitted_older` counts the rest. What people wrote in a conversation is read with ChannelRead.
 - find: case-insensitive search for `query`: sessions whose title or slug contains it come first (`matched: "name"`), then messages that do (`matched: "text"`).
 - copy: duplicate `path` to `target` (`<parent path>/<new slug>`, like `cp`). The copy is not running; to work on it use Agent `branch` with `source` set to it.
-- move: reparent or rename with `target` (like `mv`; children move along), set the `title`, or set `page_limit`, the closed compaction pages kept (0 = all; older pages are deleted at once, for good).
+- move: reparent or rename with `target` (like `mv`; children move along), set the `title`, or set `page_limit`.
 - remove: delete a session; `recursive: true` deletes its descendants too.
 - list_pages: a session's compaction pages. Each archives the transcript before it; page numbers never shift.
 - read_page: one page as text (`offset` and `limit` window it; a cut response names the offset that continues it).
-- search_pages: case-insensitive search of every page including the live one; follow a hit with read_page.
+- search_pages: case-insensitive search of every page including the live one; read_page from a hit's `page_number` and `line` (as `offset`) shows it in place.
 
 move and remove refuse your trunk, the session you run in, and any session with an active run; a move into the session's own subtree is refused. There is no archive: move a session into `sess:/trash` and remove it later. New principals start with `sess:/tmp` for throwaway work and `sess:/trash`; nothing empties them, and nothing recreates them once removed."#
             .to_string()
@@ -96,27 +96,18 @@ move and remove refuse your trunk, the session you run in, and any session with 
                 },
                 "query": {
                     "type": "string",
-                    "description": "Case-insensitive text to search for"
+                    "description": "Text to search for"
                 },
                 "page": {
                     "type": "integer",
-                    "maximum": usize::MAX,
                     "minimum": 1,
                     "description": "Page number from list_pages"
                 },
                 "offset": {
                     "type": "integer",
-                    "maximum": usize::MAX,
                     "minimum": 0,
                     "default": 0,
-                    "description": "Line offset to start from (a cut response names the next one)"
-                },
-                "max_results": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": usize::MAX,
-                    "default": 20,
-                    "description": "Most hits to return"
+                    "description": "read_page: line to start from (a cut page names the next). history: newest messages to skip"
                 },
                 "title": {
                     "type": "string",
@@ -126,7 +117,7 @@ move and remove refuse your trunk, the session you run in, and any session with 
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 10000,
-                    "description": "Closed compaction pages to keep (0 = unlimited); older pages are deleted immediately and permanently"
+                    "description": "Closed compaction pages to keep (0 = all); older pages are deleted at once, for good"
                 },
                 "recursive": {
                     "type": "boolean",
@@ -144,13 +135,11 @@ move and remove refuse your trunk, the session you run in, and any session with 
                 "limit": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": usize::MAX,
-                    "description": "Most results (list/find 50, history 100, read_page 200 lines by default)"
+                    "description": "Most results (default: list and find 50, history 100, read_page 200 lines, search_pages 20); `more: true` says there are others"
                 },
                 "active_minutes": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": u64::MAX / 60_000,
                     "description": "Only sessions active in the last N minutes"
                 },
                 "include_tools": {
@@ -171,7 +160,11 @@ move and remove refuse your trunk, the session you run in, and any session with 
                 &["path", "peer", "agent_name", "active_minutes", "limit"][..],
                 &[][..],
             ),
-            ("history", &["path", "limit", "include_tools"][..], &[][..]),
+            (
+                "history",
+                &["path", "limit", "offset", "include_tools"][..],
+                &[][..],
+            ),
             (
                 "find",
                 &["query", "path", "peer", "limit"][..],
@@ -196,7 +189,7 @@ move and remove refuse your trunk, the session you run in, and any session with 
             ),
             (
                 "search_pages",
-                &["query", "path", "max_results"][..],
+                &["query", "path", "limit"][..],
                 &["query"][..],
             ),
         ];
@@ -208,6 +201,7 @@ move and remove refuse your trunk, the session you run in, and any session with 
                 "list" | "find" => Some(50),
                 "history" => Some(100),
                 "read_page" => Some(200),
+                "search_pages" => Some(20),
                 _ => None,
             };
             if let Some(default) = limit_default {
@@ -256,19 +250,20 @@ move and remove refuse your trunk, the session you run in, and any session with 
         serde_json::to_value(status).unwrap_or_else(|_| json!({"error": "serialization failed"}))
     }
 
-    fn build_list_response(sessions: Vec<SessionInfo>) -> serde_json::Value {
-        json!({
-            "total": sessions.len(),
-            "sessions": sessions,
-        })
+    /// The number the call gives for `field`, or `default`.
+    fn count(params: &serde_json::Value, field: &str, default: usize) -> usize {
+        params
+            .get(field)
+            .and_then(serde_json::Value::as_u64)
+            .map_or(default, |n| usize::try_from(n).unwrap_or(usize::MAX))
     }
 
-    fn build_history_response(path: &str, messages: Vec<HistoryMessage>) -> serde_json::Value {
-        json!({
-            "path": path,
-            "total_messages": messages.len(),
-            "messages": messages,
-        })
+    /// Cut `rows`, read with one row past `limit`, back to `limit`, and
+    /// say whether there was more.
+    fn cut<T>(rows: &mut Vec<T>, limit: usize) -> bool {
+        let more = rows.len() > limit;
+        rows.truncate(limit);
+        more
     }
 
     /// Extract a required `path` param with an actionable error, and
@@ -450,21 +445,22 @@ impl Tool for SessionTool {
                     None => None,
                 };
                 let agent_id = params.get("agent_name").and_then(|v| v.as_str());
-                let limit = params.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
-                let active_minutes = params.get("active_minutes").and_then(|v| v.as_i64());
+                let limit = Self::count(&params, "limit", 50);
+                let active_minutes = params.get("active_minutes").and_then(|v| v.as_u64());
                 let subtree = Self::optional_subtree(&params)?;
 
-                let sessions = self
+                let mut sessions = self
                     .runtime
                     .list_sessions(
                         peer.as_ref(),
                         agent_id,
-                        limit,
+                        limit.saturating_add(1),
                         active_minutes,
                         subtree.as_deref(),
                     )
                     .await?;
-                Ok(Self::build_list_response(sessions))
+                let more = Self::cut(&mut sessions, limit);
+                Ok(json!({ "sessions": sessions, "more": more }))
             }
             SessionAction::History => {
                 let session_key = params
@@ -472,17 +468,18 @@ impl Tool for SessionTool {
                     .and_then(|v| v.as_str())
                     .unwrap_or(&self.runtime.current_session_key())
                     .to_string();
-                let limit = params.get("limit").and_then(|v| v.as_u64()).unwrap_or(100) as usize;
+                let limit = Self::count(&params, "limit", 100);
+                let offset = Self::count(&params, "offset", 0);
                 let include_tools = params
                     .get("include_tools")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(true);
 
-                let messages = self
+                let history = self
                     .runtime
-                    .get_history(&session_key, limit, include_tools)
+                    .get_history(&session_key, limit, offset, include_tools)
                     .await?;
-                Ok(Self::build_history_response(&messages.1, messages.0))
+                Ok(serde_json::to_value(history)?)
             }
             SessionAction::Find => {
                 let query = params
@@ -497,17 +494,20 @@ impl Tool for SessionTool {
                     ),
                     None => None,
                 };
-                let limit = params.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+                let limit = Self::count(&params, "limit", 50);
                 let subtree = Self::optional_subtree(&params)?;
 
-                let hits = self
+                let mut hits = self
                     .runtime
-                    .search_sessions(query, peer.as_ref(), limit, subtree.as_deref())
+                    .search_sessions(
+                        query,
+                        peer.as_ref(),
+                        limit.saturating_add(1),
+                        subtree.as_deref(),
+                    )
                     .await?;
-                Ok(json!({
-                    "total": hits.len(),
-                    "hits": hits,
-                }))
+                let more = Self::cut(&mut hits, limit);
+                Ok(json!({ "hits": hits, "more": more }))
             }
             SessionAction::Copy => {
                 let session_key = Self::require_path(&params, "copy")?;
@@ -620,7 +620,7 @@ impl Tool for SessionTool {
 
                 let catalog = self.runtime.list_pages(&session_key).await?;
                 Ok(json!({
-                    "path": session_key,
+                    "path": catalog.path,
                     "total": catalog.pages.len(),
                     "first_available_page": catalog.first_available_page,
                     "page_limit": catalog.page_limit,
@@ -633,21 +633,16 @@ impl Tool for SessionTool {
                     .and_then(|v| v.as_str())
                     .unwrap_or(&self.runtime.current_session_key())
                     .to_string();
-                let page = params.get("page").and_then(|v| v.as_u64()).ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "'read_page' requires the 'page' parameter — a 1-based page \
-                         number from 'list_pages'"
-                    )
-                })? as usize;
-                let offset = params.get("offset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                let limit = params.get("limit").and_then(|v| v.as_u64()).unwrap_or(200) as usize;
+                let page = Self::count(&params, "page", 0);
+                let offset = Self::count(&params, "offset", 0);
+                let limit = Self::count(&params, "limit", 200);
 
-                let content = self
+                let (path, content) = self
                     .runtime
                     .read_page(&session_key, page, offset, limit)
                     .await?;
                 Ok(json!({
-                    "path": session_key,
+                    "path": path,
                     "page": page,
                     "offset": offset,
                     "content": content,
@@ -665,20 +660,14 @@ impl Tool for SessionTool {
                     .ok_or_else(|| {
                         anyhow::anyhow!("'search_pages' requires the 'query' parameter")
                     })?;
-                let max_results = params
-                    .get("max_results")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(20) as usize;
+                let limit = Self::count(&params, "limit", 20);
 
-                let hits = self
+                let (path, mut hits) = self
                     .runtime
-                    .search_pages(&session_key, query, max_results)
+                    .search_pages(&session_key, query, limit.saturating_add(1))
                     .await?;
-                Ok(json!({
-                    "path": session_key,
-                    "total": hits.len(),
-                    "hits": hits,
-                }))
+                let more = Self::cut(&mut hits, limit);
+                Ok(json!({ "path": path, "hits": hits, "more": more }))
             }
         }
     }
@@ -750,7 +739,7 @@ mod tests {
         let description = schema["properties"]["limit"]["description"]
             .as_str()
             .unwrap();
-        for default in ["50", "100", "200"] {
+        for default in ["50", "100", "200", "20)"] {
             assert!(description.contains(default));
         }
         for (action, expected) in [
@@ -758,6 +747,7 @@ mod tests {
             ("find", 50),
             ("history", 100),
             ("read_page", 200),
+            ("search_pages", 20),
         ] {
             let variant = schema["oneOf"]
                 .as_array()
@@ -777,12 +767,28 @@ mod tests {
             .execute(json!({"action": "list"}))
             .await
             .unwrap();
-        assert_eq!(list["total"], 4, "{list}");
+        assert_eq!(list["more"], false, "{list}");
         let paths = ids(&list, "sessions", "path");
         for path in ["sess:/", "sess:/a", "sess:/a/b", "sess:/c"] {
             assert!(paths.contains(&path.to_string()), "{path}: {paths:?}");
         }
+        assert_eq!(paths.len(), 4);
         assert!(ids(&list, "sessions", "session_id").contains(&sid("spawn1")));
+
+        // A list the limit cut says so instead of passing for all of them.
+        for (limit, rows, more) in [
+            (json!(3), 3, true),
+            (json!(4), 4, false),
+            (json!(u64::MAX), 4, false),
+        ] {
+            let list = tool_over(&h)
+                .await
+                .execute(json!({"action": "list", "limit": limit, "active_minutes": u64::MAX}))
+                .await
+                .unwrap();
+            assert_eq!(ids(&list, "sessions", "path").len(), rows, "{list}");
+            assert_eq!(list["more"], more, "{list}");
+        }
 
         let empty = Harness::new().await;
         let list = tool_over(&empty)
@@ -790,7 +796,7 @@ mod tests {
             .execute(json!({"action": "list"}))
             .await
             .unwrap();
-        assert_eq!(list["total"], 0);
+        assert_eq!(list["sessions"], json!([]));
     }
 
     #[tokio::test]
@@ -835,9 +841,61 @@ mod tests {
             .execute(json!({"action": "history", "path": "sess:/a", "limit": 10}))
             .await
             .unwrap();
-        assert_eq!(history["total_messages"], 1, "{history}");
+        assert_eq!(history["path"], "sess:/a");
+        assert_eq!(history["omitted_older"], 0, "{history}");
         assert_eq!(history["messages"][0]["role"], "user");
         assert_eq!(history["messages"][0]["content"], "Hello");
+
+        // A long session gives its newest messages, oldest first, and
+        // `offset` steps back from there.
+        for word in ["two", "three", "four"] {
+            h.add_user_message("spawn1", word).await;
+        }
+        for (params, expected, older) in [
+            (json!({"limit": 2}), vec!["three", "four"], 2),
+            (json!({"limit": 2, "offset": 2}), vec!["Hello", "two"], 0),
+            (json!({"limit": 2, "offset": 3}), vec!["Hello"], 0),
+            (json!({"offset": 9}), vec![], 0),
+        ] {
+            let mut call = params;
+            call["action"] = json!("history");
+            call["path"] = json!("sess:/a");
+            let history = tool.execute(call).await.unwrap();
+            assert_eq!(ids(&history, "messages", "content"), expected, "{history}");
+            assert_eq!(history["omitted_older"], older, "{history}");
+        }
+    }
+
+    /// Without tools a turn's calls, their results and the runtime's notes
+    /// are left out, and do not use up `limit`.
+    #[tokio::test]
+    async fn history_without_tools_is_what_was_said() {
+        let h = tree_harness("root:user:alice").await;
+        h.add_user_message("spawn1", "What time is it?").await;
+        h.add_user_message(
+            "spawn1",
+            "<runtime-context>\nIteration 1.\n</runtime-context>",
+        )
+        .await;
+        h.add_tool_call("spawn1", "Bash").await;
+        h.add_assistant_with_usage("spawn1", "Noon.", Default::default())
+            .await;
+        let tool = tool_over(&h).await;
+        let mut call = json!({"action": "history", "path": "sess:/a", "limit": 3});
+        let all = tool.execute(call.clone()).await.unwrap();
+        assert_eq!(all["messages"][0]["tool_calls"][0]["name"], "Bash", "{all}");
+        assert_eq!(
+            all["messages"][1]["tool_results"][0]["result"]["content"], "the result",
+            "{all}"
+        );
+        call["limit"] = json!(2);
+        call["include_tools"] = json!(false);
+        let said = tool.execute(call).await.unwrap();
+        assert_eq!(
+            ids(&said, "messages", "content"),
+            ["What time is it?", "Noon."],
+            "{said}"
+        );
     }
 
     /// Unknown sessions are errors on every read, never a fabricated empty
@@ -925,7 +983,7 @@ mod tests {
             .execute(json!({"action": "list", "peer": "user:nobody"}))
             .await
             .unwrap();
-        assert_eq!(nobody["total"], 0);
+        assert_eq!(nobody["sessions"], json!([]));
 
         let agent = tool
             .execute(json!({"action": "list", "agent_name": "test-agent"}))
@@ -964,7 +1022,8 @@ mod tests {
             .execute(json!({"action": "find", "query": "FRAMBULATOR"}))
             .await
             .unwrap();
-        assert_eq!(found["total"], 1, "{found}");
+        assert_eq!(found["hits"].as_array().unwrap().len(), 1, "{found}");
+        assert_eq!(found["more"], false, "{found}");
         assert_eq!(found["hits"][0]["session_id"], sid("spawn2"));
         assert_eq!(found["hits"][0]["role"], "user");
         assert!(found["hits"][0]["snippet"]
@@ -1045,7 +1104,11 @@ mod tests {
             .execute(json!({"action": "history", "path": "sess:/a/fork"}))
             .await
             .unwrap();
-        assert_eq!(history["total_messages"], 2, "{history}");
+        assert_eq!(
+            history["messages"].as_array().unwrap().len(),
+            2,
+            "{history}"
+        );
     }
 
     #[tokio::test]
@@ -1224,6 +1287,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(pages["total"], 2, "{pages}");
+        assert_eq!(pages["path"], "sess:/a");
         assert_eq!(pages["pages"][0]["page_number"], 1);
         assert_eq!(pages["pages"][0]["compaction_number"], 1);
         assert_eq!(
@@ -1251,11 +1315,11 @@ mod tests {
         let missing = tool
             .execute(json!({"action": "read_page", "path": "sess:/a", "page": 9}))
             .await
-            .unwrap();
-        assert!(missing["content"]
-            .as_str()
-            .unwrap()
-            .contains("Page 9 does not exist"));
+            .unwrap_err();
+        assert!(
+            missing.to_string().contains("pages 1 to 2"),
+            "an error that says which pages there are: {missing}"
+        );
     }
 
     #[tokio::test]
@@ -1266,16 +1330,18 @@ mod tests {
             .execute(json!({"action": "search_pages", "path": "sess:/a", "query": "QUESTION"}))
             .await
             .unwrap();
-        assert_eq!(hits["total"], 2, "{hits}");
+        assert_eq!(hits["more"], false, "{hits}");
         assert_eq!(hits["hits"][0]["page_number"], 1);
+        assert_eq!(hits["hits"][0]["line"], 0);
         assert_eq!(hits["hits"][1]["page_number"], 2);
         let capped = tool
             .execute(json!({
-                "action": "search_pages", "path": "sess:/a", "query": "question", "max_results": 1
+                "action": "search_pages", "path": "sess:/a", "query": "question", "limit": 1
             }))
             .await
             .unwrap();
-        assert_eq!(capped["total"], 1);
+        assert_eq!(capped["hits"].as_array().unwrap().len(), 1);
+        assert_eq!(capped["more"], true);
     }
 
     /// The page actions default `path` to the current session.
@@ -1285,10 +1351,17 @@ mod tests {
         let tool = tool_over(&h).await;
         let pages = tool.execute(json!({"action": "list_pages"})).await.unwrap();
         assert_eq!(pages["total"], 2, "{pages}");
+        assert_eq!(pages["path"], "sess:/a", "the path, not a raw id");
+        let read = tool
+            .execute(json!({"action": "read_page", "page": 2}))
+            .await
+            .unwrap();
+        assert_eq!(read["path"], "sess:/a");
         let hits = tool
             .execute(json!({"action": "search_pages", "query": "live"}))
             .await
             .unwrap();
-        assert_eq!(hits["total"], 1, "{hits}");
+        assert_eq!(hits["hits"].as_array().unwrap().len(), 1, "{hits}");
+        assert_eq!(hits["path"], "sess:/a");
     }
 }

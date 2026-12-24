@@ -1197,9 +1197,10 @@ pub enum RequestPacket {
     PrincipalAccessGet { request_id: u64, name: String },
 
     /// Replace what visitors reach: `visitors` for everyone, and
-    /// `people` as the whole set of per-person sections (one left out is
-    /// removed). The file keeps its comments and `own` settings; nothing
-    /// is written unless the result is valid. Owner only. Answered with
+    /// `people` as everyone with rules of their own (one left out goes
+    /// back to `visitors`). The file keeps its comments and what these
+    /// rules cannot say (`unshown` in the answer); nothing is written
+    /// unless the result is valid. Owner only. Answered with
     /// `PrincipalAccess` as the file now is.
     #[serde(rename = "principal_access_set")]
     PrincipalAccessSet {
@@ -2674,6 +2675,18 @@ pub struct AccessPerson {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     pub rule: crate::security::access::Shared,
+}
+
+/// Someone with rules in a peko's `ACCESS.toml` that a sharing screen has
+/// no place for, such as tags, a budget or a rule about one file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AccessUnshown {
+    pub address: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// They have the owner's clearance: they reach what the owner does.
+    pub cleared: bool,
 }
 
 /// Someone a peko has talked with, who could be given a section.
@@ -4491,6 +4504,10 @@ pub enum ResponsePacket {
         /// The people and pekos it has had one-to-one conversations
         /// with, other than its owner: who could be given a section.
         known: Vec<AccessKnown>,
+        /// The people `people` does not say everything about. Setting
+        /// `people` leaves those rules as they are.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unshown: Vec<AccessUnshown>,
         /// The MCP servers in its workspace, by id.
         servers: Vec<String>,
         /// The peko's workspace, absolute on this computer: the paths in
@@ -8249,6 +8266,7 @@ mod tests {
                 address: "visitor:local:+15550100".into(),
                 display_name: Some("Ada".into()),
             }],
+            unshown: Vec::new(),
             servers: vec!["orders".into()],
             workspace: "/home/me/.peko/pekos/desk".into(),
             problem: None,

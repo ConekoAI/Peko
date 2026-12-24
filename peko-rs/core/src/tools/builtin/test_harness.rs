@@ -186,7 +186,7 @@ pub(crate) fn builtin_tools(backends: &Backends, fakes: &Fakes) -> Vec<Arc<dyn T
             crate::extensions::mcp::service::PrincipalMcpRuntime::new(
                 PrincipalId(PRINCIPAL.into()),
                 workspace.clone(),
-                workspace.join("local/mcp_cache"),
+                backends.sessions_dir.with_file_name("mcp_cache"),
                 None,
                 None,
                 Arc::new(peko_quota::QuotaMeter::unlimited()),
@@ -633,8 +633,8 @@ mod tests {
         // in `channel::attach`). Fetch reaches no local address, and tests
         // use no other (its success path is covered in `fetch`).
         let fails_closed: Vec<(&str, Value, &str)> = vec![
-            ("ModelCall", json!({"prompt":"hi"}), "rincipal"),
-            ("Workflow", json!({"path":"flow.py"}), "rincipal"),
+            ("ModelCall", json!({"prompt":"hi"}), "names none"),
+            ("Workflow", json!({"path":"flow.py"}), "names none"),
             (
                 "Attach",
                 json!({"paths":["notes/hello.txt"]}),
@@ -801,7 +801,7 @@ mod tests {
             .ok();
         assert_eq!(receipt["status"], "running", "{receipt}");
         assert_eq!(receipt["tool_name"], "Agent");
-        assert_eq!(receipt["path"], "drafts");
+        assert_eq!(receipt["path"], format!("sess:/{SESSION}/drafts"));
         assert!(receipt.get("output").is_none(), "{receipt}");
         let task_id = receipt["task_id"].as_str().expect("a task id").to_string();
         assert!(task_id.starts_with("Agent:"), "{task_id}");
@@ -832,7 +832,7 @@ mod tests {
             .await
             .ok();
         assert_eq!(result["status"], "completed", "{result}");
-        assert_eq!(result["success"], true);
+        assert_eq!(result["status"], "completed");
         assert!(result.get("task_id").is_none(), "{result}");
         let tasks = harness.call("Async", json!({"action": "list"})).await.ok();
         assert_eq!(tasks["total"], 0, "{tasks}");
@@ -894,7 +894,7 @@ mod tests {
                 json!({"action":"create", "tool":"Bash", "interval_ms":60000}),
             )
             .await
-            .ok()["job_id"]
+            .ok()["id"]
             .clone();
         let listed = harness
             .call_as(&other, "Cron", json!({"action":"list"}))

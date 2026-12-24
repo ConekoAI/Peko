@@ -235,6 +235,8 @@
     "addPerson": "为某人设置单独规则…",
     "removePerson": "改用所有人的规则",
     "noOneYet": "还没有其他人和 {{name}} 交谈过。",
+    "cleared": "你给了以下人员与你相同的权限：{{people}}。要更改，请告诉 {{name}}。",
+    "unshown": "以下人员还有此页面未显示的规则：{{people}}。可以向 {{name}} 询问。",
     "own": "每段对话还有自己的笔记，只有这段对话能访问。",
     "saved": "已保存",
     "discard": "放弃更改"

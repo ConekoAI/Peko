@@ -68,7 +68,7 @@ impl Fixture {
         let mut params = params;
         params["action"] = json!("create");
         let created = self.ok(principal, params).await;
-        created["job_id"].as_str().unwrap().to_string()
+        created["id"].as_str().unwrap().to_string()
     }
 
     fn job(&self, principal: &str, id: &str) -> crate::CronJob {
@@ -241,14 +241,47 @@ async fn create_rejects_ambiguous_or_empty_job_shapes() {
         (json!({"message":"m"}), "No schedule"),
         (
             json!({"message":"m", "delay":"5m", "cron":"* * * * *"}),
-            "cannot be combined",
+            "`delay` and `cron` were given",
         ),
         (json!({"message":"m", "delay":"0s"}), "positive"),
         (json!({"message":"m", "cron":"not a cron"}), "Invalid cron"),
-        (json!({"message":"m", "at":"tomorrow"}), "RFC3339"),
+        (json!({"message":"m", "delay":"60"}), "needs a unit"),
+        (json!({"message":"m", "at":"tomorrow"}), "is not a time"),
+        (
+            json!({"message":"m", "at":"2099-01-01T09:00:00Z", "timezone":"Asia/Tokyo"}),
+            "already names one moment: leave out `timezone`",
+        ),
+        (
+            json!({"message":"m", "at":"90m", "timezone":"Europe/Berlin"}),
+            "'90m' already names one moment: leave out `timezone`",
+        ),
+        (
+            json!({"message":"m", "delay":"5 minutes"}),
+            "`delay` takes a number and a unit, e.g. 90s, 5m, 1h, 1d",
+        ),
+        (
+            json!({"message":"m", "at":"2099-02-30T09:00", "timezone":"Asia/Tokyo"}),
+            "is not a time",
+        ),
         (
             json!({"message":"m", "interval_ms":1000}),
             "every_ms >= 60000",
+        ),
+        (
+            json!({"message":"m", "delay":"5m", "timeout_secs":30}),
+            "`timeout_secs` applies to `tool` jobs only",
+        ),
+        (
+            json!({"message":"m", "delay":"5m", "params":{"a":1}, "wake_on_completion":true}),
+            "`params`, `wake_on_completion` applies to `tool` jobs only",
+        ),
+        (
+            json!({"message":"m", "interval_ms":600_000, "timezone":"Asia/Tokyo"}),
+            "leave it out with `interval_ms`",
+        ),
+        (
+            json!({"tool":"Bash", "delay":"5m", "timezone":"Asia/Tokyo"}),
+            "leave it out with `delay`",
         ),
     ] {
         let mut params = params;
@@ -263,25 +296,13 @@ async fn create_rejects_ambiguous_or_empty_job_shapes() {
 }
 
 #[tokio::test]
-async fn create_resolves_schedule_precedence_and_one_shot_rules() {
+async fn create_takes_one_schedule_and_one_shot_rules() {
     let fx = Fixture::new();
     let at = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
     let cases = [
-        (
-            json!({"at": at, "interval_ms": 60000, "cron": "* * * * *"}),
-            "at",
-            true,
-        ),
-        (
-            json!({"interval_ms": 60000, "cron": "* * * * *", "idle_ms": 60000}),
-            "every",
-            false,
-        ),
-        (
-            json!({"cron": "* * * * *", "idle_ms": 60000}),
-            "cron",
-            false,
-        ),
+        (json!({"at": at}), "at", true),
+        (json!({"interval_ms": 60000}), "every", false),
+        (json!({"cron": "* * * * *"}), "cron", false),
         (json!({"idle_ms": 150000}), "idle:2", false),
         (json!({"idle_ms": 10}), "idle:1", false),
         (json!({"delay": "90s"}), "at", true),
@@ -305,6 +326,107 @@ async fn create_resolves_schedule_precedence_and_one_shot_rules() {
         assert_eq!(kind, expected, "{schedule}");
         assert_eq!(job.delete_after_run, one_shot, "{schedule}");
     }
+
+    let fields = [
+        ("at", json!(at)),
+        ("interval_ms", json!(60000)),
+        ("cron", json!("* * * * *")),
+        ("idle_ms", json!(60000)),
+    ];
+    for (i, (first, a)) in fields.iter().enumerate() {
+        for (second, b) in &fields[i + 1..] {
+            let error = fx
+                .err(
+                    ALICE,
+                    json!({"action": "create", "message": "tick", *first: a, *second: b}),
+                )
+                .await;
+            assert!(
+                error.contains(&format!("`{first}` and `{second}` were given")),
+                "{error}"
+            );
+        }
+    }
+}
+
+/// "9 on weekdays" fires Monday to Friday, whether the days are numbers or
+/// names.
+#[tokio::test]
+async fn numeric_weekdays_are_crontabs() {
+    use chrono::Datelike;
+    let fx = Fixture::new();
+    for (weekday, day) in [("1", "Mon"), ("0", "Sun"), ("7", "Sun"), ("5", "Fri")] {
+        let id = fx
+            .create(
+                ALICE,
+                json!({"message":"m", "cron": format!("0 9 * * {weekday}"), "timezone":"UTC"}),
+            )
+            .await;
+        assert_eq!(
+            fx.job(ALICE, &id).next_run.weekday().to_string(),
+            day,
+            "{weekday}"
+        );
+    }
+}
+
+/// An `at` without an offset is read in `timezone`; the job stores the
+/// moment, and its next fire is shown.
+#[tokio::test]
+async fn a_one_shots_local_time_is_read_in_its_timezone() {
+    let fx = Fixture::new();
+    for (at, moment) in [
+        ("2099-01-01T09:00", "2099-01-01T00:00:00Z"),
+        ("2099-01-01 09:00:30", "2099-01-01T00:00:30Z"),
+    ] {
+        let id = fx
+            .create(
+                ALICE,
+                json!({"message":"m", "at": at, "timezone":"Asia/Tokyo"}),
+            )
+            .await;
+        let job = fx.job(ALICE, &id);
+        assert_eq!(
+            job.next_run,
+            moment.parse::<chrono::DateTime<chrono::Utc>>().unwrap()
+        );
+        assert!(
+            matches!(job.schedule, ScheduleKind::At { ref at } if at.ends_with("+09:00")),
+            "{:?}",
+            job.schedule
+        );
+        // Shown as it was asked for, whatever zone this machine is in.
+        let shown = fx.ok(ALICE, json!({"action":"list"})).await;
+        let jobs = shown["jobs"].as_array().unwrap();
+        let shown = jobs.iter().find(|job| job["id"] == id.as_str()).unwrap();
+        let next = shown["next_run_at"].as_str().unwrap();
+        assert_eq!(&next[..16], at.replace(' ', "T").get(..16).unwrap());
+        assert!(next.ends_with("+09:00"), "{next}");
+    }
+    // A length has no zone of its own: this machine's is used.
+    let created = fx
+        .ok(
+            ALICE,
+            json!({"action":"create", "message":"m", "delay":"5m"}),
+        )
+        .await;
+    let next = chrono::DateTime::parse_from_rfc3339(created["next_run_at"].as_str().unwrap());
+    let next = next.unwrap();
+    let here = next.with_timezone(&crate::tools::machine_zone());
+    assert_eq!(next.naive_local(), here.naive_local(), "{created}");
+    // Clocks change on the last Sunday of March and of October.
+    for (at, why) in [
+        ("2030-03-31T02:30", "does not exist"),
+        ("2030-10-27T02:30", "happens twice"),
+    ] {
+        let error = fx
+            .err(
+                ALICE,
+                json!({"action":"create", "message":"m", "at": at, "timezone":"Europe/Berlin"}),
+            )
+            .await;
+        assert!(error.contains(why), "{at}: {error}");
+    }
 }
 
 #[tokio::test]
@@ -314,7 +436,7 @@ async fn list_returns_only_the_callers_jobs() {
     fx.create(BOB, json!({"message":"b", "delay":"5m"})).await;
     let listed = fx.ok(ALICE, json!({"action":"list"})).await;
     assert_eq!(listed["count"], 1, "{listed}");
-    assert_eq!(listed["jobs"][0]["job_id"], mine.as_str());
+    assert_eq!(listed["jobs"][0]["id"], mine.as_str());
 }
 
 /// A cron expression without a timezone runs in the machine's zone, which
@@ -359,7 +481,7 @@ async fn cron_schedules_default_to_the_local_timezone_and_list_shows_them() {
             .as_array()
             .unwrap()
             .iter()
-            .find(|job| job["job_id"] == id)
+            .find(|job| job["id"] == id)
             .map(|job| job["schedule"].clone())
             .unwrap()
     };
@@ -372,7 +494,7 @@ async fn cron_schedules_default_to_the_local_timezone_and_list_shows_them() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|job| job["job_id"] == berlin.as_str())
+        .find(|job| job["id"] == berlin.as_str())
         .unwrap();
     assert_eq!(message_job["message"], "m", "{message_job}");
     assert!(
@@ -400,8 +522,136 @@ async fn delete_by_id_or_label_removes_only_the_callers_job() {
     let deleted = fx
         .ok(ALICE, json!({"action":"delete", "label":"nightly"}))
         .await;
-    assert_eq!(deleted["job_id"], by_label.as_str());
+    assert_eq!(deleted["id"], by_label.as_str());
     assert!(fx.runtime.jobs().is_empty());
+}
+
+/// A job is found by its id or its label in any selector, and a miss names
+/// the jobs there are, only those the run may see.
+#[tokio::test]
+async fn a_job_is_named_by_id_or_label_and_a_miss_lists_them() {
+    use peko_tools_core::{ActingFor, Compartment, Trust};
+    let fx = Fixture::new();
+    let error = fx.err(ALICE, json!({"action":"delete", "id":"x"})).await;
+    assert!(error.contains("you have no jobs"), "{error}");
+
+    let mut ids = Vec::new();
+    for label in ["water", "standup", "standup"] {
+        ids.push(
+            fx.create(
+                ALICE,
+                json!({"message":"m", "interval_ms":900_000, "label":label}),
+            )
+            .await,
+        );
+    }
+    for action in ["update", "trigger", "history"] {
+        for selector in [
+            json!({"id":"water"}),
+            json!({"job_id": ids[0]}),
+            json!({"label": ids[0]}),
+        ] {
+            let mut params = selector;
+            params["action"] = json!(action);
+            if action == "update" {
+                params["enabled"] = json!(true);
+            }
+            let out = fx.ok(ALICE, params.clone()).await;
+            assert_eq!(out["id"], ids[0].as_str(), "{params}: {out}");
+        }
+        let mut params = json!({"action": action, "id":"standup"});
+        if action == "update" {
+            params["enabled"] = json!(false);
+        }
+        let error = fx.err(ALICE, params).await;
+        assert!(
+            error.contains("2 jobs") && error.contains(&ids[1]) && error.contains(&ids[2]),
+            "{error}"
+        );
+    }
+
+    let error = fx
+        .err(ALICE, json!({"action":"trigger", "id":"nope"}))
+        .await;
+    assert!(
+        error.contains(&format!("{} (water)", ids[0])) && !error.contains(ALICE),
+        "{error}"
+    );
+    let visitor = ActingFor {
+        actor: "user:hub:ana".into(),
+        trust: Trust::Untrusted,
+        compartment: Compartment::Conversation {
+            channel: "dm_ana".into(),
+        },
+        ..ActingFor::runtime()
+    };
+    for name in ["water", "nope"] {
+        for action in ["trigger", "history"] {
+            let error = fx
+                .call_as(ALICE, json!({"action":action, "id":name}), visitor.clone())
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("you have no jobs"), "{name}: {error}");
+        }
+    }
+}
+
+/// `list` says how a job's last run went and why a job stopped, and gives
+/// times in the job's zone; `update` returns what it changed.
+#[tokio::test]
+async fn list_and_update_show_a_jobs_state() {
+    let fx = Fixture::new();
+    let id = fx
+        .create(
+            ALICE,
+            json!({"message":"m", "cron":"0 9 * * *", "timezone":"Asia/Tokyo"}),
+        )
+        .await;
+    let idle = fx
+        .create(ALICE, json!({"message":"m", "idle_ms":3_600_000}))
+        .await;
+    let listed = |all: Value, id: &str| {
+        let jobs = all["jobs"].as_array().unwrap().clone();
+        jobs.into_iter().find(|job| job["id"] == id).unwrap()
+    };
+    let all = fx.ok(ALICE, json!({"action":"list"})).await;
+    let job = listed(all.clone(), &id);
+    let next = job["next_run_at"].as_str().unwrap();
+    assert!(next.ends_with("T09:00:00+09:00"), "{job}");
+    assert!(job.get("last_status").is_none(), "{job}");
+    assert_eq!(listed(all, &idle)["next_run_at"], Value::Null);
+
+    let scheduler = fx.runtime.scheduler(&PrincipalId(ALICE.into()));
+    for _ in 0..3 {
+        scheduler
+            .update_job_after_run(&id, "error", chrono::Utc::now())
+            .unwrap();
+    }
+    scheduler.set_job_enabled(&id, false).unwrap();
+    let job = listed(fx.ok(ALICE, json!({"action":"list"})).await, &id);
+    assert_eq!(job["status"], "disabled after 3 failed runs in a row");
+    assert_eq!(job["last_status"], "error");
+    assert_eq!(job["consecutive_failures"], 3);
+    assert!(job["last_run_at"].is_string(), "{job}");
+
+    let updated = fx
+        .ok(
+            ALICE,
+            json!({"action":"update", "id": id, "cron":"0 8 * * 1"}),
+        )
+        .await;
+    assert_eq!(
+        updated["schedule"],
+        json!({"cron":"0 8 * * 1", "timezone":"Asia/Tokyo"})
+    );
+    let next = updated["next_run_at"].as_str().unwrap();
+    assert!(next.ends_with("T08:00:00+09:00"), "{updated}");
+    assert!(updated.get("enabled").is_none(), "{updated}");
+    let paused = fx
+        .ok(ALICE, json!({"action":"update", "id": id, "enabled":false}))
+        .await;
+    assert_eq!(paused, json!({"updated":true, "id": id, "enabled":false}));
 }
 
 /// The runtime's own jobs stop only when the owner asks in person:
@@ -416,6 +666,7 @@ async fn only_the_owner_in_person_deletes_or_pauses_a_seeded_job() {
         .await;
     let mut seeded = fx.job(ALICE, &id);
     seeded.id = "keepalive".into();
+    seeded.name = "heartbeat".into();
     fx.runtime
         .scheduler(&PrincipalId(ALICE.into()))
         .add_job(&seeded)
@@ -434,7 +685,11 @@ async fn only_the_owner_in_person_deletes_or_pauses_a_seeded_job() {
 
     for params in [
         json!({"action":"delete", "id":"keepalive"}),
+        json!({"action":"delete", "job_id":"keepalive"}),
+        json!({"action":"delete", "label":"heartbeat"}),
+        json!({"action":"delete", "id":"heartbeat"}),
         json!({"action":"update", "id":"keepalive", "enabled":false}),
+        json!({"action":"update", "job_id":"heartbeat", "enabled":false}),
     ] {
         let error = fx
             .call_as(ALICE, params.clone(), scheduled.clone())
@@ -554,6 +809,28 @@ async fn message_jobs_carry_their_own_model() {
     fx.ok(ALICE, json!({"action":"update", "id": id, "model":""}))
         .await;
     assert_eq!(model_of(fx.job(ALICE, &id)), None, "empty clears");
+
+    // Neither asks for anything a message job does not do.
+    fx.create(
+        ALICE,
+        json!({"message":"m", "delay":"5m", "params":{}, "wake_on_completion":false}),
+    )
+    .await;
+    fx.ok(
+        ALICE,
+        json!({"action":"update", "id": id, "wake_on_completion":false}),
+    )
+    .await;
+    let error = fx
+        .err(
+            ALICE,
+            json!({"action":"update", "id": id, "wake_on_completion":true}),
+        )
+        .await;
+    assert!(
+        error.contains("`wake_on_completion` applies to tool jobs only"),
+        "{error}"
+    );
 
     let error = fx
         .err(

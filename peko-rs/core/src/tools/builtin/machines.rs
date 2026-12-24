@@ -24,6 +24,16 @@ impl MachinesTool {
     }
 }
 
+/// The computer a `use` names; empty for `list`.
+fn machine(params: &Value) -> anyhow::Result<&str> {
+    let machine = params["machine"].as_str().unwrap_or_default();
+    anyhow::ensure!(
+        params["action"] != "use" || !machine.trim().is_empty(),
+        "`use` needs `machine`: a name or `id` from `list`, or `here`"
+    );
+    Ok(machine)
+}
+
 #[async_trait]
 impl Tool for MachinesTool {
     fn name(&self) -> &'static str {
@@ -31,17 +41,12 @@ impl Tool for MachinesTool {
     }
 
     fn description(&self) -> String {
-        r#"Use your owner's other computers. You live on this one (`here`); another computer your owner lends you tools on can run your file tools, `Bash` and `Computer` for you, while your memory and workspace stay here.
+        r#"Run your file tools, `Bash` and `Computer` on another of your owner's computers that lends them to you. You live on this one (`here`); your memory and workspace stay here.
 
-- `list`: this computer and your owner's others: each one's name, system, status (`here`, `online`, `offline`, `lends nothing to you`, `not heard from`), the folders and tools it lends you, and which one this turn uses now.
-- `use` with `machine`: this turn's `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash` and `Computer` calls run on that computer until the turn ends or you `use` another. Every other tool still runs here. `use` with `here` comes back. Switch as often as the work needs: to read your own notes while working on another computer, `use here`, read them, then `use` it again.
+- `list`: your owner's computers, each with `status` (`here`, `online`, `offline`, `lends nothing to you`, `not heard from`), the `tools` and folders (`roots`) it lends you, the tools whose calls wait for your owner's yes at that computer (`ask`, up to ten minutes), and whether this turn uses it (`current`).
+- `use` with `machine`: until the turn ends or the next `use`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash` and `Computer` run there; every other tool still runs here. `use` with `here` comes back.
 
-On another computer, paths are its own: relative ones start in the first folder it lends you, and only the folders it lends are reached. A tool it does not lend fails there; nothing falls back to this computer. Each result from another computer starts with `[on <name>]`.
-
-Your owner lends tools on a computer from that computer (`peko computer lend`, or Peko Chat's Settings).
-
-## Result
-`list`: `{machines: [{machine, id, system, status, tools, roots, ask, current}]}`. `use`: the machine now in use, or why not (`unknown`, `not_lent`, `offline`)."#
+There, relative paths start in the first lent folder, only lent folders are reached, and `Bash` takes no `run_in_background` or `secrets`. A tool it does not lend fails; nothing falls back to this computer. Each result starts with `[on <name>]`. Your owner lends tools from that computer (`peko computer lend`, or Peko Chat's Settings)."#
             .to_string()
     }
 
@@ -56,7 +61,7 @@ Your owner lends tools on a computer from that computer (`peko computer lend`, o
                 },
                 "machine": {
                     "type": "string",
-                    "description": "use: a computer's name from `list`, or `here`."
+                    "description": "use: a computer's name or `id` from `list`, or `here`."
                 }
             },
             "required": ["action"]
@@ -66,6 +71,14 @@ Your owner lends tools on a computer from that computer (`peko computer lend`, o
     fn parallelizable(&self) -> bool {
         // A call after `use` in the same batch must see the new computer.
         false
+    }
+
+    async fn resolve_call(
+        &self,
+        params: &Value,
+        _ctx: &ToolContext,
+    ) -> anyhow::Result<Option<Value>> {
+        machine(params).map(|_| None)
     }
 
     async fn execute(&self, _params: Value) -> anyhow::Result<Value> {
@@ -102,13 +115,7 @@ Your owner lends tools on a computer from that computer (`peko computer lend`, o
         {
             "list" => Ok(json!({ "machines": lending.list(&peko, run).await })),
             "use" => {
-                let machine = params
-                    .get("machine")
-                    .and_then(Value::as_str)
-                    .filter(|m| !m.trim().is_empty())
-                    .ok_or_else(|| {
-                        anyhow::anyhow!("`use` needs `machine`: a name from `list`, or `here`")
-                    })?;
+                let machine = machine(&params)?;
                 let session = ctx.session_id.as_deref().unwrap_or_default();
                 match lending.use_machine(&peko, run, session, machine).await {
                     Ok(row) => Ok(json!({ "using": row })),

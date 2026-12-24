@@ -362,6 +362,90 @@ async fn resource_prompt_access_and_repeated_cursor_failures() {
     fixture.runtime.shutdown().await;
 }
 
+/// One broken server does not hide the others: every one is refreshed,
+/// and the answer says which failed. Naming a server narrows `status`, and
+/// an error of a named server says whose it is.
+#[cfg(unix)]
+#[tokio::test]
+async fn refreshing_all_servers_reports_each_ones_failure() {
+    let vault_dir = tempfile::tempdir().unwrap();
+    let vault = Arc::new(crate::common::vault::Vault::for_test(
+        vault_dir.path(),
+        "refresh-passphrase",
+    ));
+    let fixture = Fixture::new("owner", vault, "A");
+    let mcp = fixture.root.parent().unwrap();
+    // Sorted before `shared`, so it is tried first.
+    std::fs::create_dir(mcp.join("broken")).unwrap();
+    std::fs::write(
+        mcp.join("broken/server.json"),
+        json!({"schema_version":1,"transport":{"type":"stdio","command":"/no/such/program"}})
+            .to_string(),
+    )
+    .unwrap();
+    std::fs::create_dir(mcp.join("typo")).unwrap();
+    std::fs::write(mcp.join("typo/server.json"), "{}").unwrap();
+    let context = fixture.context("session");
+    let ask = |action: &'static str, server: Option<&'static str>| {
+        let (runtime, context) = (fixture.runtime.clone(), &context);
+        async move { runtime.operate(action, server, &json!({}), context).await }
+    };
+
+    for attempt in ["first", "again, inside its retry wait"] {
+        let status = ask("refresh", None).await.unwrap();
+        let rows = status["servers"].as_array().unwrap();
+        let row = |id: &str| rows.iter().find(|row| row["server"] == id).unwrap();
+        assert_eq!(row("shared")["state"], "ready", "{attempt}: {status}");
+        assert_eq!(row("shared")["tools"], 1);
+        assert!(row("shared")["error"].is_null(), "{status}");
+        assert_eq!(row("broken")["state"], "failed", "{status}");
+        assert!(row("broken")["error"].is_string(), "{status}");
+        assert_eq!(row("typo")["state"], "invalid_config", "{status}");
+    }
+
+    let one = ask("status", Some("shared")).await.unwrap();
+    assert_eq!(one["servers"].as_array().unwrap().len(), 1, "{one}");
+    assert_eq!(one["servers"][0]["server"], "shared");
+    let error = ask("refresh", Some("broken")).await.unwrap_err();
+    assert!(
+        error.to_string().starts_with("MCP server 'broken': "),
+        "{error}"
+    );
+    for action in ["status", "reconnect"] {
+        let error = ask(action, Some("nope")).await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "MCP server 'nope': there is no such server; the servers are broken, shared"
+        );
+    }
+    let error = ask("reconnect", Some("typo"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with("MCP server 'typo': its configuration is invalid: "),
+        "{error}"
+    );
+    fixture.runtime.shutdown().await;
+}
+
+/// The manual's `server.json` examples are configurations this engine takes.
+#[test]
+fn the_manuals_examples_are_valid_configurations() {
+    let page = include_str!("../../../resources/skills/peko/pages/changing-yourself.md");
+    let examples: Vec<_> = page
+        .split("```json\n")
+        .skip(1)
+        .map(|rest| rest.split("```").next().unwrap())
+        .collect();
+    assert_eq!(examples.len(), 2);
+    for example in examples {
+        let value = serde_json::from_str(example).unwrap();
+        let path = std::path::Path::new("/w/mcp/notes/server.json");
+        config::Definition::parse(value, path, "notes").expect(example);
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn sdk_sampling_uses_the_explicit_owner_model_and_meter() {

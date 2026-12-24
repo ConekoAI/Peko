@@ -6,8 +6,8 @@
 //! reader so "why did my reminder not fire / fail" is answerable without
 //! shelling out to the schedule file.
 
-use crate::tools::delete::{resolve_id_by_label, verify_id_belongs_to_principal};
-use crate::tools::RuntimeBinding;
+use crate::tools::delete::resolve_job;
+use crate::tools::{RuntimeBinding, ID_TEXT, LABEL_TEXT};
 use async_trait::async_trait;
 use peko_tools_core::exec::ToolContext;
 use peko_tools_core::traits::Tool;
@@ -47,21 +47,15 @@ impl Tool for CronHistoryAction {
     }
 
     fn description(&self) -> String {
-        r"A job's runs, newest first: status, start and finish times, output, and error. Use it to see why a job failed. A one-shot job deletes itself after firing: read its history by the `job_id` create returned.".to_string()
+        r"A job's runs, newest first: status, start and finish times, output, and error. A one-shot job deletes itself after firing: read its runs by the `id` create returned.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
         json!({
             "type": "object",
             "properties": {
-                "id": {
-                    "type": "string",
-                    "description": "Job id"
-                },
-                "label": {
-                    "type": "string",
-                    "description": "Job label (instead of id)"
-                },
+                "id": {"type": "string", "description": ID_TEXT},
+                "label": {"type": "string", "description": LABEL_TEXT},
                 "limit": {
                     "type": "integer",
                     "description": "Runs to return (default 10, at most 50)"
@@ -100,33 +94,36 @@ impl Tool for CronHistoryAction {
         let args: CronHistoryArgs = serde_json::from_value(params.clone())
             .map_err(|e| anyhow::anyhow!("Invalid Cron action history arguments: {e}"))?;
 
-        let job_id = if let Some(id) = args.id.filter(|s| !s.is_empty()) {
-            // Fired one-shot jobs delete themselves but keep their runs, so
-            // ownership is checked against history, not the live job list.
-            let owner = peko_subject::PrincipalId(principal_id.clone());
-            if !runtime.owns_job_history(&owner, &id).await? {
-                anyhow::bail!("Job '{id}' not found for peko '{principal_id}'");
+        // Fired one-shot jobs delete themselves but keep their runs, so an
+        // id is looked up in the history too, not only among live jobs.
+        // ADR-078: a non-owner run reads only its own conversation's live
+        // jobs; a deleted job's history belongs to the owner.
+        let owner = peko_subject::PrincipalId(principal_id.clone());
+        let stamp = ctx.acting_for();
+        let job_id = match args.id.as_deref() {
+            Some(id)
+                if !id.is_empty()
+                    && stamp.is_owner()
+                    && runtime.owns_job_history(&owner, id).await? =>
+            {
+                id.to_string()
             }
-            // ADR-078: a non-owner run reads only its own conversation's
-            // live jobs; a deleted job's history belongs to the owner.
-            let stamp = ctx.acting_for();
-            if !stamp.is_owner() {
-                verify_id_belongs_to_principal(&*runtime, &id, &principal_id, &stamp).await?;
+            id => {
+                resolve_job(
+                    runtime.list_jobs().await?,
+                    id,
+                    args.label.as_deref(),
+                    &principal_id,
+                    &stamp,
+                )?
+                .id
             }
-            id
-        } else if let Some(label) = args.label {
-            resolve_id_by_label(&*runtime, &label, &principal_id, &ctx.acting_for()).await?
-        } else {
-            return Err(anyhow::anyhow!(
-                "Either id or label is required for Cron action history"
-            ));
         };
 
         let limit = args.limit.unwrap_or(10).clamp(1, 50);
-        let owner = peko_subject::PrincipalId(principal_id);
         let runs = runtime.run_history(&owner, &job_id, limit).await?;
         Ok(json!({
-            "job_id": job_id,
+            "id": job_id,
             "count": runs.len(),
             "runs": runs,
         }))

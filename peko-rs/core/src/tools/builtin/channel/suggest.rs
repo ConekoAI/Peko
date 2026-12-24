@@ -52,6 +52,11 @@ impl SuggestTool {
              this run reports back to the one that started it — include the choices in \
              your result instead"
         );
+        anyhow::ensure!(
+            !ctx.final_text_unposted,
+            "Suggest: this turn's final message is not posted in the group, so it cannot \
+             carry suggested replies; put them on a post, in ChannelSend's `options`"
+        );
         Ok(())
     }
 }
@@ -89,10 +94,7 @@ impl Tool for SuggestTool {
 
 A tapped reply grants no permission: the runtime asks the owner itself, and a tapped "Approve" decides nothing.
 
-{MIN_OPTIONS}–{MAX_OPTIONS} replies, one line each, up to {MAX_OPTION_CHARS} characters, no duplicates. Only in a conversation (not in cron, internal work, or a delegated task).
-
-## Result
-`{{success, channel, replies}}`."#
+{MIN_OPTIONS}–{MAX_OPTIONS} replies, one line each, up to {MAX_OPTION_CHARS} characters, no duplicates. Only in a conversation (not in cron, internal work, a delegated task, or a turn whose final message is not posted)."#
         )
     }
 
@@ -269,7 +271,7 @@ mod tests {
         for (params, expected) in [
             // The dispatcher's schema check answers these first.
             (json!({}), "'replies'"),
-            (json!({ "replies": "Yes" }), "replies"),
+            (json!({ "replies": "Yes" }), "2 to 4 options"),
             (json!({ "replies": ["only"] }), "2 to 4 options"),
             (json!({ "replies": ["same", "same"] }), "twice"),
         ] {

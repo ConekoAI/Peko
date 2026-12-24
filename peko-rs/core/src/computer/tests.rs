@@ -309,7 +309,8 @@ fn the_owners_hand_pauses_the_run_and_continue_lifts_it() {
     assert_eq!(pause.session_id.as_deref(), Some("s-r1"));
     let r = refused(act(&desk, &me, click(s.frame.id, 500.0, 300.0, 1)));
     assert_eq!(r, Refusal::Paused);
-    assert!(r.message().contains("End your turn"));
+    assert!(r.message().contains("You are told when you may continue"));
+    assert!(r.message().contains("by `ref` still work"));
     // Looking still works while paused.
     shot(&desk, &me, ShotRequest::default());
     // Every run is held while the owner has the computer.
@@ -785,7 +786,10 @@ fn form(fake: &FakePlatform) {
 
 fn read(desk: &ComputerDesk, who: &Caller, window: u64) -> Reading {
     match desk.read(who, window).unwrap() {
-        Outcome::Done(r) => r,
+        Outcome::Done(r) => {
+            desk.saw(who, &r, &controls::Given::UpTo(usize::MAX));
+            r
+        }
         Outcome::Refused(r) => panic!("read refused: {r:?}"),
     }
 }
@@ -885,16 +889,33 @@ fn an_action_returns_only_what_changed_since_the_run_last_saw_the_window() {
     let name = number(&r.text, "Name");
     let a = done(control(&desk, &me, 2, name, typing("Ada")));
     let reading = a.reading.unwrap();
-    let changed = reading.changed.expect("a small change is said alone");
+    let changed = reading
+        .changed
+        .clone()
+        .expect("a small change is said alone");
     assert_eq!(changed, format!("~ [{name}] field \"Name\" = \"Ada\""));
     assert!(
         reading.text.contains("\"Paid\""),
         "the whole window is still kept"
     );
+    desk.saw(&me, &reading, &controls::Given::UpTo(usize::MAX));
 
     // The same action again changes nothing.
     let a = done(control(&desk, &me, 2, name, typing("Ada")));
     assert_eq!(a.reading.unwrap().changed.as_deref(), Some(""));
+
+    // A look at part of the window leaves out what else changed, so that is
+    // still told later.
+    let grace = done(control(&desk, &me, 2, name, typing("Grace")));
+    desk.saw(
+        &me,
+        &grace.reading.unwrap(),
+        &controls::Given::Parts(vec![]),
+    );
+    let a = done(control(&desk, &me, 2, name, typing("Grace")));
+    let changed = a.reading.unwrap().changed.unwrap();
+    assert_eq!(changed, format!("~ [{name}] field \"Name\" = \"Grace\""));
+    done(control(&desk, &me, 2, name, typing("Ada")));
 
     // A batch says what changed since before its first step: both steps.
     let save = number(&r.text, "Save");
@@ -921,6 +942,15 @@ fn an_action_returns_only_what_changed_since_the_run_last_saw_the_window() {
     let other = caller("r2");
     let r2 = read(&desk, &other, 2);
     assert_eq!(r2.changed, None);
+
+    // Calls that name no run may each be another caller's.
+    let (fake, desk) = self::desk();
+    form(&fake);
+    let nobody = caller("");
+    let r = read(&desk, &nobody, 2);
+    let name = number(&r.text, "Name");
+    let a = done(control(&desk, &nobody, 2, name, typing("Bo")));
+    assert_eq!(a.reading.unwrap().changed, None);
 }
 
 #[test]

@@ -12,6 +12,7 @@
 //! - `$name` — declared in the SKILL.md frontmatter `arguments:` list;
 //!   names map to positions in order. A `$name` whose name is not in the
 //!   list is left unsubstituted (Claude-compatible behavior).
+//! - A body where no placeholder took a value ends with `ARGUMENTS: <args>`.
 //!
 //! Escape: `\$` is left literal (so `\$issue` in the body renders as
 //! `$issue` rather than substituting).
@@ -73,13 +74,11 @@ impl Tool for SkillTool {
     }
 
     fn description(&self) -> String {
-        r#"Run a skill: returns `{name, dir, body}`, its SKILL.md body with dynamic context resolved and arguments substituted. `name` is the skill's directory name; `args` are positional strings. Files the body mentions are relative to `dir` (null for a skill that ships with the runtime); its commands run in the workspace. An unknown name lists the available skills; an unreadable or invalid skill file is an error.
+        r"Run a skill: returns `{name, dir, body}`, its instructions with your `args` filled in. Files the body mentions are relative to `dir` (null for a skill that ships with the runtime); its commands run in the workspace.
 
-A skill may have pages: the body then ends with the pages for you, and `pages` lists them. `page` returns `{name, page, body}`, that page's text (plain, no arguments). A page for your owner's runs read from another run returns a short answer instead.
+A skill may have pages: the body then ends with the pages for you, and `pages` lists them. With `page` you get that page's text instead, `{name, page, body}`. A page for your owner's runs read from another run returns a short answer.
 
-Asked to learn a skill, or to do something the same way every time: write `skills/<name>/SKILL.md` in your workspace (frontmatter `name` and `description`, which says when to use it, then the instructions). A memory note is not a skill.
-
-Writing a SKILL.md: `$ARGUMENTS` is all args joined by spaces; `$0`, `$1`, … are positional; `$name` maps by position to the frontmatter `arguments:` list (undeclared names stay as written; `\$` keeps a placeholder literal). `!` plus a backticked command, at a line start or after whitespace, or a fenced block opened with ```!, is replaced by the command's stdout in one pass; a failure appends `stderr: …`, and a command times out after 5000 ms. Frontmatter `allowed-tools: ["git *", …]` limits commands by globs anchored to the whole command (empty: all); `shell: bash` is the only shell."#
+Asked to learn a skill, or to do something the same way every time: write `skills/<name>/SKILL.md` in your workspace (frontmatter `name` and `description`, which says when to use it, then the instructions). A memory note is not a skill. Bodies that take arguments or run commands: Skill `peko`, page `changing-yourself`."
             .to_string()
     }
 
@@ -89,16 +88,16 @@ Writing a SKILL.md: `$ARGUMENTS` is all args joined by spaces; `$0`, `$1`, … a
             "properties": {
                 "name": {
                     "type": "string",
-                    "description": "Skill name (must match a discovered SKILL.md directory name)"
+                    "description": "The skill's name, from your skill list."
                 },
                 "args": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "Positional arguments. Maps to $0..$N and $ARGUMENTS in the body."
+                    "description": "Arguments for the skill, in order."
                 },
                 "page": {
                     "type": "string",
-                    "description": "One of the skill's pages, by name (the skill's body lists them)"
+                    "description": "One of the skill's pages, by name."
                 }
             },
             "required": ["name"]
@@ -191,7 +190,10 @@ Writing a SKILL.md: `$ARGUMENTS` is all args joined by spaces; `$0`, `$1`, … a
             } => anyhow::bail!("Skill invocation aborted"),
         };
 
-        let mut rendered = substitute_args(&body, &frontmatter.arguments, &args)?;
+        let (mut rendered, used) = substitute_args(&body, &frontmatter.arguments, &args)?;
+        if !used && !args.is_empty() {
+            append_skill_text(&mut rendered, &format!("\n\nARGUMENTS: {}", args.join(" ")))?;
+        }
         let pages = visible_pages(self.runtime.as_ref(), &name, owner);
         if !pages.is_empty() {
             append_skill_text(&mut rendered, &page_list(&name, &pages))?;
@@ -281,8 +283,14 @@ fn read_page(
 /// Substitute placeholders from the source once. Replacement values are
 /// literal, undeclared names and missing positions survive unchanged, and
 /// work is bounded by source length rather than the numeric value of `$N`.
-fn substitute_args(body: &str, named: &[String], args: &[String]) -> anyhow::Result<String> {
+/// Also returns whether any placeholder took a value.
+fn substitute_args(
+    body: &str,
+    named: &[String],
+    args: &[String],
+) -> anyhow::Result<(String, bool)> {
     let mut out = String::with_capacity(body.len().min(MAX_SKILL_BODY_BYTES));
+    let mut used = false;
     let mut cursor = 0;
     while cursor < body.len() {
         let rest = &body[cursor..];
@@ -306,6 +314,7 @@ fn substitute_args(body: &str, named: &[String], args: &[String]) -> anyhow::Res
             if length > 0 {
                 let token = &suffix[..length];
                 if token == "ARGUMENTS" {
+                    used = true;
                     for (i, value) in args.iter().enumerate() {
                         if i > 0 {
                             append_skill_text(&mut out, " ")?;
@@ -319,7 +328,10 @@ fn substitute_args(body: &str, named: &[String], args: &[String]) -> anyhow::Res
                         named.iter().position(|name| name == token)
                     };
                     match index.and_then(|i| args.get(i)) {
-                        Some(value) => append_skill_text(&mut out, value)?,
+                        Some(value) => {
+                            used = true;
+                            append_skill_text(&mut out, value)?;
+                        }
                         None => append_skill_text(&mut out, &rest[..=length])?,
                     }
                 }
@@ -331,7 +343,7 @@ fn substitute_args(body: &str, named: &[String], args: &[String]) -> anyhow::Res
         append_skill_text(&mut out, &rest[..ch.len_utf8()])?;
         cursor += ch.len_utf8();
     }
-    Ok(out)
+    Ok((out, used))
 }
 
 #[cfg(test)]
@@ -340,7 +352,7 @@ mod tests {
     use std::sync::Arc;
 
     fn render_args(body: &str, named: &[String], args: &[String]) -> String {
-        super::substitute_args(body, named, args).unwrap()
+        super::substitute_args(body, named, args).unwrap().0
     }
 
     #[test]
@@ -447,6 +459,52 @@ mod tests {
             &["42".into(), "main".into()],
         );
         assert_eq!(rendered, "Open 42 on main.");
+    }
+
+    /// Arguments a body has no place for are added at its end, before its
+    /// page list.
+    #[tokio::test]
+    async fn arguments_without_a_placeholder_end_the_body() {
+        let ws = tempfile::tempdir().unwrap();
+        for (name, text) in [
+            ("plain", "Do the thing. Costs \\$5, see $HOME."),
+            ("placed", "Issue $0."),
+        ] {
+            let dir = ws.path().join(name);
+            std::fs::create_dir_all(dir.join("pages")).unwrap();
+            std::fs::write(
+                dir.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: d\n---\n{text}"),
+            )
+            .unwrap();
+            std::fs::write(
+                dir.join("pages/more.md"),
+                "---\ndescription: More\n---\nMore.\n",
+            )
+            .unwrap();
+        }
+        let tool = tool_with_workspace(ws.path());
+        let run = |params| {
+            let tool = &tool;
+            async move {
+                let out = tool.execute(params).await.unwrap();
+                let body = out["body"].as_str().unwrap();
+                body.split("\n\n## Pages").next().unwrap().to_string()
+            }
+        };
+        let args = json!(["issue 42", "main"]);
+        assert_eq!(
+            run(json!({"name": "plain", "args": args})).await,
+            "Do the thing. Costs $5, see $HOME.\n\nARGUMENTS: issue 42 main"
+        );
+        assert_eq!(
+            run(json!({"name": "plain"})).await,
+            "Do the thing. Costs $5, see $HOME."
+        );
+        assert_eq!(
+            run(json!({"name": "placed", "args": args})).await,
+            "Issue issue 42."
+        );
     }
 
     #[test]
@@ -598,6 +656,7 @@ mod tests {
                 "mods",
                 "operating-peko",
                 "owners-conversations",
+                "pages-in-chat",
                 "publishing",
                 "schedules",
                 "seeds",
@@ -615,7 +674,13 @@ mod tests {
             .unwrap();
         assert_eq!(
             visitor["pages"],
-            json!(["groups", "how-you-work", "schedules", "standing"])
+            json!([
+                "groups",
+                "how-you-work",
+                "pages-in-chat",
+                "schedules",
+                "standing"
+            ])
         );
         let body = visitor["body"].as_str().unwrap();
         for page in [
@@ -687,7 +752,7 @@ mod tests {
             .to_string();
         assert_eq!(
             err,
-            "skill 'peko' has no page '../SKILL' — its pages: groups, how-you-work, schedules, standing"
+            "skill 'peko' has no page '../SKILL' — its pages: groups, how-you-work, pages-in-chat, schedules, standing"
         );
         let err = tool
             .execute(json!({"name": "triage", "page": "x"}))
@@ -728,6 +793,7 @@ mod tests {
                 "groups",
                 "house-rules",
                 "how-you-work",
+                "pages-in-chat",
                 "schedules",
                 "standing"
             ])
@@ -892,8 +958,8 @@ mod tests {
             )
             .await
             .unwrap();
-        // $issue is undeclared → left literal.
-        assert_eq!(result["body"], "Issue $issue");
+        // $issue is undeclared → left literal, and the argument is added.
+        assert_eq!(result["body"], "Issue $issue\n\nARGUMENTS: 42");
     }
 
     #[tokio::test]

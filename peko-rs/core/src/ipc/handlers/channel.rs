@@ -6543,11 +6543,17 @@ mod wake_tests {
             conversation: None,
             changes,
             summary: "summary".into(),
-            risks: vec!["Anyone who can talk to lead can now run commands.".into()],
+            risks: vec![
+                "In group:fixers, each turn gets the standing of whoever started it, so \
+                         whatever any member writes there can reach a turn with that standing."
+                    .into(),
+            ],
             why: "it carries a risk".into(),
             text: None,
             words: None,
         };
+        let rules = "version = 2\n[visitors.cells]\n\"read:public/pay.md\" = \"deny\"\n";
+        std::fs::write(fx.alice.workspace_path.join("ACCESS.toml"), rules).unwrap();
         let held = access_edit::hold(
             &path,
             card(
@@ -6567,6 +6573,19 @@ mod wake_tests {
                 vec![Change::Cell {
                     column: Target::Actor("user:hub:ana".into()),
                     resource: "Fetch".into(),
+                    cell: Some(crate::security::matrix::Cell::Allow),
+                    until: None,
+                }],
+            ),
+        )
+        .unwrap();
+        let folder = access_edit::hold(
+            &path,
+            card(
+                PendingKind::Request,
+                vec![Change::Cell {
+                    column: Target::Actor("user:hub:ana".into()),
+                    resource: "read:public".into(),
                     cell: Some(crate::security::matrix::Cell::Allow),
                     until: None,
                 }],
@@ -6605,6 +6624,39 @@ mod wake_tests {
         assert!(access
             .rule_for("user:hub:ana", &|a: &str, b: &str| a == b)
             .allows_tool("Fetch"));
+        // A folder asked for is given without what nobody gets in it.
+        policy_gate::decide_request(
+            &fx.manager,
+            &fx.alice,
+            &folder,
+            Decision::Approve { always: true },
+        )
+        .await
+        .unwrap();
+        let ana = |access: &crate::security::access::Access| {
+            let cells = &access.matrix.actors[0].1.cells;
+            ["read:public", "read:public/pay.md"].map(|row| cells.get(row).map(|r| r.cell))
+        };
+        use crate::security::matrix::Cell;
+        let access = crate::security::access::Access::load(&fx.alice.workspace_path);
+        assert_eq!(ana(&access), [Some(Cell::Allow), Some(Cell::Deny)]);
+
+        // Taking that back, once confirmed.
+        let log = access_edit::local_file(&fx.alice.memory.sessions_dir(), access_edit::LOG_FILE);
+        let last = access_edit::undoable(&fx.alice.workspace_path, &log, None).unwrap();
+        let mut undo = card(PendingKind::Undo, Vec::new());
+        undo.text = Some(last.id);
+        let undo = access_edit::hold(&path, undo).unwrap();
+        policy_gate::decide_request(
+            &fx.manager,
+            &fx.alice,
+            &undo,
+            Decision::Approve { always: false },
+        )
+        .await
+        .unwrap();
+        let access = crate::security::access::Access::load(&fx.alice.workspace_path);
+        assert_eq!(ana(&access), [None, None]);
         assert!(access_edit::pending(&path).is_empty());
     }
 

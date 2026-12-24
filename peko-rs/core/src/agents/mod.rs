@@ -28,6 +28,7 @@ pub mod subagent_executor;
 pub mod subagent_recovery;
 pub mod subagent_runtime_impl;
 pub mod subagent_types;
+pub mod unposted_turns;
 
 // Re-export typed spawn error
 pub use subagent_error::SpawnError;

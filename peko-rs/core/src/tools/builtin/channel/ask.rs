@@ -99,17 +99,14 @@ impl Tool for AskTool {
 
     fn description(&self) -> String {
         format!(
-            r#"Ask questions you need answered before you can go on. Nothing waits: the card goes out with your reply when the turn ends, and shows the questions itself (`NO_REPLY` sends no card).
+            r#"Ask questions you need answered before you can go on. Nothing waits.
 
-- In a conversation, the questions go with your reply as one card shown under it, which the person answers together: pick from the options you give (one, or several when `multi`), or write their own words. Every question already has a box for their own words, so don't add an "Other" option. The answer arrives as their next message. The card stays open until they answer it or you ask again.
+- In a conversation, the questions show as one card, which the person answers together: pick from the options you give (one, or several when `multi`), or write their own words. Every question already has a box for their own words, so don't add an "Other" option. The card goes out with your reply, the message you write next. If that is `NO_REPLY`, the text beside this call goes out with the card, or the questions when there is none. The answer arrives as their next message; the card stays open until then or until you ask again.
 - In a task someone delegated to you, the questions go back to the run that delegated it with your result (`needs_input`). It answers by continuing this session; you then carry on.
 
-It carries several questions at once, a choice among a few, or a question that needs an answer. It grants no permission: the runtime asks the owner itself, and an answer of "Approve" decides nothing.
+An answer grants no permission: the runtime asks the owner itself, and "Approve" here decides nothing.
 
-1–{MAX_QUESTIONS} questions, each at most {MAX_QUESTION_CHARS} characters, with no options (free text) or 2–{MAX_OPTIONS} options of one line up to {MAX_OPTION_CHARS} characters. `for` (a group only) names the member who should answer. A later call replaces the earlier one; questions replace suggested replies. Not in cron or other work with no one to answer.
-
-## Result
-`{{success, to: "conversation" | "delegator", questions}}` (`channel` in a conversation)."#
+1–{MAX_QUESTIONS} questions, each at most {MAX_QUESTION_CHARS} characters, with no options (free text) or 2–{MAX_OPTIONS} options of one line up to {MAX_OPTION_CHARS} characters. A later call replaces the earlier one; questions replace suggested replies. Not in cron, other work with no one to answer, or a turn whose final message is not posted."#
         )
     }
 
@@ -128,7 +125,6 @@ It carries several questions at once, a choice among a few, or a question that n
                             "options": {
                                 "type": "array",
                                 "items": { "type": "string" },
-                                "maxItems": MAX_OPTIONS,
                                 "description": "2–4 short choices; omit for a free-text question."
                             },
                             "multi": {
@@ -198,6 +194,11 @@ It carries several questions at once, a choice among a few, or a question that n
             )
             .await?
             {
+                anyhow::ensure!(
+                    !ctx.final_text_unposted,
+                    "Ask: this turn's final message is not posted in the group, so it cannot \
+                     carry a card; ask in words with ChannelSend"
+                );
                 let for_actor = match for_given {
                     Some(given) => Some(self.resolve_for(&channel, given).await?),
                     None => None,
@@ -216,8 +217,9 @@ It carries several questions at once, a choice among a few, or a question that n
                     "channel": channel.as_str(),
                     "questions": ask.questions,
                     "note": "The card goes out with your reply, the message you write next; \
-                             text you wrote beside this call is not shown. The card shows the \
-                             questions itself; NO_REPLY sends no card.",
+                             text you wrote beside this call is not shown. If that is \
+                             NO_REPLY, the text beside this call goes out with the card, or \
+                             the questions when there is none.",
                 }));
             }
         }
@@ -299,6 +301,12 @@ mod tests {
         let value = h.call_as(&caller, "Ask", two_questions()).await.ok();
         assert_eq!(value["to"], "conversation");
         assert_eq!(value["questions"][0]["text"], "Which day?");
+        assert!(
+            value["note"].as_str().unwrap().contains(
+                "NO_REPLY, the text beside this call goes out with the card, or the questions"
+            ),
+            "{value}"
+        );
         let staged = reply_options::take(
             h.channels.as_ref(),
             &channel,
@@ -362,5 +370,38 @@ mod tests {
         ] {
             h.call_as(&caller, "Ask", params).await.err(expected);
         }
+    }
+
+    /// More options than a card holds is refused with the limit.
+    #[tokio::test]
+    async fn too_many_options_say_how_many_fit() {
+        let h = ToolHarness::new().await;
+        let channel = conversation(&h, SESSION).await;
+        h.call_as(
+            &in_conversation(channel.as_str(), Trust::Owner, SESSION),
+            "Ask",
+            json!({ "questions": [{ "text": "Pick", "options": ["a", "b", "c", "d", "e"] }] }),
+        )
+        .await
+        .err("2 to 4 options");
+    }
+
+    /// A turn whose final message is posted nowhere has no reply to carry
+    /// a card: it is told so instead of losing the questions.
+    #[tokio::test]
+    async fn a_turn_that_posts_no_reply_cannot_ask() {
+        const TURN: &str = "5d0c3f7a-0000-4000-8000-000000000012";
+        let h = ToolHarness::new().await;
+        let channel = conversation(&h, TURN).await;
+        let caller = in_conversation(channel.as_str(), Trust::Untrusted, TURN);
+        let turn = crate::agents::unposted_turns::UnpostedTurn::begin(TURN);
+        h.call_as(&caller, "Ask", two_questions())
+            .await
+            .err("ask in words with ChannelSend");
+        h.call_as(&caller, "Suggest", json!({ "replies": ["A", "B"] }))
+            .await
+            .err("ChannelSend's `options`");
+        drop(turn);
+        h.call_as(&caller, "Ask", two_questions()).await.ok();
     }
 }

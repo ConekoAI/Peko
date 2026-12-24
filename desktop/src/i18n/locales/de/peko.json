@@ -236,6 +236,8 @@
     "addPerson": "Jemandem eigene Regeln geben…",
     "removePerson": "Regeln für alle verwenden",
     "noOneYet": "Noch hat niemand sonst mit {{name}} gesprochen.",
+    "cleared": "Diesen Personen hast du deinen eigenen Zugriff gegeben: {{people}}. Bitte {{name}}, das zu ändern.",
+    "unshown": "Für diese Personen gelten auch Regeln, die diese Seite nicht zeigt: {{people}}. Frag {{name}} danach.",
     "own": "Jedes Gespräch hat außerdem eigene Notizen, die nur dieses Gespräch erreicht.",
     "saved": "Gespeichert",
     "discard": "Änderungen verwerfen"

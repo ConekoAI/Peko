@@ -11,6 +11,7 @@
 //! same shape. Legacy registry-bound helpers moved out — the helper
 //! is purely runtime-facing now.
 
+use peko_tools_core::ActingFor;
 use serde_json::json;
 
 use crate::tools::builtin::async_control::{CancelResult, SharedAsyncRuntime, TaskView};
@@ -35,8 +36,8 @@ impl AsyncTaskHelper {
     }
 
     /// Look up a task by ID.
-    pub async fn lookup_task(&self, task_id: &str) -> Option<TaskView> {
-        self.runtime.lookup(task_id).await
+    pub async fn lookup_task(&self, task_id: &str, caller: &ActingFor) -> Option<TaskView> {
+        self.runtime.lookup(task_id, caller).await
     }
 
     /// List tasks with optional status/tool filters.
@@ -44,13 +45,14 @@ impl AsyncTaskHelper {
         &self,
         status_filter: Option<&str>,
         tool_filter: Option<&str>,
+        caller: &ActingFor,
     ) -> Vec<TaskView> {
-        self.runtime.list(status_filter, tool_filter).await
+        self.runtime.list(status_filter, tool_filter, caller).await
     }
 
     /// Cancel a task by ID.
-    pub async fn cancel_task(&self, task_id: &str) -> CancelResult {
-        self.runtime.cancel(task_id).await
+    pub async fn cancel_task(&self, task_id: &str, caller: &ActingFor) -> CancelResult {
+        self.runtime.cancel(task_id, caller).await
     }
 
     /// Borrow the underlying runtime handle.
@@ -72,8 +74,6 @@ pub fn build_status_response(task: &TaskView) -> serde_json::Value {
         "tool_name": task.tool_name,
         "status": task.status,
         "is_terminal": task.is_terminal(),
-        "parent_session_key": task.parent_session_key,
-        "metadata_type": task.metadata_type,
         "created_at": task.created_at.to_rfc3339(),
         "label": task.label,
     });
@@ -81,11 +81,11 @@ pub fn build_status_response(task: &TaskView) -> serde_json::Value {
     if let Some(completed_at) = task.completed_at {
         base["completed_at"] = json!(completed_at.to_rfc3339());
     }
-    if let Some(ref result) = task.result {
-        base["result"] = result.clone();
+    if let Some(ref error) = task.error {
+        base["error"] = json!(error);
     }
     if let Some(duration) = task.duration() {
-        base["duration_seconds"] = json!(duration.num_seconds());
+        base["elapsed_seconds"] = json!(duration.num_seconds());
     }
 
     base
@@ -104,7 +104,6 @@ pub fn build_list_response(tasks: Vec<TaskView>) -> serde_json::Value {
                 "tool_name": t.tool_name,
                 "status": t.status,
                 "is_terminal": t.is_terminal(),
-                "metadata_type": t.metadata_type,
                 "created_at": t.created_at.to_rfc3339(),
                 "label": t.label,
             })
@@ -118,6 +117,16 @@ pub fn build_list_response(tasks: Vec<TaskView>) -> serde_json::Value {
     })
 }
 
+/// The error for a task id the calling run has no task under. A task out
+/// of its reach, another peko's or another conversation's, reads the same.
+#[must_use]
+pub fn no_such_task(task_id: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "No background task '{task_id}'. Async `list` shows those you can reach; a finished \
+         one is kept for a while, and none survive an engine restart."
+    )
+}
+
 /// Build a JSON response for a task cancellation.
 ///
 /// `Async action stop` uses a three-way result shape:
@@ -126,15 +135,17 @@ pub fn build_list_response(tasks: Vec<TaskView>) -> serde_json::Value {
 ///   call is *successful* (the task can't be cancelled, but it didn't
 ///   need to be), and `already_terminal: true` tells the LLM it was a
 ///   no-op rather than a real cancellation
-/// - `NotFound` — no task with that id exists in any registry
+/// - `NotFound` — an error: the run reaches no task with that id
 ///
 /// Keeping `success: true` for the already-terminal case is the
 /// Claude-Code `TaskStop` shape and avoids the trap where a model
 /// sees `success: false` and concludes the cancellation failed
 /// when in fact the task was already done.
-#[must_use]
-pub fn build_cancel_response(result: CancelResult, task_id: &str) -> serde_json::Value {
-    match result {
+pub fn build_cancel_response(
+    result: CancelResult,
+    task_id: &str,
+) -> anyhow::Result<serde_json::Value> {
+    Ok(match result {
         CancelResult::Success { previous } => json!({
             "success": true,
             "task_id": task_id,
@@ -149,13 +160,8 @@ pub fn build_cancel_response(result: CancelResult, task_id: &str) -> serde_json:
             "already_terminal": true,
             "message": format!("Task already terminal: {previous}"),
         }),
-        CancelResult::NotFound => json!({
-            "success": false,
-            "task_id": task_id,
-            "already_terminal": false,
-            "message": "Task not found",
-        }),
-    }
+        CancelResult::NotFound => return Err(no_such_task(task_id)),
+    })
 }
 
 /// Build a JSON response for a task output query.
@@ -169,6 +175,12 @@ pub fn build_output_response(task: &TaskView, tail_lines: u64) -> serde_json::Va
     if let Some(ref result) = task.result {
         base["result"] = apply_tail_lines(result, tail_lines);
     }
+    if let Some(ref error) = task.error {
+        base["error"] = json!(error);
+    }
+    if let Some(partial) = task.partial_output.as_deref() {
+        base["partial_output"] = json!(last_lines(partial, tail_lines));
+    }
     if let Some(completed_at) = task.completed_at {
         base["completed_at"] = json!(completed_at.to_rfc3339());
     }
@@ -180,33 +192,31 @@ pub fn build_output_response(task: &TaskView, tail_lines: u64) -> serde_json::Va
 
 /// Apply `tail_lines` filtering to a tool result value.
 ///
-/// Recognizes two shapes: a JSON string (truncate lines directly) and a JSON
-/// object with a string `stdout` field (truncate that field, leave the rest).
-/// Other shapes pass through unchanged.
+/// A string is cut, and so is each string field of an object, whatever the
+/// tool calls it (`stdout`, `content`, `output`). Other shapes pass through
+/// unchanged.
 #[must_use]
 pub fn apply_tail_lines(result: &serde_json::Value, tail_lines: u64) -> serde_json::Value {
     if tail_lines == 0 {
         return result.clone();
     }
-    let last_n = |s: &str| -> String {
-        let mut lines: Vec<&str> = s.lines().collect();
-        if lines.len() > tail_lines as usize {
-            lines = lines.split_off(lines.len() - tail_lines as usize);
-        }
-        lines.join("\n")
-    };
+    let mut result = result.clone();
     if let Some(s) = result.as_str() {
-        return serde_json::Value::String(last_n(s));
+        return json!(last_lines(s, tail_lines));
     }
-    if let Some(obj) = result.as_object() {
-        if let Some(stdout) = obj.get("stdout").and_then(|v| v.as_str()) {
-            let mut new_obj = obj.clone();
-            new_obj.insert(
-                "stdout".to_string(),
-                serde_json::Value::String(last_n(stdout)),
-            );
-            return serde_json::Value::Object(new_obj);
+    for field in result.as_object_mut().into_iter().flatten() {
+        if let (_, serde_json::Value::String(text)) = field {
+            *text = last_lines(text, tail_lines);
         }
     }
-    result.clone()
+    result
+}
+
+/// The last `n` lines of `text`; all of it when `n` is 0.
+fn last_lines(text: &str, n: u64) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    match usize::try_from(n) {
+        Ok(n) if n > 0 && n < lines.len() => lines[lines.len() - n..].join("\n"),
+        _ => text.to_string(),
+    }
 }

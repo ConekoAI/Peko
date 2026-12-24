@@ -534,8 +534,9 @@ pub async fn provide(
     let note = match &record.target {
         Target::Peko { name } => format!(
             "The owner saved {name}. Pass `secrets: [\"{name}\"]` to the `Bash` calls that need \
-             it: it is set as that environment variable, and its value is taken out of their \
-             output. Never print it."
+             it (it is set as that environment variable, and its value is replaced in output when \
+             it is {MIN_REDACTED_LEN} characters or longer), or `secret: \"{name}\"` when typing with \
+             `Browser` or `Computer`. Never print it."
         ),
         Target::Mcp { server, slot } => format!(
             "The owner saved `{slot}` for the MCP server `{server}`; the server reads it the \

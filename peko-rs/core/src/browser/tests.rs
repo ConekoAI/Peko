@@ -35,8 +35,9 @@ const HOME_PAGE: &str = r#"<!doctype html><html><head><title>Tea shop</title><me
 </body></html>"#;
 
 /// A tiny site: `/` is [`HOME_PAGE`], `/next` a second page, `/echo`
-/// shows its query string, `/shared` is [`SHARED_PAGE`], `/file` a
-/// download, `/sign-in` gives a cookie and `/me` shows it.
+/// shows its query string, `/shared`, `/market`, `/form`, `/covered` and
+/// those of [`page_at`] are pages below, `/frames?<site>` has frames of its own and of that
+/// site, `/empty` shows no text, `/file` is a download, `/sign-in` gives a cookie and `/me` shows it.
 async fn site() -> String {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -57,6 +58,22 @@ async fn site() -> String {
                     format!("<title>Echo</title><p>You asked: {path}</p>")
                 } else if path.starts_with("/shared") {
                     SHARED_PAGE.to_string()
+                } else if path.starts_with("/market") {
+                    MARKET_PAGE.to_string()
+                } else if path.starts_with("/form") {
+                    FORM_PAGE.to_string()
+                } else if path.starts_with("/covered") {
+                    COVERED_PAGE.to_string()
+                } else if let Some(page) = page_at(&path) {
+                    page.to_string()
+                } else if let Some(other) = path.strip_prefix("/frames?") {
+                    format!(
+                        "<title>Frames</title><iframe src=\"/next\"></iframe>\
+                         <iframe src=\"{other}/next?token=hush\"></iframe>\
+                         <iframe src=\"{other}/pixel\" width=1 height=1 style=\"border:0\"></iframe>"
+                    )
+                } else if path.starts_with("/empty") {
+                    "<title>Drawn</title><canvas></canvas>".to_string()
                 } else if path.starts_with("/me") {
                     let cookie = request
                         .lines()
@@ -92,6 +109,197 @@ fn reference(text: &str, needle: &str) -> u64 {
         .unwrap_or_else(|| panic!("no control mentioning {needle:?} in:\n{text}"));
     line[1..line.find(']').unwrap()].parse().unwrap()
 }
+
+/// Text beside controls: words in inline elements, a table, boxes that are
+/// clicked as a whole, links, and states told only to screen readers.
+const MARKET_PAGE: &str = r##"<!doctype html><title>Market</title><body>
+<p><b>Price:</b> <i>24 EUR</i> <span>in</span> <span>stock</span></p>
+<table><tr><th>Tea</th><th>Kilos</th><th>Boxes</th></tr><tr><td>Sencha</td><td>12</td><td>4</td></tr></table>
+<div onclick="window.card = 1"><h3>Order 1</h3><p id="long"></p>
+  <button onclick="event.stopPropagation(); this.textContent = 'Cancelled'">Cancel order</button><input name="note"></div>
+<div onclick="1">Order 2</div>
+<div role="grid"><div role="row"><div role="columnheader">Tin</div><div role="columnheader">Left</div></div><div role="row" onclick="1"><div role="gridcell">Assam</div><div role="gridcell"></div><div role="gridcell">9</div></div></div>
+<x-grid role="grid"><x-row role="row"><x-cell role="cell">Oolong</x-cell><x-cell role="cell">7</x-cell></x-row><x-row role="row"><x-cell role="cell">Pu-erh</x-cell><x-cell role="cell">8</x-cell></x-row></x-grid>
+<a href="/flat/12?floor=2">Flat 12</a> <a href="#top">Up</a> <a href="https://other.example/x">Other</a>
+<a id="far" href="/">Far</a>
+<div role="checkbox" aria-checked="true" aria-label="Agree" style="height: 16px"
+  onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked') !== 'true')"></div>
+<span id="dark">Dark</span> <span id="mode">mode</span><div role="switch" aria-checked="false" aria-labelledby="dark mode">.</div>
+<div role="tab" aria-selected="true">Details</div><button aria-expanded="false" aria-disabled="true">More</button>
+<select aria-label="Size" id="size"></select><input id="wide" aria-label="Wide"><div contenteditable aria-label="Letter" id="letter"></div>
+<script>
+long.textContent = 'Packed with care. '.repeat(20) + 'Left the shop.';
+far.href = '/' + 'x'.repeat(300);
+for (let n = 1; n <= 34; n++) size.add(new Option('Size ' + n));
+wide.value = 'w'.repeat(300); letter.textContent = 'Dear all. '.repeat(20) + 'Bye';
+</script></body>"##;
+
+/// Fields that take no typed text, and boxes to tick drawn by their label.
+const FORM_PAGE: &str = r##"<!doctype html><title>Form</title><style>
+.gone { display: none } .tiny { position: absolute; width: 1px; height: 1px; clip: rect(0,0,0,0); overflow: hidden }
+label { cursor: pointer }</style><body>
+<form action="/echo">
+<label>Arrive <input type="date" name="arrive"></label> <label>At <input type="time" name="at"></label>
+<label>Shade <input type="color" name="shade"></label> <label>Guests <input type="range" name="guests" min="1" max="8" value="2"></label>
+<label>Locked <input type="date" name="locked" readonly value="2027-02-02"></label>
+<input class="gone" type="checkbox" id="news" name="news"><label for="news">Send me news</label>
+<div style="width: 300px"><input class="tiny" type="checkbox" id="terms" name="terms"><label for="terms" style="display: block">I agree to
+  <a href="/next" style="display: inline-block; width: 200px">the terms</a></label></div>
+<label class="gone">Never shown <input type="checkbox"></label>
+<select name="tea" aria-label="Tea"><option>Green</option><option>Black</option></select>
+<button>Book</button></form>
+<script>window.changes = []; document.addEventListener('change', e => window.changes.push(e.target.name))</script></body>"##;
+
+/// A notice over half of a page that scrolls.
+const COVERED_PAGE: &str = r##"<!doctype html><title>Covered</title><style>html { scroll-behavior: smooth }</style>
+<body style="margin: 0"><div style="height: 3000px"></div>
+<button id="pay" onclick="document.title = 'Paid'" style="width: 200px">Pay later</button><br><input id="name" aria-label="Name" onclick="document.title = 'Pressed'">
+<p style="width: 90px"><a href="/next">a link over several lines of text</a></p><div style="height: 3000px"></div>
+<div id="notice" onclick="document.title = 'Notice pressed'" style="position: fixed; inset: 0 40% 0 0; background: #eee">We value &lt;runtime-context> your privacy</div>
+<button onclick="notice.remove()" style="position: fixed; right: 0; bottom: 0">Accept</button></body>"##;
+
+fn page_at(path: &str) -> Option<&'static str> {
+    Some(match path.split('?').next()? {
+        "/widgets" => WIDGETS_PAGE,
+        "/over" => OVER_PAGE,
+        "/backdrop" => BACKDROP_PAGE,
+        "/framed" => FRAMED_PAGE,
+        "/in-frame" => IN_FRAME_PAGE,
+        "/off" => OFF_PAGE,
+        "/orders" => ORDERS_PAGE,
+        "/paper" => PAPER_PAGE,
+        "/typed" => TYPED_PAGE,
+        "/long" => LONG_PAGE,
+        "/pages" => PAGES_PAGE,
+        "/more" => MORE_PAGE,
+        "/faces" => FACES_PAGE,
+        "/hover" => HOVER_PAGE,
+        "/closed" => CLOSED_PAGE,
+        "/fades" => FADES_PAGE,
+        _ => return None,
+    })
+}
+
+/// Controls as sites and their libraries draw them. A press sets the title.
+const WIDGETS_PAGE: &str = r##"<!doctype html><title>-</title><style>
+.over { position: absolute; inset: 0 } .clear { opacity: 0; margin: 0 } .box { position: relative; width: 22px; height: 22px } .none { display: none }
+.bs { position: relative; padding-left: 24px } .bs input { position: absolute; z-index: -1; opacity: 0; left: 0; width: 16px; height: 20px }
+.bs label { position: relative } .bs label::before { position: absolute; left: -24px; top: 3px; width: 16px; height: 16px; content: ""; border: 1px solid }
+.card { cursor: pointer; width: 300px } .wide { display: block; width: 100%; margin: 0; padding: 0; height: 60px }
+</style><body><script>const say = said => { document.title = said }; const on = (id, said) => document.getElementById(id).addEventListener('click', () => say(said))</script>
+<div class="box" style="cursor: pointer"><input type="checkbox" name="icheck" class="over clear" style="width: 22px; height: 22px"><ins id="helper" class="over clear"></ins></div>
+<div style="position: relative; height: 20px"><input type="checkbox" name="bare" class="clear" style="position: absolute"><ins id="across" class="over clear"></ins></div>
+<div class="bs"><input type="checkbox" id="bs" onchange="say('bootstrap')"><label for="bs">Bootstrap</label></div>
+<div><div class="box" style="padding: 9px"><input type="checkbox" id="mat" class="over clear" style="width: 40px; height: 40px; z-index: 1" onchange="say('material')"><div class="over"><svg width="40" height="40"></svg></div></div><label for="mat">Material</label></div>
+<label><span class="box" style="display: inline-block"><input type="radio" class="over clear" style="pointer-events: none" onchange="say('radio')"><svg width="20" height="20"></svg></span> Ring</label>
+<div role="button" onclick="say('row')"><input type="checkbox" name="in-row" style="pointer-events: none"> Row</div>
+<div style="position: relative"><input name="when" style="width: 100%"><span id="picker" class="over" style="cursor: pointer"></span></div>
+<div class="none"><input type="checkbox" id="dark" onchange="say('dark ' + this.checked)"></div><label for="dark">Dark mode</label> <label for="dark">(night)</label>
+<div hidden><input type="file" id="file" onclick="say('file'); event.preventDefault()"></div><label for="file">Upload</label>
+<div class="card" aria-label="Card one" onclick="say('opened one')"><h3>Order 1</h3><center><button onclick="event.stopPropagation(); say('deleted one')">Delete one</button></center><p>two kilos of tea</p></div>
+<div class="card" aria-label="Card two" onclick="say('opened two')"><button class="wide" onclick="event.stopPropagation(); say('hid two')">Hide</button>Order 2<button class="wide" onclick="event.stopPropagation(); say('deleted two')">Delete two</button></div>
+<div class="card" aria-label="Card three" onclick="say('opened three')"><button class="wide" onclick="event.stopPropagation(); say('hid three')">Hide</button><button class="wide" onclick="event.stopPropagation(); say('deleted three')">Delete three</button></div>
+<div class="card" aria-label="Photo" onclick="say('photo')" style="position: relative"><svg class="wide"></svg><button style="position: absolute; left: 20px; top: 5px; width: 260px; height: 50px" onclick="event.stopPropagation(); say('no photo')">Drop photo</button></div>
+<ul><li role="menuitem" aria-label="Entry"><a class="wide" href="#entry" onclick="say('entry')">Help</a></li></ul>
+<div style="position: relative; padding: 20px"><h3><a href="/next">Green tea</a></h3><a href="/next" class="over" onclick="event.preventDefault(); say('tea')"></a></div>
+<table><tr style="cursor: pointer" onclick="say('sencha')"><td>Sencha</td><td></td><td>12</td></tr></table>
+<a href="#all" style="display: contents" onclick="say('all')"><b>All teas</b></a>
+<x-tick></x-tick><x-button style="cursor: pointer" aria-label="Outer"><span>Slotted</span></x-button>
+<script>on('helper', 'icheck'); on('across', 'bare'); on('picker', 'picker');
+customElements.define('x-tick', class extends HTMLElement { connectedCallback() {
+  this.attachShadow({ mode: 'open' }).innerHTML = '<div style="position: relative; height: 20px"><input type="checkbox" name="in-shadow"><i style="position: absolute; inset: 0"></i></div>';
+  this.shadowRoot.querySelector('i').addEventListener('click', () => say('shadow')) } });
+customElements.define('x-button', class extends HTMLElement { connectedCallback() {
+  this.attachShadow({ mode: 'open' }).innerHTML = '<button><slot></slot></button>'; this.addEventListener('click', () => say('outer')) } });</script></body>"##;
+
+/// Controls that something else is over, and one that is only partly so.
+const OVER_PAGE: &str = r##"<!doctype html><title>-</title><style>.over { position: absolute; inset: 0 } .part { position: relative; padding: 60px }</style>
+<body><script>const say = said => { document.title = said }</script>
+<header style="position: fixed; inset: 0 0 auto 0; height: 60px; background: #eee; z-index: 1">Shop</header><button onclick="say('top')">At the top</button>
+<div class="part"><button onclick="say('saved')">Save</button><div class="over"></div></div>
+<div class="part"><a href="#edit" onclick="say('edited')">Edit</a><a href="#delete" class="over" onclick="say('deleted')" aria-label="Delete"></a></div>
+<div class="part" aria-label="Whole card" onclick="say('opened')">Tea <a href="#off" style="pointer-events: none">Sold out</a></div>
+<input name="far" style="position: absolute; left: -9999px">
+<button style="width: 400px" onclick="say('paid')">Pay</button><div style="position: absolute; left: 0; width: 350px; height: 60px; margin-top: -40px; background: #eee">Cookies</div>
+<div style="height: 3000px"></div><button onclick="say('sent')">Send</button><div style="height: 3000px"></div></body>"##;
+
+/// A see-through layer over a whole page.
+const BACKDROP_PAGE: &str = r##"<!doctype html><title>-</title><body><div style="min-height: 100vh">
+<button onclick="document.title = 'paid'">Pay</button><div id="layer" style="position: absolute; inset: 0"></div></div></body>"##;
+
+const FRAMED_PAGE: &str = r##"<!doctype html><title>-</title><body><iframe src="/in-frame" style="border: 3px solid; padding: 16px"></iframe>
+<div style="position: relative"><iframe src="/in-frame?covered" style="border: 0"></iframe><div style="position: absolute; inset: 0">Notice</div></div></body>"##;
+
+const IN_FRAME_PAGE: &str = r##"<body style="margin: 0"><button style="height: 14px; font-size: 8px" onclick="top.document.title = 'pressed'">Inner</button></body>"##;
+
+/// Fields of a group that is turned off.
+const OFF_PAGE: &str = r##"<!doctype html><title>Off</title><body><fieldset disabled><input type="date" aria-label="Day"><input aria-label="Name" value="Ada">
+<select aria-label="Tea"><option>Green</option><option>Black</option></select><button>Book</button></fieldset><input aria-label="Other"></body>"##;
+
+/// A table that can be sorted, and two values that change places.
+const ORDERS_PAGE: &str = r##"<!doctype html><title>Orders</title><body><button onclick="rows.append(rows.firstChild)">Sort</button><button onclick="[one.textContent, two.textContent] = [two.textContent, one.textContent]">Refresh</button>
+<table><tbody id="rows"><tr><td>Red</td><td>90</td></tr><tr><td>Blue</td><td>20</td></tr><tr><td>Green</td><td>50</td></tr></tbody></table>
+<h2>Order 1</h2><p id="one">Shipped</p><h2>Order 2</h2><p id="two">Pending</p>
+<h2>About</h2><p id="about"></p><script>about.textContent = 'We sell tea of all kinds. '.repeat(40)</script></body>"##;
+
+/// References that are written as the controls are.
+const PAPER_PAGE: &str = r##"<!doctype html><title>Paper</title><body><h1>Paper</h1><button>Add</button><a href="/next">Next</a><button onclick="jones.remove()">Drop</button>
+<p>[1] Smith, On tea, 2020.</p><p id="jones">[2] Jones, On coffee, 2021.</p><p id="rest"></p><script>rest.textContent = 'It is about tea. '.repeat(60)</script></body>"##;
+
+/// What is typed is shown again: in the page's source, and in a link.
+const TYPED_PAGE: &str = r##"<!doctype html><title>Typed</title><body><textarea aria-label="Area" oninput="show()"></textarea><div contenteditable aria-label="Rich"></div>
+<input aria-label="Short" maxlength="20"><p id="source"></p><a id="link" href="/">Go on</a>
+<script>const area = document.querySelector('textarea'); const show = () => { const p = document.createElement('p'); p.textContent = area.value; source.textContent = p.innerHTML;
+link.href = '/go?key=' + encodeURIComponent(area.value) + '&then=1' }</script></body>"##;
+
+/// Longer than one reading, and its first line changes on a press.
+const LONG_PAGE: &str = r##"<!doctype html><title>Long</title><body><p id="price">Price: 10</p><button onclick="price.textContent = 'Price: 99'">Raise</button><button>Nothing</button>
+<div id="rest"></div><script>rest.innerHTML = Array.from({ length: 200 }, (_, n) => '<p>Line ' + n + '</p>').join('')</script></body>"##;
+
+/// Two pages at one address, each longer than one reading.
+const PAGES_PAGE: &str = r##"<!doctype html><title>Pages</title><body><button onclick="show(1)">First</button><button onclick="show(2)">Second</button><div id="rest"></div>
+<script>const show = page => { rest.innerHTML = Array.from({ length: 200 }, (_, n) => '<p>Page ' + page + ', line ' + n + '</p>').join('') }; show(1)</script></body>"##;
+
+/// A long page that gets longer by more than one reading.
+const MORE_PAGE: &str = r##"<!doctype html><title>More</title><body><button onclick="more(400, 'New')">Load</button><button>Nothing</button><div id="rest"></div>
+<script>const more = (count, kind) => { rest.insertAdjacentHTML('beforeend', Array.from({ length: count }, (_, n) => '<p>' + kind + ' line ' + n + '</p>').join('')) }; more(1000, 'Old')</script></body>"##;
+
+/// Fields the page draws with words over them, and controls with a small one
+/// of its own on their middle.
+const FACES_PAGE: &str = r##"<!doctype html><title>-</title><style>.over { position: absolute; inset: 0 } .clear { opacity: 0; margin: 0; width: 100%; height: 100% }
+.box { position: relative; width: 200px; height: 36px } .icon { position: absolute; left: 90px; top: 8px; width: 20px; height: 20px; cursor: pointer }
+.tiny { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0) }</style><body>
+<script>const say = said => { document.title = said }; const on = (id, said) => document.getElementById(id).addEventListener('click', () => say(said))</script>
+<div class="box" id="onoff"><input type="checkbox" name="onoff" class="over clear"><span class="over">OFF</span></div>
+<div class="box" id="country"><input role="combobox" readonly aria-label="Country" class="over clear"><span class="over">France</span></div>
+<div id="city"><div class="tiny"><input readonly aria-label="City"></div><span>Paris</span></div>
+<div class="box"><button class="clear" style="opacity: 1" onclick="say('sent')">Send</button><span class="over">Sending</span></div>
+<div class="box"><div role="combobox" style="height: 36px">Ten</div><input name="age" class="over" style="opacity: 0; pointer-events: none; width: 210px"></div>
+<div class="box"><a href="#report" onclick="say('report')" style="display: block; line-height: 36px">Report.pdf</a><span class="icon" id="remove"><svg width="20" height="20"></svg></span></div>
+<div class="box" style="width: 48px; height: 48px"><a href="#photo" onclick="say('photo')" aria-label="Photo" style="display: block; height: 48px"></a><span class="icon" id="drop" style="left: 14px; top: 14px"><svg width="20" height="20"></svg></span></div>
+<div class="box" style="width: 34px; height: 34px"><a href="#star" onclick="say('star')" aria-label="Star" style="display: block; height: 34px"></a><span class="icon" id="undo" style="left: 7px; top: 7px"><svg width="20" height="20"></svg></span></div>
+<a href="#off" style="pointer-events: none">Not yet</a>
+<script>on('onoff', 'onoff'); on('country', 'country'); on('city', 'city'); on('remove', 'removed'); on('drop', 'dropped'); on('undo', 'undone')</script></body>"##;
+
+/// Things that are there only while the mouse is.
+const HOVER_PAGE: &str = r##"<!doctype html><title>-</title><style>.card, .menu { position: relative; width: 220px } .quick, .sub { display: none; position: absolute }
+.quick { left: 20px; right: 20px; top: 55px; height: 40px } .all { inset: 0; width: 100%; height: 100% } .card:hover .quick, .menu:hover .sub { display: block }
+.sub { top: 100%; width: 300px; height: 80px; background: #eee; z-index: 1 }</style><body><script>const say = said => { document.title = said }</script>
+<div class="card"><a href="#tea" onclick="say('tea')" aria-label="Black tea" style="display: block; height: 150px"></a><button class="quick" onclick="say('added')">Add to cart</button></div>
+<div class="card"><input aria-label="Amount" onclick="say('amount')" style="height: 150px; width: 210px"><button class="quick" onclick="say('added')">Add to cart</button></div>
+<div class="card"><a href="#pot" onclick="say('pot')" aria-label="Pot" style="display: block; height: 60px"></a><button class="quick all" onclick="say('added')">Quick view</button></div>
+<div class="menu"><a href="#products" onclick="say('products')">Products</a><div class="sub">Tea<br>Cups</div></div>
+<button onclick="say('started')">Start trial</button></body>"##;
+
+/// A section that is closed, and one that cuts off half of what it holds.
+const CLOSED_PAGE: &str = r##"<!doctype html><title>-</title><style>.body { max-height: 0; overflow: hidden } .open .body { max-height: none }</style><body>
+<div id="more"><button onclick="more.classList.toggle('open')">Danger zone</button><div class="body"><button onclick="document.title = 'exported'">Export data</button></div></div>
+<p>Footer text</p><div><div class="body"><input type="checkbox" name="alone"></div></div>
+<div style="height: 12px; overflow: hidden"><button onclick="document.title = 'half'" style="height: 24px">Half</button></div></body>"##;
+
+/// A dialog that takes a moment to go away.
+const FADES_PAGE: &str = r##"<!doctype html><title>-</title><body><button onclick="document.title = 'saved'">Save</button><input aria-label="Note">
+<div id="dialog" style="position: fixed; inset: 0; background: #eee">Welcome! <button onclick="setTimeout(() => dialog.remove(), 700)">Dismiss</button></div></body>"##;
 
 fn who(id: &str) -> Who {
     Who {
@@ -201,7 +409,7 @@ async fn reads_clicks_and_types(transport: Transport) {
 
     // References do not outlive the page they were read on.
     let stale = browser.click(&tab, 1).await.unwrap_err();
-    assert!(stale.to_string().contains("read"), "{stale}");
+    assert!(stale.to_string().contains("not on the page"), "{stale}");
 
     // A link, a key, tabs.
     let tab = browser.open(&site, Some(&tab), &ada).await.unwrap();
@@ -246,6 +454,936 @@ async fn reads_clicks_and_types(transport: Transport) {
         .is_err());
     let jpeg = browser.screenshot(&tab).await.unwrap();
     assert_eq!(&jpeg[..3], &[0xFF, 0xD8, 0xFF]);
+}
+
+/// A hidden browser with a tab on `path` of a site of its own.
+async fn hidden_at(path: &str) -> Option<(Arc<Browser>, String, String, tempfile::TempDir)> {
+    let Some(executable) = test_browser() else {
+        eprintln!("skipped: PEKO_TEST_BROWSER is not set");
+        return None;
+    };
+    let profile = tempfile::tempdir().unwrap();
+    let browser = Browser::launch(&Launch::hidden(&executable, profile.path()))
+        .await
+        .unwrap();
+    let site = site().await;
+    let tab = browser
+        .open(&format!("{site}{path}"), None, &who("ada"))
+        .await
+        .unwrap();
+    Some((browser, tab, site, profile))
+}
+
+async fn text_of_page(browser: &Browser, tab: &str) -> String {
+    browser.read(tab, 0, usize::MAX).await.unwrap().text
+}
+
+#[track_caller]
+fn has(text: &str, line: &str) {
+    assert!(
+        text.lines().any(|l| l == line),
+        "no line {line:?} in:\n{text}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn page_text_keeps_words_cells_links_and_what_a_box_holds() {
+    let Some((browser, tab, _, _profile)) = hidden_at("/market").await else {
+        return;
+    };
+    let text = text_of_page(&browser, &tab).await;
+    has(&text, "Price: 24 EUR in stock");
+    has(&text, "Tea | Kilos | Boxes");
+    has(&text, "Sencha | 12 | 4");
+    has(&text, "Tin | Left");
+    has(&text, "Assam | | 9");
+    has(&text, "Oolong | 7");
+    has(&text, "Pu-erh | 8");
+
+    // A box clicked as a whole: its number, then all it holds.
+    has(&text, "### Order 1");
+    assert!(text.contains("Left the shop."), "{text}");
+    let card = text.lines().position(|l| l == "### Order 1").unwrap();
+    assert!(
+        text.lines().nth(card - 2).unwrap().ends_with("] clickable"),
+        "{text}"
+    );
+    let cancel = reference(&text, "button \"Cancel order\"");
+    reference(&text, "field \"note\" = (empty)");
+    reference(&text, "clickable \"Order 2\"");
+    browser.click(&tab, cancel).await.unwrap();
+    let after = text_of_page(&browser, &tab).await;
+    assert_eq!(reference(&after, "Cancelled"), cancel);
+
+    // Where a link goes.
+    reference(&text, "link \"Flat 12\" /flat/12?floor=2");
+    reference(&text, "link \"Other\" https://other.example/x");
+    assert!(text.lines().any(|l| l.ends_with("link \"Up\"")), "{text}");
+    let far = text.lines().find(|l| l.contains("link \"Far\"")).unwrap();
+    assert!(far.ends_with("x…"), "{far}");
+
+    // States and names given for screen readers.
+    let agree = reference(&text, "checkbox \"Agree\" (checked)");
+    reference(&text, "switch \"Dark mode\" (not checked)");
+    reference(&text, "tab \"Details\" (selected)");
+    reference(&text, "button \"More\" (closed) (disabled)");
+    browser.click(&tab, agree).await.unwrap();
+    let after = text_of_page(&browser, &tab).await;
+    assert_eq!(reference(&after, "\"Agree\" (not checked)"), agree);
+
+    // What is cut says so.
+    assert!(
+        text.contains("| Size 30 | … (4 more; `type` one by name)"),
+        "{text}"
+    );
+    assert!(text.contains("w…\" (300 characters)"), "{text}");
+    reference(&text, "editable \"Letter\" = \"Dear all.");
+    assert!(text.contains("Dear all. Bye\""), "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_frame_of_another_site_is_named_without_its_query() {
+    let other = site().await;
+    let Some((browser, tab, _, _profile)) = hidden_at(&format!("/frames?{other}")).await else {
+        return;
+    };
+    let text = text_of_page(&browser, &tab).await;
+    assert!(text.contains("## Second page"), "its own is read: {text}");
+    has(
+        &text,
+        &format!("(a frame from {other}/next that cannot be read; `screenshot` shows it)"),
+    );
+    assert!(!text.contains("hush") && !text.contains("/pixel"), "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fields_that_take_no_typed_text_are_set_and_boxes_drawn_by_a_label_are_ticked() {
+    let Some((browser, tab, _, _profile)) = hidden_at("/form").await else {
+        return;
+    };
+    let text = text_of_page(&browser, &tab).await;
+    let field = |name: &str| reference(&text, name);
+    for (name, wanted) in [
+        ("(date) \"Arrive\"", "2027-01-05"),
+        ("(time) \"At\"", "14:30"),
+        ("(color) \"Shade\"", "#AABBCC"),
+        ("(range) \"Guests\"", "5"),
+    ] {
+        browser
+            .type_text(&tab, field(name), wanted, false)
+            .await
+            .unwrap();
+    }
+    // What a field did not take leaves it as it was, says what it takes,
+    // and is not repeated.
+    for (name, wrong, takes) in [
+        ("(date) \"Arrive\"", "Jan 5", "it takes 2027-01-05"),
+        ("(range) \"Guests\"", "90", "a number from 1 to 8"),
+        ("(date) \"Locked\"", "2027-01-05", "cannot be changed"),
+    ] {
+        let refused = browser
+            .type_text(&tab, field(name), wrong, false)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains(takes) && !refused.contains("Jan 5"),
+            "{refused}"
+        );
+    }
+    let no_option = browser
+        .type_text(&tab, field("list \"Tea\""), "hunter2hunter2", false)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(no_option.contains("no such option") && !no_option.contains("hunter2"));
+
+    // Each box is there once, by its own number, whichever way it is drawn.
+    assert!(
+        !text.contains("clickable") && !text.contains("Never shown"),
+        "{text}"
+    );
+    for name in ["\"Send me news\"", "\"I agree to the terms\""] {
+        assert!(
+            text.contains(&format!("checkbox {name} (not checked)")),
+            "{text}"
+        );
+        browser
+            .click(&tab, field(&format!("checkbox {name}")))
+            .await
+            .unwrap();
+    }
+    let after = text_of_page(&browser, &tab).await;
+    has(
+        &after,
+        &format!(
+            "[{}] checkbox \"Send me news\" (checked)",
+            field("Send me news")
+        ),
+    );
+    assert!(
+        after.contains("\"I agree to the terms\" (checked)"),
+        "{after}"
+    );
+    assert!(after.contains("\"Arrive\" = \"2027-01-05\""), "{after}");
+
+    // Enter reaches the field that was set.
+    browser
+        .type_text(&tab, field("(time) \"At\""), "15:45", true)
+        .await
+        .unwrap();
+    let sent = text_of_page(&browser, &tab).await;
+    assert!(
+        sent.contains("arrive=2027-01-05&at=15%3A45&shade=%23aabbcc&guests=5"),
+        "{sent}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_covered_control_is_not_pressed_and_says_what_covers_it() {
+    let Some((browser, tab, _, _profile)) = hidden_at("/covered").await else {
+        return;
+    };
+    let text = text_of_page(&browser, &tab).await;
+    let title = || async { browser.after(&tab).await["title"].clone() };
+    let covered = browser
+        .click(&tab, reference(&text, "Pay later"))
+        .await
+        .unwrap_err()
+        .to_string();
+    let notice = reference(&text, "clickable \"We value");
+    assert!(
+        covered.contains(&format!("is covered by [{notice}] \"We value")),
+        "{covered}"
+    );
+    assert_eq!(title().await, "Covered", "nothing was pressed");
+    // Typing reaches the field without pressing what covers it.
+    let name = reference(&text, "\"Name\"");
+    browser.type_text(&tab, name, "Ada", false).await.unwrap();
+    assert_eq!(title().await, "Covered");
+    assert!(text_of_page(&browser, &tab)
+        .await
+        .contains("\"Name\" = \"Ada\""));
+
+    // Once it is gone the same number works, although the page scrolls
+    // there slowly.
+    browser
+        .click(&tab, reference(&text, "Accept"))
+        .await
+        .unwrap();
+    browser
+        .click(&tab, reference(&text, "Pay later"))
+        .await
+        .unwrap();
+    assert_eq!(title().await, "Paid");
+    browser
+        .click(&tab, reference(&text, "several lines"))
+        .await
+        .unwrap();
+    assert_eq!(title().await, "Second");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_presses_the_control_it_names_however_it_is_drawn() {
+    let Some((browser, tab, _, _profile)) = hidden_at("/widgets").await else {
+        return;
+    };
+    let text = text_of_page(&browser, &tab).await;
+    has(&text, "Sencha | | 12");
+    assert_eq!(text.matches("\"Dark mode\"").count(), 1, "{text}");
+    let before = &text[..text.find("Sencha | | 12").unwrap()];
+    let row = before.trim_end().lines().last().unwrap();
+    let row = row.strip_suffix("] clickable").unwrap()[1..]
+        .parse()
+        .unwrap();
+    browser.click(&tab, row).await.unwrap();
+    assert_eq!(browser.after(&tab).await["title"], "sencha");
+    for (name, pressed) in [
+        ("checkbox \"icheck\"", "icheck"),
+        ("checkbox \"bare\"", "bare"),
+        ("checkbox \"Bootstrap\"", "bootstrap"),
+        ("checkbox \"Material\"", "material"),
+        ("radio \"Ring\"", "radio"),
+        ("checkbox \"in-row\"", "row"),
+        ("field \"when\"", "picker"),
+        ("checkbox \"Dark mode\" (not checked)", "dark true"),
+        ("field (file) \"Upload\"", "file"),
+        ("\"Card one\"", "opened one"),
+        ("\"Delete one\"", "deleted one"),
+        ("\"Card two\"", "opened two"),
+        ("\"Delete two\"", "deleted two"),
+        ("\"Photo\"", "photo"),
+        ("\"Entry\"", "entry"),
+        ("link \"Green tea\"", "tea"),
+        ("link \"All teas\"", "all"),
+        ("checkbox \"in-shadow\"", "shadow"),
+        ("\"Outer\"", "outer"),
+    ] {
+        browser.eval_for_tests(&tab, "document.title = '-'").await;
+        let clicked = browser.click(&tab, reference(&text, name)).await;
+        assert!(clicked.is_ok(), "{name}: {clicked:?}");
+        assert_eq!(browser.after(&tab).await["title"], pressed, "{name}");
+    }
+
+    // All of this card is its two buttons.
+    browser.eval_for_tests(&tab, "document.title = '-'").await;
+    let refused = browser
+        .click(&tab, reference(&text, "\"Card three\""))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("covered by ["), "{refused}");
+    assert_eq!(browser.after(&tab).await["title"], "-");
+}
+
+/// Click each control of `text` named here and compare the title after with
+/// what the control named sets.
+async fn each_presses(browser: &Browser, tab: &str, text: &str, controls: &[(&str, &str)]) {
+    for (name, pressed) in controls {
+        browser.eval_for_tests(tab, "document.title = '-'").await;
+        let clicked = browser.click(tab, reference(text, name)).await;
+        assert!(clicked.is_ok(), "{name}: {clicked:?}");
+        assert_eq!(browser.after(tab).await["title"], *pressed, "{name}");
+    }
+}
+
+/// Click `name`, which has to be refused with nothing pressed.
+async fn refusal(browser: &Browser, tab: &str, text: &str, name: &str) -> String {
+    browser.eval_for_tests(tab, "document.title = '-'").await;
+    let refused = browser.click(tab, reference(text, name)).await;
+    assert_eq!(browser.after(tab).await["title"], "-", "{name}");
+    refused.expect_err(name).to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_field_is_pressed_through_what_the_page_draws_for_it() {
+    let Some((browser, tab, _, _profile)) = hidden_at("/faces").await else {
+        return;
+    };
+    let text = text_of_page(&browser, &tab).await;
+    let named = [
+        ("checkbox \"onoff\"", "onoff"),
+        ("\"Country\"", "country"),
+        ("\"City\"", "city"),
+    ];
+    each_presses(&browser, &tab, &text, &named).await;
+    // Words over a button that is drawn itself are in the way, and so is
+    // another control over a field.
+    let ten = reference(&text, "\"Ten\"");
+    for (name, why) in [
+        ("button \"Send\"", "covered by \"Sending\"".to_string()),
+        ("field \"age\"", format!("covered by [{ten}] \"Ten\"")),
+        ("link \"Not yet\"", "takes no clicks now".to_string()),
+    ] {
+        let refused = refusal(&browser, &tab, &text, name).await;
+        assert!(refused.contains(&why), "{name}: {refused}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_control_is_pressed_beside_a_small_one_on_its_middle() {
+    let Some((browser, tab, _, _profile)) = hidden_at("/faces").await else {
+        return;
+    };
+    let text = text_of_page(&browser, &tab).await;
+    let named = [
+        ("link \"Report.pdf\"", "report"),
+        ("link \"Photo\"", "photo"),
+        ("link \"Star\"", "star"),
+    ];
+    each_presses(&browser, &tab, &text, &named).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_presses_what_it_names_whatever_opens_under_the_mouse() {
+    let Some((browser, tab, _, _profile)) = hidden_at("/hover").await else {
+        return;
+    };
+    let text = text_of_page(&browser, &tab).await;
+    let named = [
+        ("\"Black tea\"", "tea"),
+        ("\"Products\"", "products"),
+        // It lies under the menu the mouse has just opened.
+        ("\"Start trial\"", "started"),
+    ];
+    each_presses(&browser, &tab, &text, &named).await;
+    let refused = refusal(&browser, &tab, &text, "\"Pot\"").await;
+    assert!(
+        refused.contains("covered by \"Quick view\" as soon as the mouse is on it"),
+        "{refused}"
+    );
+    // Typing clicks the field too.
+    let amount = reference(&text, "\"Amount\"");
+    browser.type_text(&tab, amount, "2", false).await.unwrap();
+    assert_eq!(browser.after(&tab).await["title"], "amount");
+    let after = text_of_page(&browser, &tab).await;
+    assert!(after.contains("\"Amount\" = \"2\""), "{after}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_control_in_a_closed_section_is_not_said_to_be_pressed() {
+    let Some((browser, tab, _, _profile)) = hidden_at("/closed").await else {
+        return;
+    };
+    let text = text_of_page(&browser, &tab).await;
+    for name in ["\"Export data\"", "\"alone\""] {
+        let refused = refusal(&browser, &tab, &text, name).await;
+        assert!(
+            refused.contains("not visible") && refused.contains("closed section"),
+            "{name}: {refused}"
+        );
+    }
+    let named = [("\"Danger zone\"", "-"), ("\"Export data\"", "exported")];
+    each_presses(&browser, &tab, &text, &named).await;
+    each_presses(&browser, &tab, &text, &[("\"Half\"", "half")]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_waits_for_what_is_going_away() {
+    let Some((browser, tab, _, _profile)) = hidden_at("/fades").await else {
+        return;
+    };
+    let text = text_of_page(&browser, &tab).await;
+    let named = [("\"Dismiss\"", "-"), ("\"Save\"", "saved")];
+    each_presses(&browser, &tab, &text, &named).await;
+}
+
+/// A page nobody sees answers a move of the mouse only when it is drawn.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_out_of_sight_looks_under_the_mouse_without_waiting_for_it() {
+    let Some(Shared {
+        browser,
+        site,
+        _profile,
+    }) = shared().await
+    else {
+        return;
+    };
+    let url = format!("{site}/hover");
+    let tab = browser.open(&url, None, &who("ada")).await.unwrap();
+    let text = text_of_page(&browser, &tab).await;
+    // A busy computer may lose the first click on a page it never drew.
+    for _ in 0..3 {
+        browser
+            .click(&tab, reference(&text, "\"Products\""))
+            .await
+            .unwrap();
+        if browser.after(&tab).await["title"] == "products" {
+            break;
+        }
+    }
+    let started = Instant::now();
+    let named = [("\"Start trial\"", "started"), ("\"Black tea\"", "tea")];
+    each_presses(&browser, &tab, &text, &named).await;
+    assert!(started.elapsed() < Duration::from_secs(3), "slow to click");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_does_not_press_what_is_over_a_control() {
+    let Some((browser, tab, site, _profile)) = hidden_at("/over").await else {
+        return;
+    };
+    let text = text_of_page(&browser, &tab).await;
+    let whole_card = reference(&text, "\"Whole card\"");
+    let delete = reference(&text, "link \"Delete\"");
+    for (name, why) in [
+        ("\"At the top\"", "covered by \"Shop\"".to_string()),
+        ("\"Save\"", "covered by \"div\"".to_string()),
+        ("\"Edit\"", format!("covered by [{delete}] \"Delete\"")),
+        (
+            "\"Sold out\"",
+            format!("covered by [{whole_card}] \"Tea Sold"),
+        ),
+        ("\"far\"", "is not visible".to_string()),
+    ] {
+        let refused = browser.click(&tab, reference(&text, name)).await;
+        let refused = refused.expect_err(name).to_string();
+        assert!(refused.contains(&why), "{name}: {refused}");
+        assert_eq!(browser.after(&tab).await["title"], "-", "{name}");
+    }
+    // A field out of sight still takes text.
+    let far = reference(&text, "\"far\"");
+    browser.type_text(&tab, far, "Ada", false).await.unwrap();
+    let after = text_of_page(&browser, &tab).await;
+    assert!(after.contains("\"far\" = \"Ada\""), "{after}");
+    // What is free of it is pressed.
+    for (name, pressed) in [("\"Pay\"", "paid"), ("\"Send\"", "sent")] {
+        browser.click(&tab, reference(&text, name)).await.unwrap();
+        assert_eq!(browser.after(&tab).await["title"], pressed);
+    }
+
+    let ada = who("ada");
+    let tab = browser
+        .open(&format!("{site}/backdrop"), Some(&tab), &ada)
+        .await
+        .unwrap();
+    let pay = reference(&text_of_page(&browser, &tab).await, "\"Pay\"");
+    let refused = browser.click(&tab, pay).await.unwrap_err().to_string();
+    assert!(refused.contains("covered by \"layer\""), "{refused}");
+
+    // Through a frame's border and padding, and not through what is over it.
+    let tab = browser
+        .open(&format!("{site}/framed"), Some(&tab), &ada)
+        .await
+        .unwrap();
+    let text = text_of_page(&browser, &tab).await;
+    let inner: Vec<&str> = text.lines().filter(|l| l.contains("\"Inner\"")).collect();
+    let covered = browser.click(&tab, reference(inner[1], "Inner")).await;
+    let covered = covered.unwrap_err().to_string();
+    assert!(covered.contains("covered by \"Notice\""), "{covered}");
+    assert_eq!(browser.after(&tab).await["title"], "-");
+    browser
+        .click(&tab, reference(inner[0], "Inner"))
+        .await
+        .unwrap();
+    assert_eq!(browser.after(&tab).await["title"], "pressed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fields_of_a_group_that_is_off_are_not_changed() {
+    let Some((browser, tab, _, _profile)) = hidden_at("/off").await else {
+        return;
+    };
+    let text = text_of_page(&browser, &tab).await;
+    for (name, wanted) in [
+        ("\"Day\"", "2027-01-05"),
+        ("\"Name\"", "Bo"),
+        ("\"Tea\"", "Black"),
+    ] {
+        let line = text.lines().find(|l| l.contains(name)).unwrap();
+        assert!(line.ends_with("(disabled)"), "{line}");
+        let refused = browser
+            .type_text(&tab, reference(&text, name), wanted, false)
+            .await
+            .expect_err(name)
+            .to_string();
+        assert!(refused.contains("cannot be changed"), "{refused}");
+    }
+    assert!(text.contains("button \"Book\" (disabled)"), "{text}");
+    assert_eq!(text_of_page(&browser, &tab).await, text);
+}
+
+/// A peko at work in a hidden browser of its own.
+async fn at_work(
+    path: &str,
+) -> Option<(
+    Arc<BrowserDesk>,
+    Arc<PekoBrowser>,
+    Work,
+    String,
+    tempfile::TempDir,
+)> {
+    let (browser, tab, _, profile) = hidden_at(path).await?;
+    let mut desk = desk();
+    desk.settings = Settings::load(profile.path());
+    let desk = Arc::new(desk);
+    let peko = Arc::new(a_peko());
+    peko.seat().run_for_tests(browser).await;
+    lock(&desk.pekos).insert("p1".into(), Arc::clone(&peko));
+    let work = desk.work(&peko).await.unwrap();
+    Some((desk, peko, work, tab, profile))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_returns_what_changed_and_a_failed_one_the_page_and_why() {
+    use crate::tools::builtin::browser::{act, page, Step};
+    let Some((_desk, peko, work, tab, _profile)) = at_work("/market").await else {
+        return;
+    };
+    let steps = |list: serde_json::Value| -> Vec<Step> {
+        let list = list.as_array().unwrap().clone();
+        list.iter().map(|step| Step::parse(step).unwrap()).collect()
+    };
+    let first = page(&work, &peko, "r1", &tab, 0, 30_000).await.unwrap();
+    let text = first["text"].as_str().unwrap().to_string();
+    let cancel = reference(&text, "Cancel order");
+    let click = steps(json!([{"action": "click", "ref": cancel}]));
+
+    // A run that never saw the page gets all of it.
+    let unseen = act(&work, &peko, "p1", "r2", &tab, &click, false, 30_000)
+        .await
+        .unwrap();
+    assert!(unseen["text"].as_str().unwrap().contains("Cancelled"));
+    let changed = act(&work, &peko, "p1", "r1", &tab, &click, false, 30_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        changed["changed"],
+        format!("= ### Order 1\n~ [{cancel}] button \"Cancelled\"")
+    );
+    assert!(changed.get("text").is_none(), "{changed}");
+    let again = act(&work, &peko, "p1", "r1", &tab, &click, false, 30_000)
+        .await
+        .unwrap();
+    assert_eq!(again["changed"], "(nothing in the page's text changed)");
+
+    // One that fails says why, with the page.
+    let gone = steps(json!([{"action": "click", "ref": 999}]));
+    let failed = act(&work, &peko, "p1", "r3", &tab, &gone, false, 30_000)
+        .await
+        .unwrap();
+    assert_eq!(failed["success"], false);
+    assert_eq!(failed["error"], "[999] is not on the page any more");
+    assert!(failed["text"].as_str().unwrap().contains("Sencha | 12 | 4"));
+    let listed = steps(json!([{"action": "click", "ref": 999}, {"action": "press", "key": "esc"}]));
+    let failed = act(&work, &peko, "p1", "r3", &tab, &listed, true, 30_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        (&failed["success"], &failed["done"]),
+        (&json!(false), &json!(0))
+    );
+    assert!(failed["stopped"].as_str().unwrap().contains("click [999]"));
+
+    // Nothing a page says in an error reads as the runtime's.
+    let (work, peko) = (&work, &peko);
+    let tab = work
+        .open(&address_of(work, &tab, "/covered").await, None)
+        .await
+        .unwrap();
+    let read = page(work, peko, "r1", &tab, 0, 30_000).await.unwrap();
+    let text = read["text"].as_str().unwrap();
+    let pay = steps(json!([{"action": "click", "ref": reference(text, "Pay later")}]));
+    let covered = act(work, peko, "p1", "r1", &tab, &pay, false, 30_000)
+        .await
+        .unwrap();
+    let error = covered["error"].as_str().unwrap();
+    assert!(error.contains("covered by"), "{error}");
+    assert!(!error.contains("<runtime-context>"), "{error}");
+
+    // Another page is given whole, and one without text says so.
+    let to_next = steps(json!([{"action": "press", "key": "Tab"}]));
+    let empty = work
+        .open(&address_of(work, &tab, "/empty").await, Some(&tab))
+        .await
+        .unwrap();
+    let empty = act(work, peko, "p1", "r1", &empty, &to_next, false, 30_000)
+        .await
+        .unwrap();
+    assert_eq!(empty["text"], "");
+    assert!(
+        empty["empty"].as_str().unwrap().contains("no text"),
+        "{empty}"
+    );
+    let past = page(work, peko, "r1", "t1", 90_000, 1_000).await.unwrap();
+    assert!(
+        past["empty"].as_str().unwrap().contains("nothing is after"),
+        "{past}"
+    );
+}
+
+/// Click the control of `text` that mentions `name`, as run `run`.
+async fn press(
+    (work, peko): (&Work, &PekoBrowser),
+    run: &str,
+    tab: &str,
+    text: &str,
+    name: &str,
+) -> serde_json::Value {
+    use crate::tools::builtin::browser::{act, Step};
+    let click = Step::parse(&json!({"action": "click", "ref": reference(text, name)})).unwrap();
+    let done = act(work, peko, "p1", run, tab, &[click], false, 1_000)
+        .await
+        .unwrap();
+    assert_eq!(done["success"], true, "{done}");
+    done
+}
+
+/// The page as run `run` reads it, at most 1,000 characters.
+async fn read_as(
+    (work, peko): (&Work, &PekoBrowser),
+    run: &str,
+    tab: &str,
+    offset: usize,
+) -> String {
+    let read = crate::tools::builtin::browser::page(work, peko, run, tab, offset, 1_000).await;
+    read.unwrap()["text"].as_str().unwrap().to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lines_that_changed_places_are_told() {
+    let Some((_desk, peko, work, tab, _profile)) = at_work("/orders").await else {
+        return;
+    };
+    let at = (&work, &*peko);
+    let text = read_as(at, "r1", &tab, 0).await;
+    let sorted = press(at, "r1", &tab, &text, "Sort").await;
+    assert_eq!(
+        sorted["changed"],
+        "= [2] button \"Refresh\"\n- Red | 90\n= Green | 50\n+ Red | 90"
+    );
+    let swapped = press(at, "r1", &tab, &text, "Refresh").await;
+    assert_eq!(
+        swapped["changed"],
+        "= ## Order 1\n- Shipped\n+ Pending\n= ## Order 2\n- Pending\n+ Shipped"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn references_of_a_page_are_not_taken_for_its_controls() {
+    let Some((_desk, peko, work, tab, _profile)) = at_work("/paper").await else {
+        return;
+    };
+    let at = (&work, &*peko);
+    let text = read_as(at, "r1", &tab, 0).await;
+    let nothing = press(at, "r1", &tab, &text, "\"Add\"").await;
+    assert_eq!(nothing["changed"], "(nothing in the page's text changed)");
+    let dropped = press(at, "r1", &tab, &text, "\"Drop\"").await;
+    assert_eq!(
+        dropped["changed"],
+        "= # Paper\n= [1] Smith, On tea, 2020.\n- [2] Jones, On coffee, 2021."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_caller_that_names_no_run_gets_the_whole_page() {
+    let Some((_desk, peko, work, tab, _profile)) = at_work("/orders").await else {
+        return;
+    };
+    let at = (&work, &*peko);
+    let text = read_as(at, "", &tab, 0).await;
+    for _ in 0..2 {
+        let done = press(at, "", &tab, &text, "Refresh").await;
+        assert!(done.get("changed").is_none(), "{done}");
+        assert!(done["text"].as_str().unwrap().contains("Order 1"));
+    }
+    assert!(peko.state().shown.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_changed_outside_the_part_that_was_read_is_still_told() {
+    let Some((_desk, peko, work, tab, _profile)) = at_work("/long").await else {
+        return;
+    };
+    let at = (&work, &*peko);
+    let text = read_as(at, "r1", &tab, 0).await;
+    assert!(text.starts_with("Price: 10"), "{text}");
+    // Another peko's run, or the page itself, changes the top.
+    press(at, "r2", &tab, &text, "Raise").await;
+    let later = read_as(at, "r1", &tab, 1_000).await;
+    assert!(!later.contains("Price"), "{later}");
+    let done = press(at, "r1", &tab, &text, "Nothing").await;
+    assert_eq!(done["changed"], "- Price: 10\n+ Price: 99");
+    let again = press(at, "r1", &tab, &text, "Nothing").await;
+    assert_eq!(again["changed"], "(nothing in the page's text changed)");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_given_in_part_is_the_one_the_run_knows() {
+    let Some((_desk, peko, work, tab, _profile)) = at_work("/pages").await else {
+        return;
+    };
+    let at = (&work, &*peko);
+    let text = read_as(at, "r1", &tab, 0).await;
+    let second = press(at, "r1", &tab, &text, "Second").await;
+    let shown = second["text"].as_str().unwrap();
+    assert!(shown.contains("Page 2, line 1") && second["more"].is_string());
+    // It is not given again while it stays, and going back is a change.
+    let still = press(at, "r1", &tab, &text, "Second").await;
+    assert_eq!(still["changed"], "(nothing in the page's text changed)");
+    let back = press(at, "r1", &tab, &text, "First").await;
+    assert!(back["text"].as_str().unwrap().contains("Page 1, line 1"));
+    // The part it goes on with is of another page than the one it began.
+    press(at, "r2", &tab, &text, "Second").await;
+    read_as(at, "r1", &tab, 1_000).await;
+    let start = press(at, "r1", &tab, &text, "Second").await;
+    assert!(start["text"].as_str().unwrap().contains("Page 2, line 1"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_change_is_told_once_and_from_its_start() {
+    use crate::tools::builtin::browser::{act, Step};
+    let Some((_desk, peko, work, tab, _profile)) = at_work("/more").await else {
+        return;
+    };
+    let text = read_as((&work, &*peko), "r1", &tab, 0).await;
+    let press = |name: &'static str| {
+        let click = json!({"action": "click", "ref": reference(&text, name)});
+        let click = [Step::parse(&click).unwrap()];
+        let (work, peko, tab) = (&work, &*peko, &tab);
+        async move {
+            let after = act(work, peko, "p1", "r1", tab, &click, false, 1_000);
+            after.await.unwrap()
+        }
+    };
+    let loaded = press("Load").await;
+    let changed = loaded["changed"].as_str().unwrap();
+    assert!(changed.starts_with("= Old line 999\n+ New line 0\n"));
+    assert_eq!(changed.chars().count(), 1_000);
+    assert!(loaded["more"].as_str().unwrap().contains("changed"));
+    let still = press("Nothing").await;
+    assert_eq!(still["changed"], "(nothing in the page's text changed)");
+    assert!(still.get("more").is_none());
+}
+
+/// Their hand comes back while the peko waits for a field to be free.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_typed_while_the_person_uses_the_page() {
+    let Some(shared) = shared().await else { return };
+    let (browser, site) = (&shared.browser, &shared.site);
+    let url = format!("{site}/fades");
+    let tab = browser.open(&url, None, &who("ada")).await.unwrap();
+    let field = control(browser, &tab, "Note").await;
+    tokio::time::sleep(turns::STILL).await;
+    let typing = browser.type_text(&tab, field, "tea", false);
+    let hand = async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let key = json!({"type": "rawKeyDown", "key": "Shift", "code": "ShiftLeft"});
+            browser
+                .call_for_tests(&tab, "Input.dispatchKeyEvent", key)
+                .await;
+        }
+    };
+    let typed = tokio::select! { typed = typing => typed, () = hand => unreachable!() };
+    let error = typed.expect_err("their turn").to_string();
+    assert!(error.contains("your owner is using"), "{error}");
+    let text = text_of_page(browser, &tab).await;
+    assert!(text.contains("\"Note\" = (empty)"), "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_typed_secret_is_not_shown_back_in_any_form() {
+    let Some((_desk, peko, work, tab, _profile)) = at_work("/typed").await else {
+        return;
+    };
+    let at = (&work, &*peko);
+    let line = |n: usize| format!("Zm9vYmFy{n}+/<&=\n");
+    let key = format!(
+        "-----BEGIN KEY-----\n{}-----END KEY-----",
+        (0..12).map(line).collect::<String>()
+    );
+    peko.remember_typed("KEY", &key);
+    let text = read_as(at, "r1", &tab, 0).await;
+    for name in ["\"Area\"", "\"Rich\"", "\"Short\""] {
+        let field = reference(&text, name);
+        work.type_text(&tab, field, &key, false).await.unwrap();
+    }
+    let read = crate::tools::builtin::browser::page(&work, &peko, "r1", &tab, 0, 30_000)
+        .await
+        .unwrap();
+    let text = read["text"].as_str().unwrap();
+    assert!(!text.contains("BEGIN") && !text.contains("Zm9v"), "{text}");
+    for wanted in [
+        "field \"Area\" = \"[secret:KEY]",
+        "editable \"Rich\" = \"[secret:KEY]\"",
+        "field \"Short\" = \"[secret:KEY]\"",
+        "\n[secret:KEY]\n",
+        "link \"Go on\" /go?key=[secret:KEY]",
+    ] {
+        assert!(text.contains(wanted), "no {wanted} in:\n{text}");
+    }
+}
+
+async fn address_of(work: &Work, tab: &str, path: &str) -> String {
+    let at = work.place(tab).await.unwrap()["url"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    url::Url::parse(&at).unwrap().join(path).unwrap().into()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn addresses_are_opened_as_they_are_written() {
+    use crate::tools::builtin::browser::whole_address;
+    let Some((desk, _peko, work, tab, _profile)) = at_work("/market").await else {
+        return;
+    };
+    let site = address_of(&work, &tab, "/").await;
+    // As a link on the page is shown.
+    let flat = whole_address(&work, "/flat/12?floor=2", Some(&tab)).await;
+    assert_eq!(flat.unwrap(), format!("{site}flat/12?floor=2"));
+    let nowhere = whole_address(&work, "/flat/12", None).await.unwrap_err();
+    assert!(nowhere.to_string().contains("whole address"), "{nowhere}");
+    let bare = site.trim_start_matches("http://");
+    let whole = whole_address(&work, &format!("{bare}next"), None)
+        .await
+        .unwrap();
+    let opened = work.open(&whole, None).await.unwrap();
+    assert_eq!(work.place(&opened).await.unwrap()["title"], "Second");
+
+    let file = work
+        .open(&format!("{site}file"), None)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        file.contains("a file to download") && !file.contains("ERR_"),
+        "{file}"
+    );
+
+    // A site kept back is, however its address is written.
+    desk.keep_site("127.0.0.1", true).unwrap();
+    let kept = work.open(&whole, None).await.unwrap_err().to_string();
+    assert!(kept.contains("127.0.0.1"), "{kept}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_idle_browser_opens_a_pekos_pages_again() {
+    let Some((desk, peko, work, tab, profile)) = at_work("/market").await else {
+        return;
+    };
+    drop(work);
+    peko.state().last_used = None;
+    desk.tidy().await;
+    let seat = peko.seat();
+    assert!(seat.running().await.is_none(), "stopped");
+    assert!(seat.has_kept());
+
+    let launch = Launch::hidden(&test_browser().unwrap(), profile.path());
+    let next = Browser::launch(&launch).await.unwrap();
+    seat.run_for_tests(next).await;
+    let work = desk.work(&peko).await.unwrap();
+    let (tabs, _) = work.tabs().await.unwrap();
+    assert!(tabs.iter().any(|t| t["tab"] == json!(tab)), "{tabs:?}");
+    let page = work.read(&tab, 0, 30_000).await.unwrap();
+    assert!(page.text.contains("Sencha"), "{}", page.text);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_its_owner_stopped_opens_no_page_again() {
+    let Some((desk, peko, work, _, _profile)) = at_work("/market").await else {
+        return;
+    };
+    drop(work);
+    peko.state().last_used = None;
+    desk.tidy().await;
+    assert!(peko.seat().has_kept());
+    assert!(desk.stop(&peko).await, "it had a page to open");
+    assert!(!peko.seat().has_kept());
+    assert!(!desk.stop(&peko).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peko_stopped_at_the_shared_browser_leaves_the_others_their_pages() {
+    let desk = Arc::new(desk());
+    let at_the_shared_one = |id: &str| {
+        Arc::new(PekoBrowser {
+            who: who(id),
+            own: Seat::new(std::path::PathBuf::from("/nonexistent"), false),
+            seat: RwLock::new(Arc::clone(&desk.shared)),
+            state: Mutex::default(),
+        })
+    };
+    let (ada, nova) = (at_the_shared_one("ada"), at_the_shared_one("nova"));
+    // Put away when idle, and ended without the engine.
+    for idle in [true, false] {
+        let Some((browser, _, site, _profile)) = hidden_at("/market").await else {
+            return;
+        };
+        browser.open(&site, None, &nova.who).await.unwrap();
+        desk.shared.run_for_tests(Arc::clone(&browser)).await;
+        if idle {
+            desk.shared.put_away().await;
+        } else {
+            browser.end_for_tests().await;
+        }
+        assert!(desk.stop(&ada).await, "ada's page, idle: {idle}");
+        assert!(!desk.stop(&ada).await);
+        assert!(desk.shared.has_kept(), "nova's");
+        assert!(desk.stop(&nova).await);
+        assert!(!desk.shared.has_kept());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

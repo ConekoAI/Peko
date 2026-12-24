@@ -41,7 +41,7 @@ impl Tool for TaskTool {
         "Task"
     }
     fn description(&self) -> String {
-        let mut description = "Manage the current session’s todos: create, get, list, or update. Todos track small tasks; use Plan for durable dependency graphs.".to_string();
+        let mut description = "The current session’s todos, for small tasks. Plan keeps durable ones with dependencies.".to_string();
         description.push_str(&format!(
             "\n\nAction create:\n{}",
             self.create.description()

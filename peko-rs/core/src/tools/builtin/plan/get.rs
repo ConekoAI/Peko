@@ -4,7 +4,9 @@ use async_trait::async_trait;
 use peko_tools_core::{Tool, ToolContext};
 use serde_json::json;
 
-use crate::tools::builtin::plan::{require_principal_id, SharedPlanPort};
+use crate::tools::builtin::plan::{
+    plan_error, plan_view, require_principal_id, SharedPlanPort, PLAN_ID_TEXT,
+};
 
 /// Fetch a single plan by id, scoped to the calling principal.
 pub struct PlanGetAction {
@@ -25,7 +27,7 @@ impl Tool for PlanGetAction {
     }
 
     fn description(&self) -> String {
-        r"One plan by `planId`. An unknown planId is an error.".to_string()
+        "One plan, open or closed, with each step's evidence and times.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -34,7 +36,7 @@ impl Tool for PlanGetAction {
             "properties": {
                 "planId": {
                     "type": "string",
-                    "description": "Plan id"
+                    "description": PLAN_ID_TEXT
                 }
             },
             "required": ["planId"]
@@ -61,13 +63,8 @@ impl Tool for PlanGetAction {
             .get_for_principal(&plan_id, &principal_id)
             .await
         {
-            Ok(rec) => Ok(serde_json::to_value(rec)?),
-            Err(peko_plan::PlanError::NotFound) => {
-                Err(anyhow::anyhow!("Plan not found: {plan_id}"))
-            }
-            // Hard errors propagate so the framework surfaces them as
-            // `success=false` with the PlanError::Display message.
-            Err(e) => Err(anyhow::anyhow!("{e}")),
+            Ok(rec) => plan_view(&rec, true),
+            Err(e) => Err(plan_error(&self.plan_port, &plan_id, &principal_id, e).await),
         }
     }
 }
@@ -108,12 +105,29 @@ mod tests {
     async fn get_errors_for_missing_plan() {
         let port = std::sync::Arc::new(TestPlanPort::new());
         let p = peko_subject::PrincipalId::generate();
-        let tool = PlanGetAction::new(port);
-        let got = tool
-            .execute_with_context(json!({ "planId": "plan_doesnotexist" }), &ctx_with(p))
+        let tool = PlanGetAction::new(port.clone());
+        let miss = || async {
+            tool.execute_with_context(
+                json!({ "planId": "plan_doesnotexist" }),
+                &ctx_with(p.clone()),
+            )
             .await
-            .unwrap_err();
-        assert_eq!(got.to_string(), "Plan not found: plan_doesnotexist");
+            .unwrap_err()
+            .to_string()
+        };
+        assert_eq!(
+            miss().await,
+            "Plan not found: plan_doesnotexist. You have no open plans"
+        );
+        let created = PlanCreateAction::new(port)
+            .execute_with_context(
+                json!({ "title": "ship", "nodes": [{ "step": "a" }] }),
+                &ctx_with(p.clone()),
+            )
+            .await
+            .unwrap();
+        let open = format!("{} (ship)", created["planId"].as_str().unwrap());
+        assert!(miss().await.ends_with(&open), "{}", miss().await);
     }
 
     #[tokio::test]
@@ -132,8 +146,11 @@ mod tests {
         let plan_id = created["planId"].as_str().unwrap().to_string();
         let tool = PlanGetAction::new(port);
         let res = tool
-            .execute_with_context(json!({ "planId": plan_id }), &ctx_with(other))
-            .await;
-        assert!(res.is_err(), "PrincipalMismatch must propagate as Err");
+            .execute_with_context(json!({ "planId": plan_id }), &ctx_with(other.clone()))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(res.contains("Plan not found"), "{res}");
+        assert!(!res.contains(&owner.0), "names no other peko: {res}");
     }
 }

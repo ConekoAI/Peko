@@ -101,13 +101,53 @@ impl Seat {
         lock(&self.opened).is_some_and(|at| at.elapsed() <= span)
     }
 
-    /// Quit the browser. Returns whether one was running.
+    /// Quit the browser, and open pekos' pages again when it next starts.
+    /// The person's stay closed.
+    pub(super) async fn put_away(&self) {
+        let mut slot = self.running.lock().await;
+        let Some(browser) = slot.take() else { return };
+        // Learn of the pages as they are now.
+        let _ = browser.tabs().await;
+        let mut kept = browser.kept().await;
+        kept.persons.clear();
+        *lock(&self.kept) = Some(kept);
+        browser.quit().await;
+    }
+
+    /// Have `browser` run here, as one started for the seat does.
+    #[cfg(test)]
+    pub(super) async fn run_for_tests(&self, browser: Arc<Browser>) {
+        let kept = lock(&self.kept).take();
+        if let Some(kept) = kept {
+            browser.take_over(kept).await;
+        }
+        *self.running.lock().await = Some(browser);
+    }
+
+    /// Whether pekos have pages to open again when it next starts.
+    pub fn has_kept(&self) -> bool {
+        lock(&self.kept).as_ref().is_some_and(Kept::has_pekos)
+    }
+
+    /// Open none of the pages of peko `id` again when it next starts.
+    /// Returns whether there were any.
+    pub(super) fn forget_pages_of(&self, id: &str) -> bool {
+        lock(&self.kept)
+            .as_mut()
+            .is_some_and(|kept| kept.forget_pages_of(id))
+    }
+
+    /// Quit the browser for good: no page of it opens again. Returns
+    /// whether one was running or had pages to open.
     pub(super) async fn quit(&self) -> bool {
-        let stopped = self.running.lock().await.take();
+        let mut slot = self.running.lock().await;
+        let had_pages = self.has_kept();
+        *lock(&self.kept) = None;
+        let stopped = slot.take();
         if let Some(browser) = stopped.as_ref() {
             browser.quit().await;
         }
-        stopped.is_some()
+        stopped.is_some() || had_pages
     }
 }
 

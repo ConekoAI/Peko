@@ -164,7 +164,6 @@ fn assert_child_receipts(cli: &PekoCli, principal: &str, expected: &[&str]) {
                             .collect();
                         let receipt: serde_json::Value =
                             serde_json::from_str(&text).expect("Agent receipt JSON");
-                        assert_eq!(receipt["success"], true, "{receipt}");
                         assert_eq!(receipt["status"], "completed", "{receipt}");
                         outputs.push(
                             receipt["output"]

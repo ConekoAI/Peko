@@ -4,7 +4,9 @@ use async_trait::async_trait;
 use peko_tools_core::{Tool, ToolContext};
 use serde_json::json;
 
-use crate::tools::builtin::tasks::{missing_session_error, require_session_id, SharedTodoRuntime};
+use crate::tools::builtin::tasks::{
+    common::todo_not_found, missing_session_error, require_session_id, SharedTodoRuntime,
+};
 
 /// Read a planning todo from the current session.
 pub struct TaskGetAction {
@@ -26,7 +28,7 @@ impl Tool for TaskGetAction {
     }
 
     fn description(&self) -> String {
-        r"One todo by `taskId`; an unknown id is an error.".to_string()
+        r"One todo.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -35,7 +37,7 @@ impl Tool for TaskGetAction {
             "properties": {
                 "taskId": {
                     "type": "string",
-                    "description": "The todo id returned by Task action create (e.g., 'todo:abc123')."
+                    "description": "The todo's id, from `create` or `list`"
                 }
             },
             "required": ["taskId"]
@@ -60,7 +62,7 @@ impl Tool for TaskGetAction {
 
         match self.runtime.get_todo(&session_id, task_id).await? {
             Some(todo) => Ok(serde_json::to_value(todo)?),
-            None => Err(anyhow::anyhow!("Todo not found: {task_id}")),
+            None => Err(todo_not_found(task_id)),
         }
     }
 }
@@ -101,7 +103,10 @@ mod tests {
             .execute_with_context(json!({"taskId": "todo:nope"}), &ctx)
             .await
             .unwrap_err();
-        assert_eq!(result.to_string(), "Todo not found: todo:nope");
+        assert_eq!(
+            result.to_string(),
+            "Todo not found: todo:nope. `list` shows this session's todos"
+        );
     }
 
     #[tokio::test]

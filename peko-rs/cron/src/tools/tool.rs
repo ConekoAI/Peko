@@ -67,7 +67,10 @@ impl Tool for CronTool {
         "Cron"
     }
     fn description(&self) -> String {
-        let mut description = "Your scheduled jobs: create, list, delete, update, trigger, or history. Name an existing job by `id` or `label`.".to_string();
+        let mut description = format!(
+            "Your scheduled jobs. The runtime's own jobs ({}) are deleted or paused only when your owner asks in a message of their own; retune them with `update`.",
+            crate::SEEDED_JOB_IDS.join(", ")
+        );
         description.push_str(&format!(
             "\n\nAction create:\n{}",
             self.create.description()
@@ -107,6 +110,24 @@ impl Tool for CronTool {
     fn parallelizable(&self) -> bool {
         false
     }
+    /// `job_id`, the name runs and logs give it, is read as `id`.
+    async fn resolve_call(
+        &self,
+        params: &Value,
+        _ctx: &ToolContext,
+    ) -> anyhow::Result<Option<Value>> {
+        let mut out = params.clone();
+        let Some(id) = out.as_object_mut().and_then(|p| p.remove("job_id")) else {
+            return Ok(None);
+        };
+        if !id.is_null() {
+            if out.get("id").is_some_and(|other| !other.is_null()) {
+                anyhow::bail!("Cron: name the job once, in `id`; the call has `id` and `job_id`");
+            }
+            out["id"] = id;
+        }
+        Ok(Some(out))
+    }
     async fn execute(&self, params: Value) -> anyhow::Result<Value> {
         self.handler(&params)?.execute(params).await
     }
@@ -115,6 +136,7 @@ impl Tool for CronTool {
         params: Value,
         ctx: &ToolContext,
     ) -> anyhow::Result<Value> {
+        let params = self.resolve_call(&params, ctx).await?.unwrap_or(params);
         self.handler(&params)?
             .execute_with_context(params, ctx)
             .await

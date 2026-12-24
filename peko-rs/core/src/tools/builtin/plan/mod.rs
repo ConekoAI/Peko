@@ -17,7 +17,7 @@ pub(crate) use mark_step::PlanMarkStepAction;
 pub(crate) use record_evidence::PlanRecordEvidenceAction;
 
 use anyhow::Result as AnyhowResult;
-use peko_plan::{NodeId, PlanNodeStatus, PlanPort};
+use peko_plan::{NodeId, PlanError, PlanNodeStatus, PlanPort, PlanRecord};
 use peko_subject::PrincipalId;
 use peko_tools_core::ToolContext;
 use std::sync::Arc;
@@ -52,10 +52,98 @@ pub fn require_principal_id(ctx: &ToolContext) -> AnyhowResult<PrincipalId> {
         .map(PrincipalId)
 }
 
+// One text per field that several actions take: the model sees one.
+const PLAN_ID_TEXT: &str = "The plan's id";
+const NODE_ID_TEXT: &str = "The step's id. For a new step: your own short id, unique in this plan (e.g. draft, send); left out, one is made";
+const STATUS_TEXT: &str = "The step's state; a new step is pending";
+const REASON_TEXT: &str = "Why the step is blocked or failed, or why the plan is closed";
+const CHECK_AT_TEXT: &str = "When to come back to the step: a length from now (30m, 4h, 7d, 2w), a date, or an RFC 3339 time; '' clears it";
+
+/// A plan as the tool shows it: its steps with their state and whatever
+/// else is set, or, with `full`, everything recorded.
+pub(crate) fn plan_view(plan: &PlanRecord, full: bool) -> AnyhowResult<serde_json::Value> {
+    let nodes: Vec<serde_json::Value> = plan
+        .nodes
+        .iter()
+        .map(|node| {
+            let mut view = serde_json::json!({
+                "nodeId": node.node_id,
+                "step": node.step,
+                "status": node.status.as_str(),
+            });
+            if !node.depends_on.is_empty() {
+                view["dependsOn"] = serde_json::json!(node.depends_on);
+            }
+            if let Some(at) = node.check_at {
+                view["checkAt"] = serde_json::json!(at);
+            }
+            if let PlanNodeStatus::Blocked { reason, .. } | PlanNodeStatus::Failed { reason, .. } =
+                &node.status
+            {
+                if !reason.is_empty() {
+                    view["reason"] = serde_json::json!(reason);
+                }
+            }
+            if full {
+                if let Some(evidence) = &node.evidence {
+                    view["evidence"] = serde_json::to_value(evidence)?;
+                }
+                view["createdAt"] = serde_json::json!(node.created_at);
+                view["updatedAt"] = serde_json::json!(node.updated_at);
+            }
+            Ok(view)
+        })
+        .collect::<AnyhowResult<_>>()?;
+    let mut view = serde_json::json!({
+        "planId": plan.plan_id,
+        "title": plan.title,
+        "nodes": nodes,
+    });
+    if let Some(closed) = &plan.closed {
+        view["closed"] = serde_json::to_value(closed)?;
+    }
+    if full {
+        view["createdAt"] = serde_json::json!(plan.created_at);
+        view["updatedAt"] = serde_json::json!(plan.updated_at);
+    }
+    Ok(view)
+}
+
+/// `error` for the caller; a plan that is not there names the open ones.
+pub(crate) async fn plan_error(
+    port: &SharedPlanPort,
+    plan_id: &str,
+    principal_id: &PrincipalId,
+    error: PlanError,
+) -> anyhow::Error {
+    if !matches!(
+        error,
+        PlanError::NotFound | PlanError::PrincipalMismatch { .. }
+    ) {
+        return anyhow::anyhow!("{error}");
+    }
+    let open: Vec<String> = port
+        .list_for_principal(principal_id)
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|plan| plan.closed.is_none())
+        .map(|plan| format!("{} ({})", plan.plan_id, plan.title))
+        .collect();
+    if open.is_empty() {
+        anyhow::anyhow!("Plan not found: {plan_id}. You have no open plans")
+    } else {
+        anyhow::anyhow!(
+            "Plan not found: {plan_id}. Your open plans: {}",
+            open.join(", ")
+        )
+    }
+}
+
 /// Parse the structured `PlanNodeStatus` from the JSON a tool receives.
-/// `blocked` and `failed` need reason + timestamp; the other variants
-/// take no extra payload.
-pub fn parse_status_param(s: &str) -> AnyhowResult<PlanNodeStatus> {
+/// `blocked` and `failed` carry `reason` (empty when none is given) and
+/// the time; the other variants take no extra payload.
+pub fn parse_status_param(s: &str, reason: Option<&str>) -> AnyhowResult<PlanNodeStatus> {
     use chrono::Utc;
     match s {
         "pending" => Ok(PlanNodeStatus::Pending),
@@ -64,14 +152,35 @@ pub fn parse_status_param(s: &str) -> AnyhowResult<PlanNodeStatus> {
             completed_at: Utc::now(),
         }),
         "blocked" => Ok(PlanNodeStatus::Blocked {
-            reason: "set by tool".to_string(),
+            reason: reason.unwrap_or_default().to_string(),
             since: Utc::now(),
         }),
         "failed" => Ok(PlanNodeStatus::Failed {
-            reason: "set by tool".to_string(),
+            reason: reason.unwrap_or_default().to_string(),
             last_attempt_at: Utc::now(),
         }),
         other => Err(anyhow::anyhow!("unknown plan node status: {other}")),
+    }
+}
+
+/// The state that a step's `status` and `reason` ask for; `None` without
+/// `status`.
+fn status_of(step: &serde_json::Value) -> AnyhowResult<Option<PlanNodeStatus>> {
+    let text = |field: &str| step.get(field).and_then(serde_json::Value::as_str);
+    let reason = text("reason").filter(|reason| !reason.trim().is_empty());
+    match text("status") {
+        // Only these two keep it.
+        Some(status) if reason.is_some() && !matches!(status, "blocked" | "failed") => {
+            Err(anyhow::anyhow!(
+                "`reason` goes with `blocked` or `failed`, not `{status}`: leave it out, and \
+                 record what the step produced with `record_evidence`"
+            ))
+        }
+        Some(status) => parse_status_param(status, reason).map(Some),
+        None if reason.is_some() => Err(anyhow::anyhow!(
+            "`reason` goes with `status`: give `blocked` or `failed` too"
+        )),
+        None => Ok(None),
     }
 }
 
@@ -118,10 +227,9 @@ impl CheckAtParam {
     }
 }
 
-/// Parse a step's `checkAt` (ADR-084): an RFC 3339 time, or a relative
-/// duration from now (`"90m"`, `"2d"`) so the model does no clock
-/// arithmetic. An empty string clears it; an absent or null value leaves
-/// it alone.
+/// Parse a step's `checkAt` (ADR-084): a time, a date, or a length from now
+/// (`"90m"`, `"2d"`) so the model does no clock arithmetic. An empty string
+/// clears it; an absent or null value leaves it alone.
 pub fn parse_check_at(value: Option<&serde_json::Value>) -> AnyhowResult<CheckAtParam> {
     let raw = match value {
         None | Some(serde_json::Value::Null) => return Ok(CheckAtParam::Unchanged),
@@ -133,17 +241,19 @@ pub fn parse_check_at(value: Option<&serde_json::Value>) -> AnyhowResult<CheckAt
     if raw.is_empty() {
         return Ok(CheckAtParam::Clear);
     }
-    if let Ok(at) = chrono::DateTime::parse_from_rfc3339(raw) {
-        return Ok(CheckAtParam::At(at.with_timezone(&chrono::Utc)));
-    }
-    let at = peko_cron::tools::parse_duration_ms(raw)
-        .and_then(|ms| peko_cron::tools::time_after(chrono::Utc::now(), ms))
-        .map_err(|_| {
-            anyhow::anyhow!(
-                "'checkAt' must be an RFC 3339 time or a duration like \"90m\" or \"2d\", got {raw:?}"
-            )
-        })?;
-    Ok(CheckAtParam::At(at))
+    peko_cron::tools::parse_when(
+        raw,
+        chrono::Utc::now(),
+        &chrono::Local,
+        peko_cron::tools::When::Ahead,
+    )
+    .map(CheckAtParam::At)
+    .map_err(|_| {
+        anyhow::anyhow!(
+            "checkAt: use a time ahead such as 30m, 4h, 7d or 2w, or an RFC 3339 time; \
+             got {raw:?}"
+        )
+    })
 }
 
 /// Resolve a `NodeId` from a string the LLM supplied. User-supplied
@@ -170,7 +280,7 @@ pub struct TestPlanPort {
 }
 
 #[cfg(test)]
-use peko_plan::{NodeEvidence, PlanNode, PlanRecord};
+use peko_plan::{NodeEvidence, PlanNode};
 
 #[cfg(test)]
 impl TestPlanPort {
@@ -266,18 +376,21 @@ mod check_at_tests {
     #[test]
     fn a_check_in_is_a_time_or_a_length_that_fits_one() {
         let parse = |text: &str| parse_check_at(Some(&serde_json::json!(text)));
-        assert!(matches!(parse("90m"), Ok(CheckAtParam::At(_))));
+        for good in ["90m", "2w", "2030-01-31", "2030-01-31T09:00Z"] {
+            assert!(matches!(parse(good), Ok(CheckAtParam::At(_))), "{good}");
+        }
         for bad in [
             "5天",
             "99999999999999d",
             "200000000000d",
             "18446744073709551615",
+            "60",
         ] {
             let error = match parse(bad) {
                 Ok(_) => panic!("{bad} is no check-in"),
                 Err(e) => e.to_string(),
             };
-            assert!(error.contains("'checkAt' must be"), "{error}");
+            assert!(error.contains("checkAt: use"), "{error}");
         }
     }
 }

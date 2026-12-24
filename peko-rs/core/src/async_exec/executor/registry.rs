@@ -196,11 +196,16 @@ impl AsyncTaskEntry {
         self.result = Some(result);
     }
 
-    /// Snapshot the progress buffer, trimmed to `max_bytes` from the tail.
-    /// Returns `None` when the task has no progress buffer or nothing has
-    /// been appended yet.
+    /// What the task has printed: the last of it while it runs, all the
+    /// buffer holds once it ended without a result. `None` when it has a
+    /// result, or printed nothing.
     #[must_use]
-    pub fn partial_output(&self, max_bytes: usize) -> Option<String> {
+    pub fn partial_output(&self) -> Option<String> {
+        let max_bytes = match self.status {
+            AsyncTaskStatus::Completed { .. } => return None,
+            AsyncTaskStatus::Pending | AsyncTaskStatus::Running => PARTIAL_OUTPUT_PREVIEW_BYTES,
+            _ => peko_tools_core::background::PROGRESS_MAX_BYTES,
+        };
         let buf = self.progress.as_ref()?;
         let guard = buf
             .lock()
@@ -273,10 +278,8 @@ impl AsyncTaskEntry {
 // AsyncTaskRegistry
 // ================================================================================
 
-/// Cap on the partial-output preview surfaced through the completion
-/// event and `Async action output` — the agent gets a window into what the task
-/// produced, not the whole thing.
-pub const PARTIAL_OUTPUT_PREVIEW_BYTES: usize = 4 * 1024;
+/// How much of a running task's printed output `Async action output` shows.
+const PARTIAL_OUTPUT_PREVIEW_BYTES: usize = 4 * 1024;
 
 /// Registry for tracking async tasks.
 ///
@@ -362,15 +365,24 @@ impl AsyncTaskRegistry {
             .collect()
     }
 
+    /// Drop finished tasks: background work a day after it ended, so its
+    /// result can still be read, and calls that were waited for after five
+    /// minutes.
     pub fn cleanup_completed(&mut self) -> usize {
+        let now = chrono::Utc::now();
         let to_remove: Vec<_> = self
             .tasks
             .iter()
             .filter(|(_, entry)| {
                 entry.status.is_terminal()
                     && entry.config.cleanup_after_delivery
-                    && entry.completed_at.is_some_and(|t| {
-                        chrono::Utc::now().signed_duration_since(t).num_seconds() > 300
+                    && entry.completed_at.is_some_and(|ended| {
+                        let kept = if entry.config.deliver_completion {
+                            chrono::Duration::days(1)
+                        } else {
+                            chrono::Duration::minutes(5)
+                        };
+                        now.signed_duration_since(ended) > kept
                     })
             })
             .map(|(id, _)| id.clone())
@@ -441,7 +453,8 @@ impl AsyncTaskRegistry {
         })
     }
 
-    /// Cancel a task by ID, returning structured result.
+    /// Cancel a task by ID: its body is told to stop, and it counts as
+    /// cancelled from here on.
     pub fn cancel(&mut self, task_id: &AsyncTaskId) -> CancelResult {
         match self.tasks.get_mut(task_id) {
             Some(entry) => {
@@ -449,6 +462,7 @@ impl AsyncTaskRegistry {
                 if entry.status.is_terminal() {
                     CancelResult::AlreadyTerminal { previous }
                 } else {
+                    entry.signal_cancel();
                     entry.status = AsyncTaskStatus::Cancelled;
                     entry.completed_at = Some(chrono::Utc::now());
                     entry.notify_completion();

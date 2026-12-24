@@ -296,7 +296,11 @@ pub(crate) async fn install_principal_services(
             tooling.services().channel_port(),
             bindings.workspace.as_deref(),
         ) {
-            crate::security::access_edit::register(std::path::Path::new(workspace), &dir);
+            crate::security::access_edit::register(
+                std::path::Path::new(workspace),
+                &dir,
+                Some(&port),
+            );
             tools.push(Arc::new(crate::tools::builtin::AccessTool::new(
                 port,
                 std::path::PathBuf::from(workspace),

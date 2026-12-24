@@ -6,6 +6,54 @@ All notable changes to Peko.
 
 ### Changed
 
+- **A peko's tools take 15% less room in every model call, and say what
+  they do.** The descriptions of all 36 built-in tools were checked against
+  what the tools do. How to write a page with buttons, and how to connect an
+  MCP server, are now pages of the peko's manual.
+- **A peko reads files and command output as they are.** `Read`, `Grep` and
+  `Bash` reach the model as plain text, not as one long escaped line. A
+  failing command starts with its exit code, and a long file says which
+  lines were shown and where to go on.
+- **A tool call with a misspelled field is refused, not half done.** The
+  answer names the field and lists the ones the tool takes, and a wrong
+  choice gets the whole list of valid ones. More than half of the tools used
+  to ignore it and report success.
+- **Small slips in a tool call no longer cost a second try.** A list,
+  object, number or yes/no value sent as text, a single text where a list is
+  wanted, and an empty value for an optional field are read as what they
+  plainly mean.
+- **A browser action returns what changed** instead of the whole page
+  again, and a failed one gives the reason together with the page.
+- **A peko names the steps of its plans itself**, with short words such as
+  `draft`, so a plan whose steps depend on each other is made in one go. A
+  closed plan stays closed, and a list shows closed plans on one line each.
+  Peko 0.19 and older cannot read a plan with such step names.
+- **A peko can add people to a group by name**, and take a board item in the
+  same step that adds it. An approval request about a group names everyone
+  in it.
+- **A peko sees how its scheduled jobs are doing.** `Cron` lists each job's
+  last run, its status and the next run in the job's time zone. A job can be
+  named by id or by label. Giving two schedules is refused, and a delay
+  needs its unit (`60s`, not `60`).
+- **A scheduled job is checked when it is made**, not at its first run. One
+  that could never run, or a setting that would do nothing (a time limit on
+  a message, a time zone on an interval), is refused with the reason.
+  A job from an older version that passes a field its tool does not have
+  runs without it, with a warning in the log.
+- **Times are read the way they are written.** A check-in, an access rule's
+  end and the tool record take a date, a local date and time, or a length
+  such as `90m`, `2d` or `1w`.
+- **`Glob` takes wildcards anywhere and braces**, such as
+  `skills/*/SKILL.md` and `*.{ts,tsx}`. Names with brackets such as
+  `**/[id]/page.tsx` are found too. `Glob` and `Grep` name files the way
+  `Read` takes them.
+- **`Agent` `branch` and `compact` no longer take a `role`.** It was
+  ignored. A scheduled job that passes one is refused: remove `role` from
+  it.
+- A long background result is kept for a day, not five minutes, while the
+  engine runs. The peko gets its beginning and its end.
+- A message that joins a running turn says so in `peko send` and in a job's
+  history, instead of showing an internal session id.
 - **Old approval requests are cleaned up.** A request is removed 30 days
   after it expired.
 - **Long web chats no longer hold up the computer's connection to
@@ -33,6 +81,167 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **Scheduled jobs that name weekdays by number run on the right day.**
+  `0 9 * * 1` is Monday; it used to run on Sunday. Days are 0 to 7, with 0
+  and 7 both Sunday, or names such as `mon-fri`. Jobs already set with
+  numbers move to the day they were meant for, after one last run at the
+  time already set. If you shifted the number to get the right day, change
+  it back.
+- **Visitors no longer reach work a peko does in the background for you.**
+  In a conversation with someone else, `Async` could list, read and stop
+  tasks started for you or in another conversation. Such a conversation now
+  reaches only its own.
+- **A rule for one workflow or skill holds however its name is written.** On
+  macOS and Windows, a visitor could get past a `deny` in `ACCESS.toml` with
+  other upper and lower case.
+- **A rule for one tool of an MCP server is followed.** `Access` and
+  `ACCESS.toml` took rows such as `"mcp:orders/refund" = "deny"`, but every
+  tool of an allowed server ran, for visitors and for the peko itself. If
+  you set such rows, they now take effect.
+- **`deny` always refuses.** Where unlisted calls go to you, a denied tool or
+  MCP server was put to you as a request instead. Denying an MCP server now
+  also stops the `MCP` tool from reading that server's resources and prompts,
+  and a visitor's peko is no longer offered tools it is denied.
+- **Your other pekos keep to their column when you give them your
+  clearance.** With `clearance = "owner"` under `[mine]`, such a peko counted
+  as you: it passed every `deny` there and could change who may do what.
+  `budget` and `post:` rows under `[mine]` now count too.
+- **Always allows the call you were shown, not more.** For one workflow or
+  one tool of an MCP server, it allowed all of them, even one you had denied.
+  For a folder or a whole server, what you keep back in it, for everyone or
+  in one group, stays kept back, and what you opened until some day still
+  closes then. The same holds when you allow a request.
+- **`allow` for a whole tool or MCP server skips the reviewer** for its
+  workflows and tools too. One with a `review` row of its own is still
+  reviewed.
+- **A rule about one file or folder is followed.** Rows such as
+  `"read:public/salaries.md" = "deny"` were taken and shown by `Access`, but
+  a visitor who could read `public` could still read, search and be sent the
+  file. The row closest to the path now decides, `ask` and `propose` work
+  for paths too, and searches skip what is denied. In your own column such a
+  row holds for the peko's file tools; `Bash` can still open the file. If you
+  set such rows, they now take effect.
+- **`ask` and rows for a part work on their own.** Asking you about one
+  workflow, or about an MCP server, used to refuse the call when unlisted
+  calls are refused.
+- **An access rule that would hold for nothing is no longer reported as
+  done.** `Access` corrects upper and lower case (`glob` left `Glob` allowed)
+  and refuses a tool that does not exist. When a rule names a workflow, a
+  skill, an MCP server or one of its tools that is not there now, the peko
+  says so. A rule for a workflow with a dot in its name, such as
+  `pay.v2.py`, now holds. A pattern such as `read:public/*.md` is refused,
+  because a rule names one file or folder. When `ACCESS.toml` has two
+  spellings of one rule in the same section, the stricter one holds.
+- **Taking away a `deny` counts as giving access** when something else then
+  allows the call. After the peko read words that are not yours, or in an
+  edit of `ACCESS.toml` by hand, it waits for your Confirm. So does an undo
+  that gives something back. A higher spending limit for visitors, or a
+  website chat opened to people who are not signed in, counts too. So does
+  turning back on what you had turned off for yourself, and turning a hook on
+  or off for someone. A change that takes access away no longer waits.
+- **A confirmed access change does what its card said.** When the file has
+  changed since the card was made and the change would do more now, nothing
+  is changed and a new card says what it does.
+- **Someone with two addresses has one set of rules.** A rule set for a
+  person or peko by their other address went into a second section, which hid
+  the first one or did nothing.
+- **An edit of `ACCESS.toml` by hand that gives someone more is in force only
+  once you confirm it.**
+  While its card waited, any other change (a rule you set, *Always*, saving
+  Sharing) put the edit in force without telling you. Such a change is now
+  refused, and says to answer the card first. Confirm keeps the edit the card
+  showed and no later one, a file with an error cannot be confirmed, and the
+  card goes away when you put the file back. The rules that `peko import
+  --force` brings are in force at once.
+- **Saving Sharing in Peko Chat keeps the rules it does not show.** Changing
+  one switch could remove a person's denied tools, tags and clearance, and
+  then stop the next save. Turning off something that had been allowed in
+  words did nothing. A change for Everyone leaves people with their own rules
+  what they had. Where no one rule can say that, as for a service someone has
+  in one group only, nothing is saved and the page says what to choose.
+  Someone who may change a folder can read it, and what you turn off comes to
+  you where their requests do. The page names those who have rules it does
+  not show, a rule for one group or until some day included.
+- **A link in a folder visitors may use no longer leads them out of it.**
+  With a link to another folder there, a path such as `link/../pay.txt`
+  could read or change a file outside, a link to a missing file could
+  create it, and a `Glob` pattern that began with a link listed the folder
+  behind it. The same holds for folders lent to pekos on other computers. A
+  file written through such a path no longer leaves empty folders behind.
+- **Protected files are protected in any spelling.** On macOS and Windows,
+  `kb/conventions.md` or `access.toml` got past the check for
+  `kb/CONVENTIONS.md` and `ACCESS.toml`.
+- **A hook a peko writes waits for your Confirm however its path is
+  written**, such as `Hooks/x/hook.toml`, with `..` or through a link.
+- **A refused visitor is not told whom the peko knows.** The refusal used to
+  say whether a name was known, or shared by several people.
+- **A secret typed into a page or window stays out of what the peko reads
+  back** when the page shows it cut short, on one line, escaped, in a link
+  or in a script, and when another secret begins the same way.
+- **Stopping background work really ends it.** `Async` `stop` said a task
+  was cancelled while its command or helper kept running.
+- **What a failed or stopped background command had printed can be read**
+  with `Async` `output`.
+- **Questions and suggested replies show up in groups.** They were lost
+  when a peko answered a person in a group.
+- **Pekos read web pages as they look.** In the browser, words and table
+  cells no longer run together (12 and 4 read as 124), and boxes that hold
+  buttons or long text are listed with everything in them. A grid that is
+  not a table is read cell by cell.
+- **Pekos can fill in more forms.** Date, time, colour and slider fields can
+  be set, and checkboxes drawn by their label can be ticked. Typing in a
+  date field used to do nothing and report success. When something covers a
+  button, the peko is told what, and nothing is pressed.
+- **A click presses the control the peko chose.** Clicking a card could
+  press a button in its middle. Fields that are switched off are marked
+  and refused, and buttons in a frame with a border are hit. A menu the
+  mouse left open is moved away from, a dialog that is closing gets a moment
+  to go, and controls in a closed section are said to be hidden.
+- **A peko's list of models no longer includes connection details.** Header
+  values, which can hold keys, credential names and server addresses are
+  left out.
+- **The limit on the cost of one call looks at the model a helper will
+  use.** Picking a dear model from a cheap conversation got past
+  `cost_per_call_max`.
+- **`Session` `history` shows the latest messages**, not the oldest, and
+  only what was said when tool calls are left out.
+- **Reactions no longer take the place of messages** when a peko reads or
+  searches a conversation.
+- **A relative folder means the peko's own folder everywhere.** `Glob`,
+  `Grep` and `Bash` looked elsewhere, so a search of `.` came back empty.
+- **A command that leaves something running no longer holds the call.**
+  `Bash` returns when its shell exits, and a server started with `&` lives
+  on. A timeout shows what the command had printed, and long output keeps
+  its end, where the errors are. `timeout` also holds in scheduled jobs and
+  through `Async`.
+- **`Read` no longer fills a conversation with the bytes of a binary
+  file.** Text with a few odd bytes, and UTF-16 text from Windows, is read
+  as text.
+- **`Grep` gives complete answers.** A limit counts files when it lists
+  files, and a wrong `include` is an error instead of "no matches". A very
+  long line is cut around the match.
+- **`Edit` works across lines in files with Windows line endings**, and a
+  failed edit shows the text it nearly matched.
+- **A half-written access change no longer removes a rule.** A setting sent
+  without a value is refused; only `default` removes it.
+  An end date that has passed, or one on a setting that cannot end, is
+  refused instead of being ignored.
+- **The nightly memory pass can add to the end of `kb/MEMORY.md`.** It was
+  told that it removed entries.
+- **A peko's browser tabs come back after the browser stops for being
+  idle.**
+- **Stopping a peko keeps the result of what it had finished**, and a call
+  that did not finish says it may have taken effect.
+- **A peko can try again once it has fixed the cause.** After two identical
+  failures a call was refused for the rest of the run.
+- **One broken MCP server no longer hides the others** when all are
+  refreshed.
+- **A post with files says whom it was sent for**, as other posts do.
+- **A short helper name means a session directly under the peko's own.**
+  `Agent` could pick up a deeper one with the same name.
+- An undo that could not put any file back can be tried again.
+- The nightly memory pass no longer asks a peko to write in `kb/inbox/`,
+  where only the engine writes.
 - **A reply interrupted partway is no longer doubled.** When the connection
   to the model drops in the middle of an answer and Peko asks again, only
   the new answer is saved and posted, and a tool call from the broken

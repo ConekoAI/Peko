@@ -5,7 +5,9 @@ use async_trait::async_trait;
 use peko_tools_core::{Tool, ToolContext};
 use serde_json::json;
 
-use crate::tools::builtin::plan::{require_principal_id, SharedPlanPort};
+use crate::tools::builtin::plan::{
+    plan_error, require_principal_id, SharedPlanPort, PLAN_ID_TEXT, REASON_TEXT,
+};
 
 /// Close an open plan. Records a `ClosedState` with the supplied
 /// reason. Second close on the same plan returns
@@ -29,16 +31,15 @@ impl Tool for PlanCloseAction {
     }
 
     fn description(&self) -> String {
-        r"Close an open plan with a short `reason`. Returns `{planId, closedAt, reason}`; closing a closed plan is an error."
-            .to_string()
+        "Close an open plan; a closed plan takes no more changes.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
         json!({
             "type": "object",
             "properties": {
-                "planId": { "type": "string" },
-                "reason": { "type": "string", "description": "Short reason for closure." }
+                "planId": { "type": "string", "description": PLAN_ID_TEXT },
+                "reason": { "type": "string", "description": REASON_TEXT }
             },
             "required": ["planId","reason"]
         })
@@ -64,9 +65,13 @@ impl Tool for PlanCloseAction {
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow::anyhow!("Plan action close requires 'reason'"))?
             .to_string();
-        self.plan_port
+        if let Err(e) = self
+            .plan_port
             .close(&plan_id, &principal_id, reason.clone())
-            .await?;
+            .await
+        {
+            return Err(plan_error(&self.plan_port, &plan_id, &principal_id, e).await);
+        }
         Ok(json!({
             "planId": plan_id,
             "reason": reason,

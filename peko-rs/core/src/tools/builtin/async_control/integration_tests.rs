@@ -72,6 +72,19 @@ mod tests {
         /// Kept alive here: the runtime holds it weakly.
         _core: Arc<ToolingRuntime>,
         tool: AsyncTool,
+        runtime: crate::tools::builtin::async_control::SharedAsyncRuntime,
+    }
+
+    impl AsyncToolRig {
+        /// The session a task is attributed to.
+        async fn session_of(&self, task_id: &str) -> String {
+            let task = self
+                .runtime
+                .lookup(task_id, &peko_tools_core::ActingFor::runtime())
+                .await
+                .expect("task");
+            task.parent_session_key
+        }
     }
 
     /// Construct a runtime with `StubTool` (and optionally
@@ -110,7 +123,8 @@ mod tests {
 
         AsyncToolRig {
             _core: core,
-            tool: AsyncTool::new(handle),
+            tool: AsyncTool::new(handle.clone()),
+            runtime: handle,
         }
     }
 
@@ -158,7 +172,10 @@ mod tests {
         // Async action output now reads a terminal entry.
         let output = rig
             .tool
-            .execute(serde_json::json!({"action":"output","task_id": task_id}))
+            .execute_with_context(
+                serde_json::json!({"action":"output","task_id": task_id}),
+                &owner_ctx(),
+            )
             .await
             .expect("Async action output reads terminal entry");
         assert_eq!(output["is_terminal"], serde_json::json!(true));
@@ -172,13 +189,17 @@ mod tests {
         // Async action status sees the same terminal entry.
         let status = rig
             .tool
-            .execute(serde_json::json!({"action":"status","task_id": task_id}))
+            .execute_with_context(
+                serde_json::json!({"action":"status","task_id": task_id}),
+                &owner_ctx(),
+            )
             .await
             .expect("Async action status returns entry");
         assert_eq!(status["is_terminal"], serde_json::json!(true));
         assert_eq!(status["status"], "completed");
         assert_eq!(
-            status["parent_session_key"], "session_under_test",
+            rig.session_of(task_id).await,
+            "session_under_test",
             "no ctx: legacy session-key cell remains the fallback stamp",
         );
     }
@@ -201,9 +222,10 @@ mod tests {
             .await
             .expect("spawn with ctx");
         let task_id = receipt["task_id"].as_str().expect("task_id");
-        let status = poll_terminal(&rig, task_id, "completed").await;
+        poll_terminal(&rig, task_id, "completed").await;
         assert_eq!(
-            status["parent_session_key"], "ctx-session-A",
+            rig.session_of(task_id).await,
+            "ctx-session-A",
             "ctx session id must stamp, not the cell value"
         );
     }
@@ -232,10 +254,10 @@ mod tests {
             ));
         }
         for (task_id, expected) in &task_ids {
-            let status = poll_terminal(&rig, task_id, "completed").await;
+            poll_terminal(&rig, task_id, "completed").await;
             assert_eq!(
-                status["parent_session_key"],
-                serde_json::json!(expected),
+                rig.session_of(task_id).await,
+                *expected,
                 "task {task_id} must carry its own caller's stamp"
             );
         }
@@ -271,10 +293,13 @@ mod tests {
         let start = std::time::Instant::now();
         let output = rig
             .tool
-            .execute(serde_json::json!({"action":"output",
-                "task_id": task_id,
-                "block": false,
-            }))
+            .execute_with_context(
+                serde_json::json!({"action":"output",
+                    "task_id": task_id,
+                    "block": false,
+                }),
+                &owner_ctx(),
+            )
             .await
             .expect("block:false returns immediately");
         let elapsed = start.elapsed();
@@ -310,7 +335,10 @@ mod tests {
 
         let result = rig
             .tool
-            .execute(serde_json::json!({"action":"stop","task_id": task_id}))
+            .execute_with_context(
+                serde_json::json!({"action":"stop","task_id": task_id}),
+                &owner_ctx(),
+            )
             .await
             .expect("Async action stop returns response");
         assert_eq!(result["success"], serde_json::json!(true));
@@ -342,7 +370,10 @@ mod tests {
         // scheduler timing; we accept either so the test isn't flaky.
         let result = rig
             .tool
-            .execute(serde_json::json!({"action":"stop","task_id": task_id}))
+            .execute_with_context(
+                serde_json::json!({"action":"stop","task_id": task_id}),
+                &owner_ctx(),
+            )
             .await
             .unwrap();
         assert_eq!(result["success"], serde_json::json!(true));
@@ -358,7 +389,10 @@ mod tests {
         for _ in 0..40 {
             let status = rig
                 .tool
-                .execute(serde_json::json!({"action":"status","task_id": task_id}))
+                .execute_with_context(
+                    serde_json::json!({"action":"status","task_id": task_id}),
+                    &owner_ctx(),
+                )
                 .await
                 .unwrap();
             if status["status"] == "cancelled" {
@@ -368,21 +402,6 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("status never reported `cancelled` after Async action stop succeeded");
-    }
-
-    /// Pin: `Async action status` against an unknown task_id returns
-    /// `{error, task_id}` rather than Err — the tool body explicitly
-    /// produces this JSON shape (see `status.rs:65-69`).
-    #[tokio::test]
-    async fn test_async_status_returns_not_found_for_unknown_task() {
-        let rig = setup_with_stop(false).await;
-        let result = rig
-            .tool
-            .execute(serde_json::json!({"action":"status","task_id": "ghost:task-id"}))
-            .await
-            .expect("Async action status returns JSON, not Err, on missing tasks");
-        assert_eq!(result["error"], "Task not found");
-        assert_eq!(result["task_id"], "ghost:task-id");
     }
 
     /// Pin: `Async action list` filters by tool_name; only matching entries
@@ -419,7 +438,7 @@ mod tests {
 
         let list_all = rig
             .tool
-            .execute(serde_json::json!({"action":"list",}))
+            .execute_with_context(serde_json::json!({"action":"list",}), &owner_ctx())
             .await
             .unwrap();
         // Pin that both spawned tasks are present.
@@ -439,7 +458,10 @@ mod tests {
 
         let list_stub = rig
             .tool
-            .execute(serde_json::json!({"action":"list","tool_filter": "stub_tool"}))
+            .execute_with_context(
+                serde_json::json!({"action":"list","tool_filter": "stub_tool"}),
+                &owner_ctx(),
+            )
             .await
             .unwrap();
         assert_eq!(list_stub["total"], serde_json::json!(1));
@@ -451,7 +473,10 @@ mod tests {
         // Other filter returns the other one.
         let list_aborter = rig
             .tool
-            .execute(serde_json::json!({"action":"list","tool_filter": "abortable_stub"}))
+            .execute_with_context(
+                serde_json::json!({"action":"list","tool_filter": "abortable_stub"}),
+                &owner_ctx(),
+            )
             .await
             .unwrap();
         assert_eq!(list_aborter["total"], serde_json::json!(1));
@@ -486,7 +511,15 @@ mod tests {
         // would surface as "failed" rather than "completed".
         let status = poll_terminal(&rig, &task_id, "completed").await;
         assert_eq!(status["status"], "completed");
-        assert_eq!(status["result"], serde_json::json!({"ok": true}));
+        let output = rig
+            .tool
+            .execute_with_context(
+                serde_json::json!({"action":"output","task_id": task_id}),
+                &owner_ctx(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(output["result"], serde_json::json!({"ok": true}));
     }
 
     /// Poll `Async action status` until the task's status matches `expected`,
@@ -495,7 +528,10 @@ mod tests {
         for _ in 0..100 {
             let status = rig
                 .tool
-                .execute(serde_json::json!({"action":"status","task_id": task_id}))
+                .execute_with_context(
+                    serde_json::json!({"action":"status","task_id": task_id}),
+                    &owner_ctx(),
+                )
                 .await
                 .expect("Async action status returns JSON");
             if status["status"] == expected {

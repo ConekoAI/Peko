@@ -21,6 +21,7 @@ pub(crate) use stop::AsyncStopAction;
 
 use anyhow::Result;
 use async_trait::async_trait;
+use peko_tools_core::ActingFor;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
@@ -108,10 +109,10 @@ pub struct TaskView {
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub completed_at: Option<chrono::DateTime<chrono::Utc>>,
     pub result: Option<serde_json::Value>,
+    /// Why a failed or timed-out task ended.
+    pub error: Option<String>,
     pub label: Option<String>,
-    pub metadata_type: String,
-    /// Tail of the task's live progress buffer, for tasks that are still
-    /// running (§4.1). `None` for terminal tasks.
+    /// What a task without a result has printed (§4.1).
     pub partial_output: Option<String>,
 }
 
@@ -132,7 +133,6 @@ impl TaskView {
         completed_at: Option<chrono::DateTime<chrono::Utc>>,
         result: Option<serde_json::Value>,
         label: Option<String>,
-        metadata_type: String,
     ) -> Self {
         Self {
             task_id,
@@ -142,17 +142,24 @@ impl TaskView {
             created_at,
             completed_at,
             result,
+            error: None,
             label,
-            metadata_type,
             partial_output: None,
         }
     }
 
-    /// Attach the task's live progress tail (§4.1). Builder-style so the
+    /// Attach what the task has printed (§4.1). Builder-style so the
     /// existing `new` call sites stay untouched.
     #[must_use]
     pub fn with_partial_output(mut self, partial_output: Option<String>) -> Self {
         self.partial_output = partial_output;
+        self
+    }
+
+    /// Attach why the task failed or timed out.
+    #[must_use]
+    pub fn with_error(mut self, error: Option<String>) -> Self {
+        self.error = error;
         self
     }
 
@@ -193,8 +200,8 @@ pub enum CancelResult {
 /// principal identity). The trait is per-agent:
 /// production shares one executor per principal across turns. Caller session
 /// and workspace context are supplied through `spawn_with_context`.
-/// Lookup/list/cancel apply principal ownership, including registry fallbacks
-/// for subagent runs and detached foreground calls.
+/// Lookup/list/cancel/wait take whom the calling run acts for (ADR-078):
+/// a task out of its reach is as good as missing.
 #[async_trait]
 pub trait AsyncRuntime: Send + Sync {
     /// Spawn a new async task by invoking `request.tool_name` with
@@ -212,17 +219,27 @@ pub trait AsyncRuntime: Send + Sync {
     }
 
     /// Look up a task by ID within this runtime's scope.
-    async fn lookup(&self, task_id: &str) -> Option<TaskView>;
+    async fn lookup(&self, task_id: &str, caller: &ActingFor) -> Option<TaskView>;
 
     /// List tasks in this runtime's scope with optional filters.
-    async fn list(&self, status_filter: Option<&str>, tool_filter: Option<&str>) -> Vec<TaskView>;
+    async fn list(
+        &self,
+        status_filter: Option<&str>,
+        tool_filter: Option<&str>,
+        caller: &ActingFor,
+    ) -> Vec<TaskView>;
 
     /// Cancel a task by ID within this runtime's scope.
-    async fn cancel(&self, task_id: &str) -> CancelResult;
+    async fn cancel(&self, task_id: &str, caller: &ActingFor) -> CancelResult;
 
     /// Block until the task reaches a terminal state, or the timeout
     /// elapses. Returns `Ok(WaitResult::Timeout)` on timeout.
-    async fn wait_for_completion(&self, task_id: &str, timeout: Duration) -> Result<WaitResult>;
+    async fn wait_for_completion(
+        &self,
+        task_id: &str,
+        timeout: Duration,
+        caller: &ActingFor,
+    ) -> Result<WaitResult>;
 }
 
 /// Type alias for the shared runtime handle threaded through every

@@ -170,19 +170,14 @@ pub fn slug_conflict(
         .map(|m| m.session_id)
 }
 
-/// Per-parent slug uniqueness violation, naming the conflicting
-/// session id (ownership.rs refusal style).
-pub fn err_slug_conflict(
-    slug: &str,
-    conflicting_id: SessionId,
-    parent: Option<SessionId>,
-) -> anyhow::Error {
-    let under = parent
-        .map(|p| p.to_string())
-        .unwrap_or_else(|| "<tree root>".to_string());
+/// The refusal for a slug its parent already has a session under, naming
+/// that session by its path. The caller that numbers the sessions of
+/// channels (`ensure_channel_child`) knows it by its words.
+#[must_use]
+pub fn err_slug_conflict(metas: &[SessionMetadata], conflicting: SessionId) -> anyhow::Error {
     anyhow::anyhow!(
-        "slug '{slug}' is already used by sibling session '{conflicting_id}' under parent \
-         '{under}' — slugs are unique per parent; pick a different slug"
+        "'{}' already exists; use another name.",
+        compute_path(metas, conflicting)
     )
 }
 
@@ -226,12 +221,12 @@ pub fn resolve_path(
     let path = strip_scheme_prefix(path);
     anyhow::ensure!(
         path.starts_with('/'),
-        "session path '{path}' must start with '/' — pass a raw session id to address by id"
+        "session path '{path}' must start with 'sess:/'"
     );
     let root = tree_root(metas, caller_session_id).ok_or_else(|| {
         anyhow::anyhow!(
-            "cannot resolve path '{path}': your current session '{caller_session_id}' has no \
-             entry in the session store"
+            "cannot resolve path '{path}': the session you are running in is missing from the \
+             session store"
         )
     })?;
 
@@ -249,10 +244,8 @@ pub fn resolve_path(
             }
             Some(c) => {
                 return Err(anyhow::anyhow!(
-                    "cannot resolve path '{path}': the tree below '{current}' contains a cycle \
-                     (reached '{c}' twice)",
-                    current = current,
-                    c = c.session_id
+                    "cannot resolve path '{path}': '{}' leads back to a session above it",
+                    compute_path(metas, c.session_id)
                 ));
             }
             None => {
@@ -262,17 +255,14 @@ pub fn resolve_path(
                     .filter_map(|m| m.slug.as_deref())
                     .collect();
                 available.sort_unstable();
-                let hint = if available.is_empty() {
-                    "it has no children with slugs — address children by raw session id instead"
-                        .to_string()
+                let there = if available.is_empty() {
+                    "none".to_string()
                 } else {
-                    format!("available child slugs: [{}]", available.join(", "))
+                    available.join(", ")
                 };
                 return Err(anyhow::anyhow!(
-                    "cannot resolve path '{path}': no child of '{current}' has slug \
-                     '{segment}' — {hint}",
-                    current = current,
-                    segment = segment
+                    "no session '{segment}' under '{}'; there: {there}.",
+                    compute_path(metas, current)
                 ));
             }
         }
@@ -387,9 +377,8 @@ pub fn resolve_reference(
         return Ok(SessionId(uuid));
     }
     Err(anyhow::anyhow!(
-        "session reference '{reference}' is not a slug path — pass an absolute path \
-         ('sess:/a/b/c') or your own session id; raw ids and caller-relative slugs are not \
-         accepted (use the `path` field from `session list` output)"
+        "'{reference}' is not a session path; one looks like 'sess:/a/b', as Session `list` \
+         gives them."
     ))
 }
 
@@ -539,14 +528,14 @@ mod tests {
         let root = metas[0].session_id;
         let err = resolve_path(&metas, root, "/memory/nope").unwrap_err();
         let msg = err.to_string();
-        assert!(msg.contains("/memory/nope"), "{msg}");
+        assert!(msg.contains("'sess:/memory'"), "{msg}");
         assert!(msg.contains("'nope'"), "{msg}");
         assert!(msg.contains("notes"), "{msg}");
         assert!(msg.contains("task-b"), "{msg}");
 
         // Leaf level with no slugged children says so.
         let err = resolve_path(&metas, root, "/memory/task-b/x").unwrap_err();
-        assert!(err.to_string().contains("no children with slugs"), "{err}");
+        assert!(err.to_string().contains("there: none"), "{err}");
     }
 
     #[test]
@@ -556,7 +545,7 @@ mod tests {
         // A slugless intermediate node is NOT addressable by its raw
         // id through the resolver — paths are slug-only by design.
         let err = resolve_path(&metas, root, "/s_slugless").unwrap_err();
-        assert!(err.to_string().contains("no child"), "{err}");
+        assert!(err.to_string().contains("no session '"), "{err}");
     }
 
     #[test]
@@ -564,7 +553,7 @@ mod tests {
         let metas = tree();
         let ghost = SessionId::new();
         let err = resolve_path(&metas, ghost, "/memory").unwrap_err();
-        assert!(err.to_string().contains("no entry"), "{err}");
+        assert!(err.to_string().contains("missing from the"), "{err}");
     }
 
     #[test]
@@ -677,10 +666,10 @@ mod tests {
         );
         // `:`-bearing legacy shape: refused.
         let err = resolve_reference(&metas, root, "root:cron:alice").unwrap_err();
-        assert!(err.to_string().contains("not a slug path"), "{err}");
+        assert!(err.to_string().contains("is not a session path"), "{err}");
         // Runtime-extension shape.
         let err = resolve_reference(&metas, root, "spawn:550e8400-e29b:").unwrap_err();
-        assert!(err.to_string().contains("not a slug path"), "{err}");
+        assert!(err.to_string().contains("is not a session path"), "{err}");
     }
 
     #[test]
@@ -697,7 +686,7 @@ mod tests {
         for rel in ["memory", "task-b", "notes", "a"] {
             let err = resolve_reference(&metas, root, rel).unwrap_err();
             assert!(
-                err.to_string().contains("not a slug path"),
+                err.to_string().contains("is not a session path"),
                 "{err}: relative slug '{rel}' should refuse"
             );
         }
@@ -772,7 +761,10 @@ mod tests {
         assert_eq!(resolve_path(&metas, s_task, "sess:/").unwrap(), root);
         // Error messages echo the (stripped) path.
         let err = resolve_path(&metas, root, "sess:/memory/nope").unwrap_err();
-        assert!(err.to_string().contains("/memory/nope"), "{err}");
+        assert!(
+            err.to_string().contains("'nope' under 'sess:/memory'"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -788,6 +780,6 @@ mod tests {
         // `sess:` without a `/` body: not a path shape → refused with
         // the unified message (never silently parsed as anything else).
         let err = resolve_reference(&metas, s_task, "sess:memory").unwrap_err();
-        assert!(err.to_string().contains("not a slug path"), "{err}");
+        assert!(err.to_string().contains("is not a session path"), "{err}");
     }
 }

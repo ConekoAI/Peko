@@ -78,8 +78,9 @@ pub struct SessionPage {
 pub struct SearchHit {
     /// Page containing the match (live page included).
     pub page_number: usize,
-    /// Index of the matching event in the stitched event list.
-    pub event_index: usize,
+    /// The line of the page the match is on, as [`read_page`] counts
+    /// them: reading from this offset starts at the match.
+    pub line: usize,
     /// ~200 chars of message text centered on the match, `…`-marked
     /// when truncated (char-boundary safe).
     pub snippet: String,
@@ -148,19 +149,29 @@ pub fn list_pages(events: &[SessionEvent]) -> Vec<SessionPage> {
 /// the token cap), a trailing marker names the `offset` to continue
 /// from. A single line larger than the remaining budget is truncated
 /// at the cap and the marker points past it.
-#[must_use]
+///
+/// `events` starts after the session's `pruned` oldest pages, which are
+/// gone; `page_number` counts them.
+///
+/// # Errors
+///
+/// When the session has no such page, or the page has no such line.
 pub fn read_page(
     events: &[SessionEvent],
+    pruned: usize,
     page_number: usize,
     offset: usize,
     limit: usize,
-) -> String {
+) -> anyhow::Result<String> {
     let pages = list_pages(events);
-    let Some(page) = pages.iter().find(|p| p.page_number == page_number) else {
-        return format!(
-            "Page {page_number} does not exist — this session has {} page(s). \
-             Call list_pages for the catalog.",
-            pages.len()
+    let Some(page) = pages.iter().find(|p| p.page_number + pruned == page_number) else {
+        if pages.is_empty() {
+            anyhow::bail!("There is no page {page_number}: this session has no messages yet.");
+        }
+        anyhow::bail!(
+            "There is no page {page_number}: this session has pages {} to {}.",
+            pruned + 1,
+            pruned + pages.len()
         );
     };
 
@@ -171,9 +182,9 @@ pub fn read_page(
     // Flatten multi-line messages so offset/limit are plain line windows.
     let lines: Vec<&str> = rendered.iter().flat_map(|block| block.lines()).collect();
     let total = lines.len();
-    if offset >= total {
-        return format!(
-            "Offset {offset} is past the end of page {page_number} ({total} rendered line(s))."
+    if offset > 0 && offset >= total {
+        anyhow::bail!(
+            "Offset {offset} is past the end of page {page_number}, which has {total} lines."
         );
     }
 
@@ -219,22 +230,34 @@ pub fn read_page(
             next
         ));
     }
-    out
+    Ok(out)
 }
 
 /// Case-insensitive substring search over message text across all pages
 /// of the session, including the live page (ADR-051 D3). One hit per
-/// matching message, oldest first, capped at `max_results`.
+/// matching message, oldest first, at most `limit`. Page numbers count the
+/// session's `pruned` oldest pages, as in [`read_page`].
 #[must_use]
-pub fn search_pages(events: &[SessionEvent], pattern: &str, max_results: usize) -> Vec<SearchHit> {
+pub fn search_pages(
+    events: &[SessionEvent],
+    pruned: usize,
+    pattern: &str,
+    limit: usize,
+) -> Vec<SearchHit> {
     let mut hits = Vec::new();
-    if pattern.is_empty() || max_results == 0 {
+    if pattern.is_empty() || limit == 0 {
         return hits;
     }
     let needle = pattern.to_lowercase();
 
     for page in list_pages(events) {
-        for (i, event) in events[page.start_index..page.end_index].iter().enumerate() {
+        let mut next_line = 0;
+        for event in &events[page.start_index..page.end_index] {
+            let Some(rendered) = render_event(event) else {
+                continue;
+            };
+            let first_line = next_line;
+            next_line += rendered.lines().count();
             let Some(msg) = event.as_message() else {
                 continue;
             };
@@ -243,15 +266,16 @@ pub fn search_pages(events: &[SessionEvent], pattern: &str, max_results: usize) 
             // original for non-ASCII text; `snippet_around` snaps back
             // to char boundaries (same approach as
             // `jsonl::SessionStorage::search_transcripts`).
-            let Some(start) = text.to_lowercase().find(&needle) else {
+            let lowered = text.to_lowercase();
+            let Some(start) = lowered.find(&needle) else {
                 continue;
             };
             hits.push(SearchHit {
-                page_number: page.page_number,
-                event_index: page.start_index + i,
+                page_number: page.page_number + pruned,
+                line: first_line + lowered[..start].matches('\n').count(),
                 snippet: snippet_around(&text, start, needle.len()),
             });
-            if hits.len() >= max_results {
+            if hits.len() >= limit {
                 return hits;
             }
         }
@@ -595,7 +619,7 @@ mod tests {
             boundary(1),
             user("after"),
         ];
-        let text = read_page(&events, 1, 0, 0);
+        let text = read_page(&events, 0, 1, 0, 0).unwrap();
         assert_eq!(
             text,
             "user: hello\nassistant: hi there\ntool: [Read result: file body]"
@@ -603,11 +627,29 @@ mod tests {
     }
 
     #[test]
-    fn read_page_unknown_page_explains() {
-        let events = vec![user("q")];
-        let text = read_page(&events, 5, 0, 0);
-        assert!(text.contains("Page 5 does not exist"), "{text}");
-        assert!(text.contains("1 page(s)"), "{text}");
+    fn read_page_of_a_missing_page_or_line_is_an_error() {
+        let events = vec![user("q"), boundary(1), user("a"), assistant("b")];
+        let error = |pruned, page, offset| {
+            read_page(&events, pruned, page, offset, 0)
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(
+            error(0, 5, 0),
+            "There is no page 5: this session has pages 1 to 2."
+        );
+        // Pages rotated out keep their numbers.
+        assert_eq!(
+            error(3, 3, 0),
+            "There is no page 3: this session has pages 4 to 5."
+        );
+        assert_eq!(
+            error(3, 5, 2),
+            "Offset 2 is past the end of page 5, which has 2 lines."
+        );
+        let cut = read_page(&events, 3, 5, 0, 1).unwrap();
+        assert!(cut.contains("1 more line(s) on page 5;"), "{cut}");
+        assert!(read_page(&[], 0, 1, 0, 0).is_err());
     }
 
     #[test]
@@ -619,18 +661,15 @@ mod tests {
             assistant("l3"),
             user("l4"),
         ];
-        let text = read_page(&events, 1, 1, 2);
+        let text = read_page(&events, 0, 1, 1, 2).unwrap();
         assert!(text.starts_with("assistant: l1\nuser: l2"), "{text}");
         assert!(
             text.contains("2 more line(s) on page 1; continue with read_page offset=3"),
             "{text}"
         );
 
-        let rest = read_page(&events, 1, 3, 2);
+        let rest = read_page(&events, 0, 1, 3, 2).unwrap();
         assert_eq!(rest, "assistant: l3\nuser: l4", "no marker at the end");
-
-        let past = read_page(&events, 1, 5, 2);
-        assert!(past.contains("past the end"), "{past}");
     }
 
     #[test]
@@ -638,7 +677,7 @@ mod tests {
         // 40KB of text ≈ 10k tokens > READ_PAGE_MAX_TOKENS (8k).
         let big = "x".repeat(READ_PAGE_MAX_TOKENS * CHARS_PER_TOKEN + 4000);
         let events = vec![user(&big), assistant("after")];
-        let text = read_page(&events, 1, 0, 0);
+        let text = read_page(&events, 0, 1, 0, 0).unwrap();
         assert!(
             text.len() <= READ_PAGE_MAX_TOKENS * CHARS_PER_TOKEN + 200,
             "hard cap must hold (marker aside), got {} bytes",
@@ -656,34 +695,43 @@ mod tests {
     #[test]
     fn search_pages_spans_boundaries_including_live_page() {
         let events = vec![
-            user("deploy the frambulator"), // 0 — page 1
-            boundary(1),                    // 1
-            assistant("frambulator done"),  // 2 — page 2 (live)
+            user("deploy the frambulator"),
+            boundary(1),
+            user("one\ntwo"),
+            tool(""),
+            assistant("all\nthe frambulator is done"),
         ];
-        let hits = search_pages(&events, "FRAMBULATOR", 10);
+        let hits = search_pages(&events, 0, "FRAMBULATOR", 10);
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].page_number, 1);
-        assert_eq!(hits[0].event_index, 0);
+        assert_eq!(hits[0].line, 0);
         assert!(hits[0].snippet.contains("frambulator"));
         assert_eq!(hits[1].page_number, 2, "live page included");
-        assert_eq!(hits[1].event_index, 2);
+        // Reading from the hit starts at the line that matched.
+        assert_eq!(hits[1].line, 3);
+        let read = read_page(&events, 0, 2, hits[1].line, 0).unwrap();
+        assert_eq!(read, "the frambulator is done");
+        assert_eq!(
+            search_pages(&events, 4, "frambulator", 10)[1].page_number,
+            6
+        );
     }
 
     #[test]
     fn search_pages_hit_cap_and_empty_pattern() {
         let events = vec![user("needle"), assistant("needle"), user("needle")];
-        let hits = search_pages(&events, "needle", 2);
+        let hits = search_pages(&events, 0, "needle", 2);
         assert_eq!(hits.len(), 2);
-        assert!(search_pages(&events, "", 10).is_empty());
-        assert!(search_pages(&events, "needle", 0).is_empty());
-        assert!(search_pages(&events, "absent", 10).is_empty());
+        assert!(search_pages(&events, 0, "", 10).is_empty());
+        assert!(search_pages(&events, 0, "needle", 0).is_empty());
+        assert!(search_pages(&events, 0, "absent", 10).is_empty());
     }
 
     #[test]
     fn search_pages_snippet_is_char_boundary_safe() {
         let padding = "é".repeat(150);
         let text = format!("{padding} needle at the end of a long line {padding}");
-        let hits = search_pages(&[user(&text)], "needle", 5);
+        let hits = search_pages(&[user(&text)], 0, "needle", 5);
         assert_eq!(hits.len(), 1);
         assert!(hits[0].snippet.starts_with('…'));
         assert!(hits[0].snippet.contains("needle"));

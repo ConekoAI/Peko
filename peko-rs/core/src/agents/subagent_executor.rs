@@ -156,6 +156,9 @@ pub struct ExecutionConfig {
     /// says the model cannot take it. Only the streaming path carries
     /// them (peer ingress always streams).
     pub media: Vec<MediaInput>,
+    /// The turn's final text is posted nowhere
+    /// ([`crate::agents::unposted_turns`]).
+    pub final_text_unposted: bool,
 }
 
 pub use peko_message::media::MediaKind;
@@ -208,6 +211,7 @@ impl Default for ExecutionConfig {
             role_prompt: None,
             page_limit: None,
             media: Vec::new(),
+            final_text_unposted: false,
         }
     }
 }
@@ -382,6 +386,84 @@ fn ensure_may_mint_at_root(stamp: Option<&peko_tools_core::ActingFor>, path: &st
             stamp.actor
         )),
         _ => Ok(()),
+    }
+}
+
+/// Where an `Agent` `new` or `branch` `path` points.
+enum Place {
+    Existing(peko_session::SessionMetadata),
+    /// No session is there and the caller may create one.
+    New {
+        parent: String,
+        slug: String,
+    },
+}
+
+/// Resolve the `path` of a `new` or `branch`. A bare slug names a session
+/// directly under the caller's; so does the caller's own path with one
+/// more segment. A one-segment absolute path names one at the top. Nothing
+/// else creates a session.
+fn place_of(
+    caller: &crate::session::ownership::CallerContext,
+    metas: &[peko_session::SessionMetadata],
+    stamp: Option<&peko_tools_core::ActingFor>,
+    path: &str,
+) -> Result<Place> {
+    let caller_id = peko_session::SessionId::from(caller.current_session_id.as_str());
+    let under_caller = |slug: &str| -> Result<Place> {
+        peko_session::path::validate_slug(slug)?;
+        let found = metas
+            .iter()
+            .find(|m| m.parent_session_id == Some(caller_id) && m.slug.as_deref() == Some(slug));
+        match found {
+            Some(found) => {
+                ensure_reach(stamp, metas, found.session_id, path)?;
+                Ok(Place::Existing(found.clone()))
+            }
+            None => Ok(Place::New {
+                parent: caller.current_session_id.clone(),
+                slug: slug.to_string(),
+            }),
+        }
+    };
+
+    let bare = peko_session::path::strip_scheme_prefix(path);
+    if !bare.starts_with('/') {
+        return under_caller(bare);
+    }
+    peko_session::path::validate_path(bare)?;
+    if let Ok(id) = peko_session::path::resolve_path(metas, caller_id, bare) {
+        ensure_reach(stamp, metas, id, path)?;
+        let found = metas
+            .iter()
+            .find(|m| m.session_id == id)
+            .cloned()
+            .expect("resolve_path returned an id present in metas");
+        return Ok(Place::Existing(found));
+    }
+    match bare.trim_end_matches('/').rsplit_once('/') {
+        Some(("", slug)) => {
+            ensure_may_mint_at_root(stamp, path)?;
+            Ok(Place::New {
+                parent: caller
+                    .ancestors
+                    .last()
+                    .cloned()
+                    .unwrap_or_else(|| caller.current_session_id.clone()),
+                slug: slug.to_string(),
+            })
+        }
+        Some((parent, slug))
+            if peko_session::path::resolve_path(metas, caller_id, parent)
+                .is_ok_and(|id| id == caller_id) =>
+        {
+            under_caller(slug)
+        }
+        _ => anyhow::bail!(
+            "There is no session '{}{bare}'. A bare slug creates one under yours; \
+             'sess:/<name>' creates one at the top.",
+            peko_session::path::SCHEME_PREFIX
+        ),
     }
 }
 
@@ -633,14 +715,70 @@ impl SubagentExecutor {
         self.agent_meter.snapshot()
     }
 
-    /// Phase 3 of `feature/multi-model-subagents`: the bound
-    /// provider's `Arc` for cost estimation. Used by
-    /// `SubagentRuntime::spawn_cost_estimate_usd` to pull the
-    /// `ModelSpec::pricing` field at audit time. Returns `None`
-    /// when no provider has been bound (test paths).
-    #[must_use]
+    /// The provider a run that picks no model uses.
+    #[cfg(test)]
     pub fn provider_for_cost_estimate(&self) -> Option<&Arc<peko_providers::Provider>> {
         self.provider.as_ref()
+    }
+
+    /// What a run's first call is projected to cost in USD, and the model
+    /// it goes to: the picked catalog entry, else the caller's model.
+    /// `None` when that model has no price, or is not in the catalog (the
+    /// run then fails and says so).
+    pub async fn projected_call_cost(&self, picked: Option<&str>) -> Option<(f64, String)> {
+        let spec_and_id = match (picked, &self.llm_resolver) {
+            (Some(id), Some(resolver)) => {
+                let entry = resolver
+                    .resolve(peko_providers::resolver::ResolveRequest {
+                        override_model: Some(id),
+                        ..Default::default()
+                    })
+                    .await
+                    .ok()?
+                    .config;
+                (entry.spec, entry.id)
+            }
+            _ => {
+                let provider = self.provider.as_ref()?;
+                (provider.spec(), provider.model_id())
+            }
+        };
+        let (spec, model_id) = spec_and_id;
+        Some((estimate_spawn_cost_usd(&spec?.pricing?), model_id))
+    }
+
+    /// Refuse a run whose first call is projected to cost more than the
+    /// peko's `cost_per_call_max`, before any model is called.
+    async fn check_cost_ceiling(&self, picked: Option<&str>) -> Result<()> {
+        let Some(ceiling) = self
+            .quota_meter
+            .as_ref()
+            .and_then(|meter| meter.config().cost_per_call_max)
+        else {
+            return Ok(());
+        };
+        match self.projected_call_cost(picked).await {
+            Some((estimated, model_id)) if estimated > ceiling => {
+                Err(anyhow::anyhow!(SpawnError::CostCeilingExceeded {
+                    estimated,
+                    ceiling,
+                    model_id,
+                }))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The path of one of the principal's sessions, or `None` when there
+    /// is no such session.
+    pub async fn session_path(&self, session_id: &str) -> Option<String> {
+        let id = peko_session::SessionId::from(session_id);
+        let mut manager = self.session_manager.write().await;
+        let metas = manager.list_all_sessions(false).await.ok()?;
+        metas
+            .iter()
+            .any(|m| m.session_id == id)
+            .then(|| peko_session::path::compute_path(&metas, id))
     }
 
     /// Get the spawning principal's runtime id.
@@ -861,25 +999,18 @@ impl SubagentExecutor {
         // branch (deleted below); `isolated` was never deserialized
         // from `AgentArgs` and `SessionManager::spawn_session` now
         // always runs in shared-context mode.
-        // Uniform path addressing (2026-09-08): `path` is a uniform
-        // address. A RELATIVE slug is caller-relative
-        // (`<caller>/<slug>`); an ABSOLUTE `/a/b` path resolves from
-        // the tree root. Create-or-resume: when the addressed
-        // spawn-created session already exists, the call ATTACHES to
-        // it (resume) instead of minting a fresh session — recurring
-        // static-parameter callers (cron SpawnTool) work: fire #1
-        // creates, fire #2+ attaches. A path colliding with a session
-        // NOT created by an Agent spawn is a structured refusal.
-        // This runs BEFORE the cost pre-flight and before anything is
-        // minted; the attach path re-runs the full guard stack.
+        // Create or continue: a path that names a session Agent started
+        // continues it, so a call repeated with the same arguments (a
+        // cron job) keeps one session. This runs before the cost
+        // pre-flight and before anything is made; continuing re-runs the
+        // full guard stack.
         //
-        // `effective_parent_key` / `effective_slug` are what the fresh
-        // spawn below uses: by default the caller and the relative
-        // slug; absolute-new retargets the parent to the tree root.
+        // `effective_parent_key` / `effective_slug` are where a new
+        // session goes.
         let mut effective_parent_key = parent_session_key.to_string();
-        let mut effective_slug: Option<String> = config.slug.clone();
+        let mut effective_slug: Option<String> = None;
         if let Some(ref path) = config.slug {
-            use crate::session::ownership::{caller_context, descendants_of};
+            use crate::session::ownership::caller_context;
             let (caller, metas) = {
                 let mut manager = self.session_manager.write().await;
                 let metas = visible_for(
@@ -888,105 +1019,27 @@ impl SubagentExecutor {
                 );
                 (caller_context(parent_session_key, &metas), metas)
             };
-            let path = peko_session::path::strip_scheme_prefix(path).to_string();
-            if path.starts_with('/') {
-                // Absolute address. Attach when it resolves; mint only
-                // single-segment top-level paths (intermediate
-                // segments are not materialized).
-                let caller_id = peko_session::SessionId::from(caller.current_session_id.as_str());
-                match peko_session::path::resolve_reference(&metas, caller_id, &path) {
-                    Ok(resolved) => {
-                        ensure_reach(config.acting_for.as_ref(), &metas, resolved, &path)?;
-                        let found = metas
-                            .iter()
-                            .find(|m| m.session_id == resolved)
-                            .cloned()
-                            .expect("resolve_reference returned an id present in metas");
-                        if found.trigger == "spawn" {
-                            return self
-                                .attach_existing_spawn(
-                                    task,
-                                    &found,
-                                    config,
-                                    parent_session_key,
-                                    parent_cancel,
-                                )
-                                .await;
-                        }
-                        return Err(crate::session::standing::err_name_not_spawned(
-                            &path,
-                            &found.session_id.as_str(),
-                        ));
-                    }
-                    Err(_) => {
-                        let segment = path.trim_start_matches('/');
-                        if segment.is_empty() || segment.contains('/') {
-                            return Err(anyhow::anyhow!(
-                                "action \"new\" with absolute path '{path}': no session exists \
-                                 there and intermediate segments are not materialized — only \
-                                 single-segment top-level paths (e.g. \"sess:/user-bob\") can be \
-                                 created"
-                            ));
-                        }
-                        peko_session::path::validate_slug(segment)?;
-                        ensure_may_mint_at_root(config.acting_for.as_ref(), &path)?;
-                        // Mint at the top level: the caller's tree root.
-                        effective_parent_key = caller
-                            .ancestors
-                            .last()
-                            .cloned()
-                            .unwrap_or_else(|| caller.current_session_id.clone());
-                        effective_slug = Some(segment.to_string());
-                    }
+            match place_of(&caller, &metas, config.acting_for.as_ref(), path)? {
+                Place::Existing(found) if found.trigger == "spawn" => {
+                    return self
+                        .attach_existing_spawn(
+                            task,
+                            &found,
+                            &metas,
+                            config,
+                            parent_session_key,
+                            parent_cancel,
+                        )
+                        .await;
                 }
-            } else {
-                // Relative slug: caller-relative (`<caller>/<slug>`).
-                // Collision search in the caller's subtree.
-                let subtree: std::collections::HashSet<String> =
-                    descendants_of(&caller.current_session_id, &metas)
-                        .into_iter()
-                        .chain(std::iter::once(caller.current_session_id.clone()))
-                        .collect();
-                let found = metas.iter().find(|m| {
-                    m.slug.as_deref() == Some(path.as_str())
-                        && subtree.contains(&m.session_id.to_string())
-                });
-                if let Some(found) = found {
-                    if found.trigger == "spawn" {
-                        return self
-                            .attach_existing_spawn(
-                                task,
-                                found,
-                                config,
-                                parent_session_key,
-                                parent_cancel,
-                            )
-                            .await;
-                    }
-                    // Non-spawn collision (the session holding the
-                    // slug was not created by an Agent spawn — e.g. a
-                    // user-triggered session). A DIRECT sibling keeps
-                    // the Phase 1b per-parent uniqueness refusal
-                    // (identical to what the fresh-spawn pre-flight
-                    // below would produce); a non-sibling subtree
-                    // collision gets the spawn-specific structured
-                    // refusal.
-                    let found_parent_str = found.parent_session_id.map(|id| id.to_string());
-                    let parent_key = peko_session::SessionId::from(parent_session_key).to_string();
-                    return Err(
-                        if found_parent_str.as_deref() == Some(parent_key.as_str()) {
-                            peko_session::path::err_slug_conflict(
-                                &path,
-                                found.session_id,
-                                Some(peko_session::SessionId::from(parent_key.as_str())),
-                            )
-                        } else {
-                            crate::session::standing::err_name_not_spawned(
-                                &path,
-                                &found.session_id.as_str(),
-                            )
-                        },
-                    );
+                Place::Existing(found) => {
+                    return Err(crate::session::standing::err_name_not_spawned(
+                        &peko_session::path::compute_path(&metas, found.session_id),
+                    ));
+                }
+                Place::New { parent, slug } => {
+                    effective_parent_key = parent;
+                    effective_slug = Some(slug);
                 }
             }
         }
@@ -1001,11 +1054,8 @@ impl SubagentExecutor {
         //   * `cost_per_call_max` is `None` (no per-call cap),
         //   * the chosen provider has no `PricingHint` (local
         //     / unpriced model — can't estimate).
-        if let Some(err) =
-            pre_flight_cost_ceiling(self.quota_meter.as_deref(), self.provider.as_ref())
-        {
-            return Err(anyhow::anyhow!(err));
-        }
+        self.check_cost_ceiling(config.model_override.as_deref())
+            .await?;
 
         // Record durable lineage depth for diagnostics only.
         let child_depth = {
@@ -1054,11 +1104,7 @@ impl SubagentExecutor {
                     slug,
                     peko_session::SessionId::new(),
                 ) {
-                    return Err(peko_session::path::err_slug_conflict(
-                        slug,
-                        conflict,
-                        Some(parent_id),
-                    ));
+                    return Err(peko_session::path::err_slug_conflict(&metas, conflict));
                 }
             }
         }
@@ -1183,6 +1229,7 @@ impl SubagentExecutor {
         &self,
         task: &str,
         found: &peko_session::SessionMetadata,
+        metas: &[peko_session::SessionMetadata],
         config: ExecutionConfig,
         parent_session_key: &str,
         parent_cancel: Option<tokio_util::sync::CancellationToken>,
@@ -1196,8 +1243,7 @@ impl SubagentExecutor {
                 {
                     if declared != *requested {
                         return Err(crate::session::standing::err_declared_type_mismatch(
-                            found.slug.as_deref().unwrap_or(child_id.as_str()),
-                            &child_id,
+                            &peko_session::path::compute_path(metas, found.session_id),
                             &declared,
                             requested,
                         ));
@@ -1236,7 +1282,7 @@ impl SubagentExecutor {
                 resume_session_id,
                 parent_session_key,
                 AttachKind::Resume,
-                config.acting_for.as_ref(),
+                &config,
             )
             .await?;
 
@@ -1306,7 +1352,7 @@ impl SubagentExecutor {
                 resume_session_id,
                 parent_session_key,
                 AttachKind::Resume,
-                config.acting_for.as_ref(),
+                &config,
             )
             .await?;
 
@@ -1364,8 +1410,9 @@ impl SubagentExecutor {
         resume_session_id: &str,
         parent_session_key: &str,
         kind: AttachKind,
-        stamp: Option<&peko_tools_core::ActingFor>,
+        config: &ExecutionConfig,
     ) -> Result<ResumePreflight> {
+        let stamp = config.acting_for.as_ref();
         use crate::session::ownership::{
             caller_context, err_compact_ancestor, err_resume_into_own_run, err_resume_not_spawned,
             err_run_active,
@@ -1373,11 +1420,8 @@ impl SubagentExecutor {
 
         // Same spawn-time cost pre-flight as the spawn path — a resume
         // is still LLM traffic against the principal's meter.
-        if let Some(err) =
-            pre_flight_cost_ceiling(self.quota_meter.as_deref(), self.provider.as_ref())
-        {
-            return Err(anyhow::anyhow!(err));
-        }
+        self.check_cost_ceiling(config.model_override.as_deref())
+            .await?;
 
         let (caller, metas) = {
             let mut manager = self.session_manager.write().await;
@@ -1397,6 +1441,7 @@ impl SubagentExecutor {
         let caller_id = peko_session::SessionId::from(caller.current_session_id.as_str());
         let resolved = peko_session::path::resolve_reference(&metas, caller_id, resume_session_id)?;
         ensure_reach(stamp, &metas, resolved, resume_session_id)?;
+        let target_path = peko_session::path::compute_path(&metas, resolved);
         let resume_session_id = resolved.as_str();
 
         // Guard: target must exist. Defense-in-depth — `resolve_reference`
@@ -1409,8 +1454,7 @@ impl SubagentExecutor {
             .cloned()
             .ok_or_else(|| {
                 anyhow::anyhow!(
-                    "session '{resume_session_id}' not found — pass a slug path from the \
-                     session tool's list (`path` field)"
+                    "There is no such session. Session `list` gives the paths there are."
                 )
             })?;
         // Guard: cannot run inside the caller's own session or an
@@ -1424,8 +1468,8 @@ impl SubagentExecutor {
                 .any(|a| a.as_str() == resume_session_id)
         {
             return Err(match kind {
-                AttachKind::Resume => err_resume_into_own_run(&resume_session_id),
-                AttachKind::Compact => err_compact_ancestor(&resume_session_id),
+                AttachKind::Resume => err_resume_into_own_run(&target_path),
+                AttachKind::Compact => err_compact_ancestor(&target_path),
             });
         }
         // Guard: only spawned subagent sessions can be re-attached.
@@ -1445,7 +1489,7 @@ impl SubagentExecutor {
                 "Community sessions accept only addressed public messages"
             );
         } else if kind == AttachKind::Resume && target_meta.trigger != "spawn" {
-            return Err(err_resume_not_spawned(&resume_session_id));
+            return Err(err_resume_not_spawned(&target_path));
         }
         // 2026-09-08: the subtree guard was removed. The principal is
         // the trust boundary — the session tree is organization, not
@@ -1465,10 +1509,10 @@ impl SubagentExecutor {
         {
             let registry = self.registry().read().await;
             if registry.has_active_subagent_run_for_child(&resume_session_id) {
-                return Err(err_run_active(&resume_session_id));
+                return Err(err_run_active(&target_path));
             }
         }
-        let hold = self.hold_conversation(&target_meta).await?;
+        let hold = self.hold_conversation(&target_meta, &metas).await?;
 
         // Re-attaching preserves diagnostic depth from the target's lineage.
         let child_depth = crate::session::ownership::subagent_depth_of(&resume_session_id, &metas);
@@ -1514,6 +1558,7 @@ impl SubagentExecutor {
     async fn hold_conversation(
         &self,
         target: &peko_session::SessionMetadata,
+        metas: &[peko_session::SessionMetadata],
     ) -> Result<Option<ConversationHold>> {
         let (Some(surface), Some(inboxes), Some(channel)) = (
             self.peer_turn_surface.as_ref(),
@@ -1526,10 +1571,12 @@ impl SubagentExecutor {
             return Ok(None);
         }
         let session_id = target.session_id.to_string();
-        let permit = inboxes
-            .try_acquire_run(&session_id)
-            .await
-            .ok_or_else(|| crate::session::ownership::err_run_active(&session_id))?;
+        let permit = inboxes.try_acquire_run(&session_id).await.ok_or_else(|| {
+            crate::session::ownership::err_run_active(&peko_session::path::compute_path(
+                metas,
+                target.session_id,
+            ))
+        })?;
         Ok(Some(ConversationHold {
             permit: Some(permit),
             inboxes: Arc::clone(inboxes),
@@ -1570,12 +1617,7 @@ impl SubagentExecutor {
         };
 
         let pre = self
-            .resume_preflight(
-                target,
-                parent_session_key,
-                AttachKind::Compact,
-                config.acting_for.as_ref(),
-            )
+            .resume_preflight(target, parent_session_key, AttachKind::Compact, &config)
             .await?;
 
         info!(
@@ -1659,7 +1701,7 @@ impl SubagentExecutor {
         config: ExecutionConfig,
         parent_cancel: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<SubagentRunView> {
-        use crate::session::ownership::{caller_context, descendants_of, subagent_depth_of};
+        use crate::session::ownership::{caller_context, subagent_depth_of};
 
         if target.is_empty() {
             anyhow::bail!("branch target path must not be empty");
@@ -1668,11 +1710,8 @@ impl SubagentExecutor {
         // Same spawn-time cost pre-flight — a branch is still LLM
         // traffic against the principal's meter (and the first call
         // carries the copied window's input tokens, D2).
-        if let Some(err) =
-            pre_flight_cost_ceiling(self.quota_meter.as_deref(), self.provider.as_ref())
-        {
-            return Err(anyhow::anyhow!(err));
-        }
+        self.check_cost_ceiling(config.model_override.as_deref())
+            .await?;
 
         let (caller, metas) = {
             let mut manager = self.session_manager.write().await;
@@ -1719,124 +1758,53 @@ impl SubagentExecutor {
             events
         };
 
-        // Target resolution (D3). `effective_parent_key` / `effective_slug`
-        // feed the fresh mint below; `overwrite_target` is `Some` when an
-        // existing spawn-created session must be displaced first.
-        let mut effective_parent_key = caller.current_session_id.clone();
-        // Deferred init: every branch below assigns before any read.
-        let effective_slug: Option<String>;
-        let mut overwrite_target: Option<peko_session::SessionMetadata> = None;
-
-        let target = peko_session::path::strip_scheme_prefix(target).to_string();
-        if target.starts_with('/') {
-            peko_session::path::validate_path(&target)?;
-            let caller_id = peko_session::SessionId::from(caller.current_session_id.as_str());
-            match peko_session::path::resolve_reference(&metas, caller_id, &target) {
-                Ok(resolved) => {
-                    ensure_reach(config.acting_for.as_ref(), &metas, resolved, &target)?;
-                    let found = metas
-                        .iter()
-                        .find(|m| m.session_id == resolved)
-                        .cloned()
-                        .expect("resolve_reference returned an id present in metas");
+        // Target resolution (D3), as for `new`. An existing session must
+        // have been started with Agent, and is replaced only when asked.
+        let (effective_parent_key, effective_slug, overwrite_target) =
+            match place_of(&caller, &metas, config.acting_for.as_ref(), target)? {
+                Place::New { parent, slug } => (parent, Some(slug), None),
+                Place::Existing(found) => {
                     let found_id = found.session_id.to_string();
+                    let found_path = peko_session::path::compute_path(&metas, found.session_id);
                     // Guard (D4): never displace the caller's own
                     // session or an ancestor.
                     if found_id == caller.current_session_id
                         || caller.ancestors.iter().any(|a| a.as_str() == found_id)
                     {
-                        return Err(crate::session::ownership::err_compact_ancestor(&found_id));
+                        return Err(crate::session::ownership::err_overwrite_ancestor(
+                            &found_path,
+                        ));
                     }
                     if found.trigger != "spawn" {
-                        return Err(crate::session::standing::err_name_not_spawned(
-                            &target,
-                            &found.session_id.to_string(),
-                        ));
+                        return Err(crate::session::standing::err_name_not_spawned(&found_path));
                     }
                     if !overwrite {
-                        return Err(peko_session::path::err_slug_conflict(
-                            &target,
-                            found.session_id,
-                            None,
-                        ));
+                        anyhow::bail!(
+                            "'{found_path}' already exists. Use another `path`, or \
+                             `overwrite: true` to replace its live context."
+                        );
                     }
                     // ADR-078 D3: an overwrite may not carry one
                     // compartment's words into another.
                     if crate::security::compartment_of(&metas, found.session_id)
                         != branch_compartment
                     {
+                        let source = peko_session::path::compute_path(
+                            &metas,
+                            peko_session::SessionId::from(source_id.as_str()),
+                        );
                         anyhow::bail!(
-                            "cannot overwrite '{target}' with a branch of '{source_id}': they \
+                            "cannot overwrite '{found_path}' with a branch of '{source}': they \
                              belong to different conversations"
                         );
                     }
-                    overwrite_target = Some(found.clone());
-                    effective_parent_key = found
+                    let parent = found
                         .parent_session_id
                         .map(|id| id.to_string())
                         .unwrap_or_else(|| caller.current_session_id.clone());
-                    effective_slug = found.slug.clone();
+                    (parent, found.slug.clone(), Some(found))
                 }
-                Err(_) => {
-                    // Not found: mint only single-segment top-level
-                    // paths (intermediate segments are not materialized)
-                    // — same rule as `new`.
-                    let segment = target.trim_start_matches('/');
-                    if segment.is_empty() || segment.contains('/') {
-                        anyhow::bail!(
-                            "branch with absolute path '{target}': no session exists there and \
-                             intermediate segments are not materialized — only single-segment \
-                             top-level paths (e.g. \"sess:/briefing\") can be created"
-                        );
-                    }
-                    peko_session::path::validate_slug(segment)?;
-                    ensure_may_mint_at_root(config.acting_for.as_ref(), &target)?;
-                    effective_parent_key = caller
-                        .ancestors
-                        .last()
-                        .cloned()
-                        .unwrap_or_else(|| caller.current_session_id.clone());
-                    effective_slug = Some(segment.to_string());
-                }
-            }
-        } else {
-            // Relative slug: caller-relative collision search in the
-            // caller's subtree — same shape as `new`.
-            peko_session::path::validate_slug(&target)?;
-            let subtree: std::collections::HashSet<String> =
-                descendants_of(&caller.current_session_id, &metas)
-                    .into_iter()
-                    .chain(std::iter::once(caller.current_session_id.clone()))
-                    .collect();
-            let found = metas.iter().find(|m| {
-                m.slug.as_deref() == Some(&target) && subtree.contains(&m.session_id.to_string())
-            });
-            if let Some(found) = found {
-                if found.trigger != "spawn" {
-                    return Err(crate::session::standing::err_name_not_spawned(
-                        &target,
-                        &found.session_id.to_string(),
-                    ));
-                }
-                if !overwrite {
-                    return Err(peko_session::path::err_slug_conflict(
-                        &target,
-                        found.session_id,
-                        Some(peko_session::SessionId::from(
-                            caller.current_session_id.as_str(),
-                        )),
-                    ));
-                }
-                overwrite_target = Some(found.clone());
-                effective_parent_key = found
-                    .parent_session_id
-                    .map(|id| id.to_string())
-                    .unwrap_or_else(|| caller.current_session_id.clone());
-                effective_slug = found.slug.clone();
-            } else {
-                effective_slug = Some(target.clone());
-            }
-        }
+            };
 
         // Overwrite guards (D3/D4): the reused target must not have a
         // run in flight. The caller/ancestor refusal above already
@@ -1845,9 +1813,11 @@ impl SubagentExecutor {
             Some(found) => {
                 let id = found.session_id.to_string();
                 if self.has_active_run_for_child(&id).await {
-                    return Err(crate::session::ownership::err_run_active(&id));
+                    return Err(crate::session::ownership::err_run_active(
+                        &peko_session::path::compute_path(&metas, found.session_id),
+                    ));
                 }
-                self.hold_conversation(found).await?
+                self.hold_conversation(found, &metas).await?
             }
             None => None,
         };
@@ -1889,11 +1859,7 @@ impl SubagentExecutor {
                         slug,
                         peko_session::SessionId::new(),
                     ) {
-                        return Err(peko_session::path::err_slug_conflict(
-                            slug,
-                            conflict,
-                            Some(parent_id),
-                        ));
+                        return Err(peko_session::path::err_slug_conflict(&metas, conflict));
                     }
                 }
             }
@@ -2278,6 +2244,8 @@ impl SubagentExecutor {
             // the `Async*` control surface of OTHER principals cannot see
             // or cancel them (P1-4).
             principal_id: self.principal_id.clone(),
+            // Not listed as a task: the call that started the run is.
+            compartment: peko_tools_core::Compartment::Detached,
             deliver_completion: false,
             progress: None,
         };
@@ -2393,6 +2361,9 @@ impl SubagentExecutor {
         if let Some(session) = asks_session.as_deref() {
             crate::agents::delegated_asks::expect_report(session);
         }
+        let unposted = config
+            .final_text_unposted
+            .then(|| crate::agents::unposted_turns::UnpostedTurn::begin(&child_session_id));
 
         self.unified_executor
             .execute_with_metadata(
@@ -2409,6 +2380,7 @@ impl SubagentExecutor {
                 move || async move {
                     let _run_permit = run_permit;
                     let _hold = hold;
+                    let _unposted = unposted;
                     info!(
                         "Starting subagent execution: run_id={} session={}",
                         run_id_clone, child_session_key_clone
@@ -3426,7 +3398,7 @@ async fn execute_subagent_task(
 /// configured or no `PricingHint` available).
 /// B8b.2: single source of truth for spawn-cost estimation.
 ///
-/// Used by [`pre_flight_cost_ceiling`] (the production gate that
+/// Used by [`SubagentExecutor::check_cost_ceiling`] (the production gate that
 /// compares the estimate against the per-principal
 /// `cost_per_call_max`) and [`SubagentExecutorRuntime::spawn_cost_estimate_usd`]
 /// (the audit-side estimator that surfaces the same number on the
@@ -3448,26 +3420,6 @@ pub(crate) fn estimate_spawn_cost_usd(pricing: &peko_providers::spec::PricingHin
     input_cost + output_cost
 }
 
-fn pre_flight_cost_ceiling(
-    quota_meter: Option<&peko_quota::meter::QuotaMeter>,
-    provider: Option<&Arc<peko_providers::Provider>>,
-) -> Option<SpawnError> {
-    let meter = quota_meter?;
-    let ceiling = meter.config().cost_per_call_max?;
-    let provider = provider?;
-    let pricing = provider.spec().and_then(|s| s.pricing)?;
-    let estimated = estimate_spawn_cost_usd(&pricing);
-    if estimated > ceiling {
-        Some(SpawnError::CostCeilingExceeded {
-            estimated,
-            ceiling,
-            model_id: provider.model_id(),
-        })
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3481,7 +3433,7 @@ mod tests {
     use peko_quota::{QuotaConfig, QuotaCycle, QuotaMeter};
     use peko_session::manager::SessionManager;
 
-    /// B8b.2: same shape as the production `pre_flight_cost_ceiling`
+    /// B8b.2: same shape as the production `check_cost_ceiling`
     /// but takes `&ModelSpec` directly so unit tests don't need to
     /// wire an `Arc<Provider>`. Both call
     /// [`estimate_spawn_cost_usd`] — formula is single-sourced.

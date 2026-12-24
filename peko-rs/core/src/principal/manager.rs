@@ -77,6 +77,11 @@ pub enum PrincipalManagerError {
     Busy(String),
 }
 
+/// What a message that joined a running turn is answered with: `peko send`
+/// shows it, and a job's history keeps it as the run's output.
+pub const QUEUED_NOTICE: &str =
+    "Handed to a turn already running in this conversation; its answer comes from that turn.";
+
 /// B8c.4: outcome of [`PrincipalManager::drive_principal_ingress`].
 ///
 /// The two principal ingress sites (`receive_streaming`,
@@ -783,6 +788,14 @@ impl PrincipalManager {
             .await
             .insert(id.clone(), principal.clone());
         crate::security::owners::register(&id.0, &principal.config.read().await.owner);
+        crate::security::owners::settle(&id.0, &principal.workspace_path);
+        // Before anything can change what others reach here: an edit made
+        // while the engine was off waits for the owner.
+        crate::security::access_edit::register(
+            &principal.workspace_path,
+            &principal.memory.sessions_dir(),
+            self.channel_port().as_ref(),
+        );
         crate::principal::turn_hooks::register(&principal);
         if let Some(port) = self.channel_port() {
             self.register_actor_identity(&principal, &port)
@@ -942,6 +955,14 @@ impl PrincipalManager {
             .await
             .insert(id.clone(), principal.clone());
         crate::security::owners::register(&id.0, &principal.config.read().await.owner);
+        crate::security::owners::settle(&id.0, &principal.workspace_path);
+        // Before anything can change what others reach here: an edit made
+        // while the engine was off waits for the owner.
+        crate::security::access_edit::register(
+            &principal.workspace_path,
+            &principal.memory.sessions_dir(),
+            self.channel_port().as_ref(),
+        );
         crate::principal::turn_hooks::register(&principal);
         if let Some(port) = self.channel_port() {
             self.register_actor_identity(&principal, &port)
@@ -2246,10 +2267,10 @@ impl PrincipalManager {
                 })?;
                 Ok(PrincipalResponse::text(outcome.final_text))
             }
-            Ok(IngressOutcome::Queued { child_id }) => {
+            Ok(IngressOutcome::Queued { .. }) => {
                 // Phase 11: the "Queued…" notice is transport UX, not
                 // conversation — no DM channel row (see `receive`).
-                let queued = format!("Queued for root agent session {child_id}.");
+                let queued = QUEUED_NOTICE.to_string();
                 Ok(PrincipalResponse::queued(queued))
             }
             Ok(IngressOutcome::Parked { parked, .. }) => Ok(PrincipalResponse::queued(
@@ -2596,7 +2617,7 @@ impl PrincipalManager {
                 inbox
                     .push(SteeringMessage::new(ctx.message.clone()).into())
                     .await;
-                let queued = format!("Queued for root agent session {session_id}.");
+                let queued = QUEUED_NOTICE.to_string();
                 Ok(PrincipalResponse::queued(queued))
             }
         }
@@ -3164,10 +3185,9 @@ mod tests {
 
         // Every concurrent arrival queued as a steering message into
         // the CHILD session inbox.
-        let expected_queued = format!("Queued for root agent session {child_id}.");
         for r in &responses {
             assert_eq!(
-                r.content, expected_queued,
+                r.content, QUEUED_NOTICE,
                 "a message arriving while a run holds the child permit must queue as steering"
             );
         }
@@ -4151,6 +4171,14 @@ mod tests {
         );
         assert_eq!(start["params"]["path"], "sess:/run-tests", "{start}");
         assert!(start["params"].get("as_owner").is_none(), "{start}");
+        // Its result goes to the room, whose runs can read all of it.
+        let registry = manager.tooling().task_registry_for(&id);
+        let tasks = registry.read().await.list_tasks(None);
+        let task = tasks
+            .iter()
+            .find(|t| t.config.label == Some(format!("approved {request}")))
+            .expect("the approved task");
+        assert_eq!(task.config.compartment, call.stamp.compartment);
     }
 
     /// A task handed to the owner in a group names a board item that is
@@ -4943,10 +4971,9 @@ mod tests {
             })
             .collect();
 
-        let expected_queued = format!("Queued for root agent session {child_id}.");
         for r in &responses {
             assert_eq!(
-                r.content, expected_queued,
+                r.content, QUEUED_NOTICE,
                 "all concurrent sends should be queued as steering"
             );
         }
@@ -5651,9 +5678,7 @@ mod tests {
                 .await
                 .expect("receive should succeed");
             assert!(
-                response
-                    .content
-                    .starts_with("Queued for root agent session"),
+                response.content.starts_with(QUEUED_NOTICE),
                 "expected the queued branch; got: {}",
                 response.content
             );
@@ -6209,7 +6234,7 @@ mod tests {
             .await
             .expect("trunk receive should succeed");
         assert!(
-            response.content.contains("Queued for root agent session"),
+            response.content.contains(QUEUED_NOTICE),
             "expected the queued-steering response, got: {}",
             response.content
         );
@@ -6247,7 +6272,7 @@ mod tests {
             .await
             .expect("A's trunk receive should succeed");
         assert!(
-            a_queued.content.contains("Queued for root agent session"),
+            a_queued.content.contains(QUEUED_NOTICE),
             "A is busy, so its tick queues: {}",
             a_queued.content
         );

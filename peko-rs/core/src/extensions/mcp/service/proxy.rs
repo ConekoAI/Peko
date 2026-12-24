@@ -11,7 +11,7 @@ use std::{
 
 /// Model APIs require ASCII letters/digits/underscores/dashes and at most 64 bytes.
 /// Keep ordinary names readable; hash unsafe, long or ambiguous component pairs.
-pub(super) fn registered_name(server: &str, method: &str) -> String {
+pub(crate) fn registered_name(server: &str, method: &str) -> String {
     let candidate = format!("mcp__{server}__{method}");
     let allowed =
         |character: char| character.is_ascii_alphanumeric() || matches!(character, '_' | '-');

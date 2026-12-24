@@ -16,18 +16,18 @@ Every wake-up of a `message` job costs tokens.
 
 ## When it runs
 
-`delay` for "in N" one-shots (preferred: no clock arithmetic), `at` (RFC 3339), `cron` with `timezone`, `interval_ms`, or `idle_ms`.
+One of: `delay` for "in N" one-shots (preferred: no clock arithmetic), `at`, `cron` (weekday 0 and 7 are Sunday, or use names), `interval_ms`, or `idle_ms`. `timezone` goes with `cron` and `at`; without it they use this machine's.
 
 Runs of one job never overlap. An interval keeps its grid: a run that ends past its next slot runs once more at once (one catch-up, never a burst), and a failed run waits for the next slot. So keep each turn shorter than its interval.
 
-A one-shot job deletes itself after firing. Read its runs by the `job_id` that `create` returned: a label resolves only a live job.
+A one-shot job deletes itself after firing. Read its runs by the `id` that `create` returned: a label finds only a live job.
 
 ## Changing and checking
 
-- `update` changes a job in place and keeps its id; prefer it to deleting and creating again. `enabled` pauses or resumes, and re-enabling resets the failure budget.
+- `update` changes a job in place and keeps its id; prefer it to deleting and creating again. `enabled` pauses or resumes. A job is paused after 3 failed runs in a row; `enabled: true` starts it again.
 - `trigger` fires a job now, even a disabled one, to check a new job's wiring. It runs in the background and joins a run already in flight.
-- `history` gives a job's runs, newest first, with output and error. `list` shows only the last fire's status.
+- `history` gives a job's runs, newest first, with output and error. `list` shows each job's next run and the last one's status.
 
 ## The runtime's own jobs
 
-`keepalive` and `memory` are yours but the runtime relies on them: what it does for them holds only under those ids. Retune them with `update`; `delete` on one is refused except at your owner's own request.
+`genesis`, `keepalive` and `memory` are yours but the runtime relies on them: what it does for them holds only under those ids. Retune them with `update`; deleting or pausing one is refused except when your owner asks in a message of their own.

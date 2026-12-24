@@ -460,10 +460,11 @@ pub fn report(workspace: &Path, id: &str) -> Value {
             let mut issues = Vec::new();
             for hook in &hooks {
                 if let Run::Workflow(name) = &hook.run {
-                    if !workspace
-                        .join("workflows")
-                        .join(format!("{name}.py"))
-                        .is_file()
+                    if crate::tools::builtin::workflow::resolve_workflow_path(
+                        workspace,
+                        &format!("{name}.py"),
+                    )
+                    .is_err()
                     {
                         issues.push(format!("workflows/{name}.py does not exist yet"));
                     }
@@ -572,38 +573,26 @@ fn same_actor() -> impl Fn(&str, &str) -> bool {
 
 // ── A run wrote a hook (D12) ───────────────────────────────────────────
 
-/// The hooks a write to `path` changes: `hooks/<id>/hook.toml` itself, or
-/// a workflow a hook runs.
+/// The hooks whose `hook.toml`, or the workflow they run, is the file just
+/// written at `path`, whatever way the call spelled it or links lead to it.
 fn hooks_touched(workspace: &Path, path: &Path) -> Vec<String> {
-    let Ok(rel) = path.strip_prefix(workspace) else {
+    let Ok(written) = path.canonicalize() else {
         return Vec::new();
     };
-    let parts: Vec<String> = rel
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    match parts.as_slice() {
-        [hooks, id, file] if hooks == "hooks" && file == "hook.toml" => vec![id.clone()],
-        [workflows, file] if workflows == "workflows" && file.ends_with(".py") => {
-            let name = file.trim_end_matches(".py");
-            manifests(workspace)
-                .into_iter()
-                .filter(|(_, manifest, _)| {
-                    std::fs::read_to_string(manifest)
-                        .ok()
-                        .and_then(|t| toml::from_str::<toml::Table>(&t).ok())
-                        .and_then(|d| {
-                            d.get("workflow")
-                                .and_then(toml::Value::as_str)
-                                .map(|w| w.trim_end_matches(".py") == name)
-                        })
-                        .unwrap_or(false)
-                })
-                .map(|(id, _, _)| id)
-                .collect()
-        }
-        _ => Vec::new(),
-    }
+    let is_it = |file: &Path| file.canonicalize().is_ok_and(|file| file == written);
+    let runs_it = |manifest: &Path| {
+        let text = std::fs::read_to_string(manifest).ok()?;
+        let doc = toml::from_str::<toml::Table>(&text).ok()?;
+        let name = doc.get("workflow")?.as_str()?.trim_end_matches(".py");
+        Some(is_it(
+            &workspace.join("workflows").join(format!("{name}.py")),
+        ))
+    };
+    manifests(workspace)
+        .into_iter()
+        .filter(|(_, manifest, _)| is_it(manifest) || runs_it(manifest) == Some(true))
+        .map(|(id, _, _)| id)
+        .collect()
 }
 
 /// An owner run wrote `path`. For each hook it changes: whether it loads
@@ -713,7 +702,6 @@ pub async fn written(
 /// Whether `hook` runs for `actor` (ADR-144 D8), in `conversation`.
 fn applies(
     hook: &TurnHook,
-    principal_id: &str,
     workspace: &Path,
     actor: &str,
     actor_is_owner: bool,
@@ -721,13 +709,7 @@ fn applies(
 ) -> bool {
     let access = crate::security::access::Access::load(workspace);
     let same = same_actor();
-    let mine = crate::security::owners::is_mine(principal_id, actor, &same);
-    let who = crate::security::matrix::Who {
-        actor,
-        conversation,
-        mine,
-        same_actor: &same,
-    };
+    let who = access.matrix.who(actor, conversation, &same);
     access
         .matrix
         .hook_runs(&who, actor_is_owner, &hook.id, &hook.for_, Utc::now())
@@ -1160,16 +1142,7 @@ pub async fn incoming(
     let owner = is_owner(principal_id, author);
     let applying: Vec<TurnHook> = hooks
         .into_iter()
-        .filter(|h| {
-            applies(
-                h,
-                principal_id,
-                &peko.workspace_path,
-                author,
-                owner,
-                Some(channel),
-            )
-        })
+        .filter(|h| applies(h, &peko.workspace_path, author, owner, Some(channel)))
         .collect();
     if applying.is_empty() {
         return Verdict::Allow;
@@ -1384,7 +1357,6 @@ fn turn_hooks_for(peko: &Principal, point: Point, stamp: &ActingFor) -> Vec<Turn
         .filter(|h| {
             applies(
                 h,
-                &peko.id.0,
                 &peko.workspace_path,
                 &stamp.actor,
                 owner,
@@ -1925,6 +1897,38 @@ esac"#,
             .await
             .unwrap();
         assert_eq!(report[0]["loaded"], false, "{report}");
+        // However the call spelled the path.
+        let mut spellings = vec!["hooks/../hooks/powerful/hook.toml"];
+        if cfg!(target_os = "macos") {
+            spellings.push("Hooks/Powerful/Hook.toml");
+        }
+        for path in spellings {
+            let report = written(&ws, &ws.join(path), &owner, Some(&peko.id.0), None).await;
+            let report = report.unwrap_or_else(|| panic!("{path} is not seen as a hook"));
+            assert_eq!(report[0]["hook"], "powerful", "{report}");
+            assert_eq!(report[0]["loaded"], false, "{report}");
+        }
+        // Through a link, and to the file a link leads to.
+        std::fs::create_dir_all(ws.join("shared")).unwrap();
+        std::fs::rename(ws.join("hooks/powerful"), ws.join("shared/powerful")).unwrap();
+        std::os::unix::fs::symlink(ws.join("shared/powerful"), ws.join("hooks/powerful")).unwrap();
+        for path in ["hooks/powerful/hook.toml", "shared/powerful/hook.toml"] {
+            assert_eq!(hooks_touched(&ws, &ws.join(path)), ["powerful"], "{path}");
+        }
+        // As a tool call names it: from the home folder.
+        let up = "../".repeat(dirs::home_dir().unwrap().components().count() - 1);
+        let from_home = format!("~/{up}{}", path.to_string_lossy().trim_start_matches('/'));
+        let h = crate::tools::builtin::test_harness::ToolHarness::new().await;
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut call = peko_engine::ToolCallSpec::new(
+            "Write",
+            json!({"file_path": from_home, "content": text}),
+        );
+        call.principal_id = Some(crate::tools::builtin::test_harness::PRINCIPAL.into());
+        call.workspace = Some(ws.to_string_lossy().into_owned());
+        call.acting_for = Some(owner.clone());
+        let (shown, result, _) = h.tooling.dispatcher().execute(call).await.unwrap();
+        assert_eq!(result["hooks"][0]["loaded"], false, "{shown}");
         assert!(load(&ws).iter().all(|h| h.id != "powerful"));
         // Confirmed: it loads.
         set_pending(&sessions, "powerful", None).unwrap();
@@ -2008,35 +2012,177 @@ esac"#,
         use crate::principal::policy_gate::{decide_request, Decision};
         use crate::security::access::{Access, ACCESS_FILE};
         use crate::security::access_edit as ae;
-        for by_tool in [false, true] {
-            let (_t, manager, peko) = peko(if by_tool { "leftb" } else { "lefta" }).await;
-            let ws = peko.workspace_path.clone();
-            let sessions = peko.memory.sessions_dir();
-            std::fs::create_dir_all(&sessions).unwrap();
-            ae::register(&ws, &sessions);
-            let wide = "[visitors]\ntools = [\"Read\", \"Fetch\"]\n";
-            let narrow = "[visitors]\ntools = [\"Read\"]\n";
-            ae::write_accepted(&ws, wide).unwrap();
-            std::fs::write(ws.join(ACCESS_FILE), "[visitors\ntools = [\"Read\"]\n").unwrap();
-            assert!(Access::load(&ws).visitors.allows_tool("Fetch"));
-            let cards = ae::local_file(&sessions, ae::PENDING_FILE);
-            assert_eq!(ae::pending(&cards).len(), 1);
-            if by_tool {
-                let log = ae::local_file(&sessions, ae::LOG_FILE);
-                ae::write(&ws, &log, "owner", "n", &ae::current_text(&ws), narrow).unwrap();
-            } else {
-                std::fs::write(ws.join(ACCESS_FILE), narrow).unwrap();
-            }
-            assert!(!Access::load(&ws).visitors.allows_tool("Fetch"));
-            let left = ae::pending(&cards);
-            if let Some(card) = left.first() {
-                decide_request(&manager, &peko, &card.id, Decision::Deny)
-                    .await
-                    .unwrap();
-            }
-            let back = Access::load(&ws).visitors.allows_tool("Fetch");
-            assert!(!back);
+        let (_t, manager, peko) = peko("left").await;
+        let ws = peko.workspace_path.clone();
+        let sessions = peko.memory.sessions_dir();
+        let wide = "[visitors]\ntools = [\"Read\", \"Fetch\"]\n";
+        let narrow = "[visitors]\ntools = [\"Read\"]\n";
+        ae::write_accepted(&ws, &ae::current_text(&ws), wide).unwrap();
+        std::fs::write(ws.join(ACCESS_FILE), "[visitors\ntools = [\"Read\"]\n").unwrap();
+        assert!(Access::load(&ws).visitors.allows_tool("Fetch"));
+        let cards = ae::local_file(&sessions, ae::PENDING_FILE);
+        let card = ae::pending(&cards).remove(0);
+        std::fs::write(ws.join(ACCESS_FILE), narrow).unwrap();
+        decide_request(&manager, &peko, &card.id, Decision::Deny)
+            .await
+            .unwrap();
+        assert!(ae::pending(&cards).is_empty());
+        assert!(!Access::load(&ws).visitors.allows_tool("Fetch"));
+    }
+
+    /// ADR-134 D11: while an edit of the file waits, the owner's answers on
+    /// other cards change nothing, say why, and leave those cards waiting.
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn other_cards_wait_behind_a_hand_edit() {
+        use crate::principal::policy_gate::{decide_request, pending_requests_for_owner, Decision};
+        use crate::security::access::ACCESS_FILE;
+        use crate::security::access_edit as ae;
+        let (_t, manager, peko) = peko("behind").await;
+        let ws = peko.workspace_path.clone();
+        let sessions = peko.memory.sessions_dir();
+        let cards = ae::local_file(&sessions, ae::PENDING_FILE);
+        let log = ae::local_file(&sessions, ae::LOG_FILE);
+        let narrow = "version = 2\n[visitors]\ntools = [\"Read\"]\n";
+        let wide = "version = 2\n[visitors]\ntools = [\"Read\", \"Fetch\"]\n";
+        ae::write_accepted(&ws, &ae::current_text(&ws), wide).unwrap();
+        let change = ae::write(&ws, &log, "owner", "no Fetch", wide, narrow).unwrap();
+        let card = |kind, changes, text| ae::Pending {
+            id: String::new(),
+            kind,
+            at: chrono::Utc::now(),
+            by: "owner".into(),
+            by_name: None,
+            conversation: None,
+            changes,
+            summary: "x".into(),
+            risks: Vec::new(),
+            why: "x".into(),
+            text,
+            words: None,
+        };
+        let deny = ae::Change::Cell {
+            column: ae::Target::Visitors,
+            resource: "Cron".into(),
+            cell: Some(crate::security::matrix::Cell::Deny),
+            until: None,
+        };
+        let set = card(ae::PendingKind::Change, vec![deny], None);
+        let set = ae::hold(&cards, set).unwrap();
+        let undo = card(ae::PendingKind::Undo, Vec::new(), Some(change));
+        let undo = ae::hold(&cards, undo).unwrap();
+        let edited = format!("{narrow}[conversation.\"g1\"]\ncap = \"driver\"\n");
+        std::fs::write(ws.join(ACCESS_FILE), &edited).unwrap();
+        let yes = Decision::Approve { always: false };
+        // The edit has its card as soon as the owner looks.
+        let waiting = pending_requests_for_owner(&manager, &peko, None).await;
+        assert_eq!(waiting.len(), 3, "{waiting:?}");
+        for id in [&set, &undo] {
+            let said = decide_request(&manager, &peko, id, yes).await.unwrap_err();
+            assert!(said.to_string().contains("peko deny"), "{said}");
+            assert_eq!(ae::pending(&cards).len(), 3);
         }
+        assert_eq!(ae::current_text(&ws), edited);
+        let edit = ae::pending(&cards)
+            .into_iter()
+            .find(|c| c.kind == ae::PendingKind::HandEdit)
+            .unwrap();
+        decide_request(&manager, &peko, &edit.id, Decision::Deny)
+            .await
+            .unwrap();
+        assert_eq!(ae::current_text(&ws), narrow);
+        // A write that fails leaves the card too.
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |mode| {
+            std::fs::set_permissions(&ws, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(0o500);
+        let failed = decide_request(&manager, &peko, &undo, yes).await;
+        mode(0o700);
+        failed.unwrap_err();
+        assert_eq!(ae::pending(&cards).len(), 2);
+        decide_request(&manager, &peko, &undo, yes).await.unwrap();
+        assert_eq!(ae::current_text(&ws), wide);
+    }
+
+    /// ADR-134 D11: a card says what a yes does. When the file has changed so
+    /// that it does more, the yes does nothing and a new card says what.
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_card_is_judged_again_when_it_is_confirmed() {
+        use crate::principal::policy_gate::{decide_request, Decision};
+        use crate::security::access::Access;
+        use crate::security::access_edit as ae;
+        use crate::security::matrix::Cell;
+        let (_t, manager, peko) = peko("again").await;
+        let ws = peko.workspace_path.clone();
+        let sessions = peko.memory.sessions_dir();
+        let cards = ae::local_file(&sessions, ae::PENDING_FILE);
+        let yes = Decision::Approve { always: false };
+        let bo = "user:hub:bo";
+        let tag = ae::Change::Tag {
+            actor: bo.into(),
+            add: vec!["lead".into()],
+            remove: Vec::new(),
+        };
+        let whole = ae::Change::Cell {
+            column: ae::Target::Actor(bo.into()),
+            resource: "Workflow".into(),
+            cell: Some(Cell::Allow),
+            until: None,
+        };
+        // What the owner does once the card is there.
+        let clearance = ae::Change::Setting {
+            column: ae::Target::Tag("lead".into()),
+            key: "clearance".into(),
+            value: Some("owner".into()),
+        };
+        let kept = ae::Change::Cell {
+            column: ae::Target::Visitors,
+            resource: "Workflow:pay".into(),
+            cell: Some(Cell::Deny),
+            until: None,
+        };
+        let start =
+            "version = 3\n[visitors]\ntools = [\"Read\"]\n[tag.lead.cells]\nFetch = \"allow\"\n";
+        for (held, then, says) in [
+            (tag, clearance, "everything you can"),
+            (whole, kept, "Workflow:pay"),
+        ] {
+            ae::write_accepted(&ws, &ae::current_text(&ws), start).unwrap();
+            let card = ae::Pending {
+                id: String::new(),
+                kind: ae::PendingKind::Change,
+                at: chrono::Utc::now(),
+                by: "owner".into(),
+                by_name: None,
+                conversation: None,
+                changes: vec![held],
+                summary: "x".into(),
+                risks: Vec::new(),
+                why: "x".into(),
+                text: None,
+                words: None,
+            };
+            let old = ae::hold(&cards, card).unwrap();
+            ae::owner_set(&ws, &sessions, &[then], true).unwrap();
+            let before = ae::current_text(&ws);
+            let said = decide_request(&manager, &peko, &old, yes)
+                .await
+                .unwrap_err();
+            assert!(said.to_string().contains("new card"), "{said}");
+            assert_eq!(ae::current_text(&ws), before);
+            let new = ae::pending(&cards).remove(0);
+            assert_ne!(new.id, old);
+            let shown = format!("{} {}", new.summary, new.risks.join(" "));
+            assert!(shown.contains(says), "{shown}");
+            decide_request(&manager, &peko, &new.id, yes).await.unwrap();
+            assert!(ae::pending(&cards).is_empty());
+            assert_ne!(ae::current_text(&ws), before);
+        }
+        assert!(Access::load(&ws).error.is_none());
     }
 
     /// Decided before anything read the repaired file, so the card is there.
@@ -2051,11 +2197,11 @@ esac"#,
         let ws = peko.workspace_path.clone();
         let sessions = peko.memory.sessions_dir();
         std::fs::create_dir_all(&sessions).unwrap();
-        ae::register(&ws, &sessions);
+        ae::register(&ws, &sessions, None);
         let cards = ae::local_file(&sessions, ae::PENDING_FILE);
         let wide = "[visitors]\ntools = [\"Read\", \"Fetch\"]\n";
         let narrow = "[visitors]\ntools = [\"Read\"]\n";
-        ae::write_accepted(&ws, wide).unwrap();
+        ae::write_accepted(&ws, &ae::current_text(&ws), wide).unwrap();
         for (then, left) in [("[broken", wide), (narrow, narrow)] {
             std::fs::write(ws.join(ACCESS_FILE), "[broken").unwrap();
             let _ = Access::load(&ws);

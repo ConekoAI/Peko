@@ -505,12 +505,7 @@ impl RequestHandler for PrincipalHandler {
                         let matrix = match (actor, host.principal_manager().channel_port()) {
                             (Some(actor), Some(port)) => {
                                 crate::tools::builtin::access::column_view(
-                                    &port,
-                                    &sessions,
-                                    &access,
-                                    Some(&principal.id.0),
-                                    &actor,
-                                    None,
+                                    &port, &sessions, &access, &actor, None,
                                 )
                             }
                             _ => crate::tools::builtin::access::matrix_view(&sessions, &access),
@@ -545,16 +540,24 @@ impl RequestHandler for PrincipalHandler {
                             .into(),
                     },
                     Ok(principal) => {
-                        let parsed = crate::tools::builtin::AccessTool::parse_changes(
+                        use crate::tools::builtin::AccessTool;
+                        let workspace = &principal.workspace_path;
+                        let sessions = principal.memory.sessions_dir();
+                        let parsed = AccessTool::parse_changes(
                             &serde_json::json!({ "changes": changes }),
+                            workspace,
+                            &sessions,
                         );
                         match parsed.map_err(|e| e.to_string()).and_then(|changes| {
-                            crate::security::access_edit::owner_set(
-                                &principal.workspace_path,
-                                &principal.memory.sessions_dir(),
-                                &changes,
-                                confirm,
-                            )
+                            let mut outcome = crate::security::access_edit::owner_set(
+                                workspace, &sessions, &changes, confirm,
+                            )?;
+                            let absent = AccessTool::absent(&changes, workspace, &sessions);
+                            if !absent.is_empty() {
+                                let absent = absent.trim_end_matches('.');
+                                outcome.summary.push_str(&format!(".{absent}"));
+                            }
+                            Ok(outcome)
                         }) {
                             Ok(outcome) => ResponsePacket::AccessSetResult {
                                 request_id,
@@ -3157,7 +3160,9 @@ mod left_in_the_inbox_tests {
         for text in ["Any rain?", "Snow?"] {
             let taken = done(t.write(text)).await;
             assert!(
-                taken.as_ref().is_ok_and(|r| r.starts_with("Queued")),
+                taken
+                    .as_ref()
+                    .is_ok_and(|r| r == crate::principal::manager::QUEUED_NOTICE),
                 "{taken:?}"
             );
         }
@@ -3883,7 +3888,7 @@ async fn run_principal_send(
                     send_response(sink, done).await?;
                 }
                 PrincipalSendResponseKind::OneShot => {
-                    let queued = format!("Queued for root agent session {child_id}.");
+                    let queued = crate::principal::manager::QUEUED_NOTICE.to_string();
                     let final_packet = ResponsePacket::PrincipalSent {
                         request_id,
                         content: queued,

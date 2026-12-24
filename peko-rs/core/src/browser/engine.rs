@@ -33,6 +33,14 @@ pub const MAX_FRAME_BASE64: usize = 256 * 1024 * 4 / 3;
 /// How long a page may take to finish loading before it is read as it is.
 const LOAD_WAIT: Duration = Duration::from_secs(15);
 
+/// How long what covers a control has to go away (a dialog fades out)
+/// before a click on it is refused.
+const UNCOVERED_WITHIN: Duration = Duration::from_secs(1);
+
+/// The same for a field that is typed into: it is reached without a click
+/// too.
+const FIELD_UNCOVERED_WITHIN: Duration = Duration::from_millis(300);
+
 /// How long after its last action in a tab a peko still counts as working
 /// there: another one waits for it to be done.
 const STILL_WORKING: Duration = Duration::from_mins(1);
@@ -167,6 +175,21 @@ pub struct Kept {
     next: u32,
     /// Addresses of the person's own tabs.
     pub persons: Vec<String>,
+}
+
+impl Kept {
+    /// Whether any of them is a peko's.
+    pub fn has_pekos(&self) -> bool {
+        !self.pekos.is_empty()
+    }
+
+    /// Drop the pages peko `id` opened. Returns whether there were any.
+    pub fn forget_pages_of(&mut self, id: &str) -> bool {
+        let before = self.pekos.len();
+        let its_own = |tab: &Tab| tab.opened_by.as_ref().is_some_and(|who| who.id == id);
+        self.pekos.retain(|(_, tab)| !its_own(tab));
+        self.pekos.len() < before
+    }
 }
 
 /// A running browser.
@@ -494,12 +517,7 @@ impl Browser {
         let Some(id) = lock(&self.sessions).get(session).cloned() else {
             return;
         };
-        let message: String = params["message"]
-            .as_str()
-            .unwrap_or_default()
-            .chars()
-            .take(300)
-            .collect();
+        let message = said_in_short(params["message"].as_str().unwrap_or_default());
         let person_sees_it = self.windows && params["hasBrowserHandler"] == true;
         if person_sees_it && !self.pekos_doing(&id).await {
             lock(&self.happened).entry(id).or_default().waiting = Some(message);
@@ -1446,6 +1464,12 @@ impl Browser {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 
+    /// End it as a crash does, with nothing said before.
+    #[cfg(test)]
+    pub(crate) async fn end_for_tests(&self) {
+        self.child.lock().await.kill().await.unwrap();
+    }
+
     /// The named groups, each with its number of tabs.
     #[cfg(test)]
     pub(crate) async fn groups_for_tests(&self) -> Value {
@@ -1584,7 +1608,7 @@ impl Browser {
             texts.map(str::to_string).collect()
         };
         for said in list("said") {
-            self.said(id, said.chars().take(300).collect());
+            self.said(id, said_in_short(&said));
         }
         let mut happened = lock(&self.happened);
         let opened = &mut happened.entry(id.to_string()).or_default().opened;
@@ -1632,7 +1656,13 @@ impl Browser {
             .call(Some(&tab.session), "Page.navigate", json!({"url": url}))
             .await?;
         if let Some(error) = navigated["errorText"].as_str().filter(|e| !e.is_empty()) {
-            // A download or a blocked request is not a page.
+            if error == "net::ERR_ABORTED" {
+                bail!(
+                    "{url} is a file to download, not a page, or the site stopped the request. \
+                     Pekos' downloads are refused here: your owner can download it in this \
+                     browser, or `Bash` can when it needs no sign-in."
+                );
+            }
             bail!("{url} did not open: {error}");
         }
         self.set_world(id, None).await;
@@ -1655,20 +1685,18 @@ impl Browser {
         })
     }
 
-    /// Where control `reference` is on the page, scrolled into view.
-    async fn locate(&self, id: &str, reference: u64) -> Result<Value> {
+    /// Where control `reference` is on the page, scrolled into view; at
+    /// `point`, one it gave before, if that still does.
+    async fn locate(&self, id: &str, reference: u64, point: &Value) -> Result<Value> {
         let found = self
-            .eval(id, &format!("({LOCATE_JS})({reference})"))
+            .eval(id, &format!("({LOCATE_JS})({reference}, {point})"))
             .await?;
         if let Some(error) = found["error"].as_str() {
             bail!(
                 "{}",
                 match error {
-                    "stale" => format!(
-                        "[{reference}] is not on the page any more; `read` it again for fresh \
-                         references"
-                    ),
-                    "hidden" => format!("[{reference}] is not visible on the page"),
+                    "stale" => format!("[{reference}] is not on the page any more"),
+                    "hidden" => not_visible(reference),
                     other => other.to_string(),
                 }
             );
@@ -1679,22 +1707,60 @@ impl Browser {
     /// Click control `reference`.
     pub async fn click(&self, id: &str, reference: u64) -> Result<()> {
         self.turn(id).await?;
-        let at = self.locate(id, reference).await?;
+        self.locate(id, reference, &Value::Null).await?;
         let tab = self.tab(id).await?;
         let quiet = self.begin(id, &tab.session, false).await;
-        let clicked = self.click_at(&tab, &at).await;
+        let clicked = self.press_control(&tab, reference, UNCOVERED_WITHIN).await;
         self.give_back(id).await;
         self.settle(id).await;
         self.end(id, &tab.session, quiet).await;
-        clicked
+        match clicked? {
+            Some(why) => bail!("{why}"),
+            None => Ok(()),
+        }
     }
 
-    async fn click_at(&self, tab: &Attached, at: &Value) -> Result<()> {
-        let (x, y) = (
-            at["x"].as_f64().unwrap_or(0.0),
-            at["y"].as_f64().unwrap_or(0.0),
-        );
-        self.mouse_click(tab, x, y).await
+    /// Press control `reference` once it is what lies under the mouse. The
+    /// mouse goes there first: a page may show something else in that place
+    /// then. What covers the control has `within` to go away, and the mouse
+    /// is taken off it: it may be a menu that is open only for that. Returns
+    /// why nothing was pressed, when that is so.
+    async fn press_control(
+        &self,
+        tab: &Attached,
+        reference: u64,
+        within: Duration,
+    ) -> Result<Option<String>> {
+        let until = Instant::now() + within;
+        let mut mouse = Value::Null;
+        let mut away = false;
+        loop {
+            // The person may have come back to the page meanwhile.
+            self.turn(&tab.id).await?;
+            let at = self.locate(&tab.id, reference, &mouse).await?;
+            let late = Instant::now() >= until;
+            if at["point"].is_null() {
+                if late {
+                    return Ok(Some(not_pressed(reference, &at, !mouse.is_null())));
+                }
+                if mouse.is_null() && !away && at["away"].is_object() {
+                    self.mouse_to(tab, point(&at["away"])).await?;
+                    away = true;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            } else if at["point"] == mouse {
+                let (x, y) = point(&at);
+                return self.mouse_click(tab, x, y).await.map(|()| None);
+            } else if late && !mouse.is_null() {
+                return Ok(Some(format!(
+                    "[{reference}] does not stay under the mouse; nothing was clicked. Try again, \
+                     or use another control"
+                )));
+            } else {
+                self.mouse_to(tab, point(&at)).await?;
+                mouse = at["point"].clone();
+            }
+        }
     }
 
     /// Put `text` into control `reference`, replacing what it holds; for
@@ -1707,7 +1773,7 @@ impl Browser {
         submit: bool,
     ) -> Result<()> {
         self.turn(id).await?;
-        let at = self.locate(id, reference).await?;
+        let at = self.locate(id, reference, &Value::Null).await?;
         let tab = self.tab(id).await?;
         let quiet = self.begin(id, &tab.session, false).await;
         let typed = self.put_text(&tab, &at, reference, text, submit).await;
@@ -1737,10 +1803,27 @@ impl Browser {
             if let Some(error) = chosen["error"].as_str() {
                 bail!("{error}");
             }
-        } else {
-            self.click_at(tab, at).await?;
-            self.eval(&tab.id, &format!("({FOCUS_JS})({reference})"))
+        } else if at["tag"] == "input" && SET_TYPES.contains(&at["type"].as_str().unwrap_or("")) {
+            let set = self
+                .eval(
+                    &tab.id,
+                    &format!("({SET_JS})({reference}, {})", json!(text)),
+                )
                 .await?;
+            if let Some(error) = set["error"].as_str() {
+                bail!("{error}");
+            }
+        } else {
+            // What covers a field would take the click; the script below
+            // reaches the field anyway.
+            self.press_control(tab, reference, FIELD_UNCOVERED_WITHIN)
+                .await?;
+            let focused = self
+                .eval(&tab.id, &format!("({FOCUS_JS})({reference})"))
+                .await?;
+            if let Some(error) = focused["error"].as_str() {
+                bail!("{error}");
+            }
             self.cdp
                 .call(
                     Some(&tab.session),
@@ -1848,6 +1931,23 @@ impl Browser {
             .map(|_| ())
     }
 
+    /// Move the mouse and let the page answer that.
+    async fn mouse_to(&self, tab: &Attached, (x, y): (f64, f64)) -> Result<()> {
+        // A page nobody sees answers a move only when it next draws. A
+        // release of no button behind it makes it answer at once, and is
+        // no event of the page's.
+        let (moved, _) = futures::join!(
+            self.mouse(tab, "mouseMoved", (x, y), json!({})),
+            self.cdp.call(
+                Some(&tab.session),
+                "Input.dispatchMouseEvent",
+                json!({"type": "mouseReleased", "x": x, "y": y, "button": "none"}),
+            ),
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        moved
+    }
+
     async fn mouse_click(&self, tab: &Attached, x: f64, y: f64) -> Result<()> {
         let button = json!({"button": "left", "clickCount": 1});
         // A page nobody sees answers a move only when it next draws, up to a
@@ -1867,6 +1967,9 @@ impl Browser {
                 KEYS.iter().map(|k| k.0).collect::<Vec<_>>().join(", ")
             )
         })?;
+        // What the page is told was pressed: the key's own name, however
+        // it was written.
+        let key = if code == "Space" { " " } else { code };
         let mut event = json!({
             "type": if text.is_some() { "keyDown" } else { "rawKeyDown" },
             "key": key, "code": code,
@@ -2154,7 +2257,25 @@ const KEYS: &[(&str, &str, u32, Option<&str>)] = &[
     ("End", "End", 35, None),
 ];
 
+/// Other names for some of [`KEYS`], as `Computer` and people write them.
+const KEY_ALIASES: &[(&str, &str)] = &[
+    ("esc", "Escape"),
+    ("return", "Enter"),
+    ("del", "Delete"),
+    ("up", "ArrowUp"),
+    ("down", "ArrowDown"),
+    ("left", "ArrowLeft"),
+    ("right", "ArrowRight"),
+    ("pgup", "PageUp"),
+    ("pgdn", "PageDown"),
+    ("spacebar", "Space"),
+];
+
 fn key_definition(key: &str) -> Option<(&'static str, u32, Option<&'static str>)> {
+    let key = KEY_ALIASES
+        .iter()
+        .find(|(alias, _)| alias.eq_ignore_ascii_case(key))
+        .map_or(key, |(_, name)| name);
     KEYS.iter()
         .find(|k| k.0.eq_ignore_ascii_case(key))
         .map(|k| (k.1, k.2, k.3))
@@ -2164,6 +2285,53 @@ fn key_definition(key: &str) -> Option<(&'static str, u32, Option<&'static str>)
 #[must_use]
 pub fn key_names() -> Vec<&'static str> {
     KEYS.iter().map(|k| k.0).collect()
+}
+
+fn point(at: &Value) -> (f64, f64) {
+    let number = |key: &str| at[key].as_f64().unwrap_or(0.0);
+    (number("x"), number("y"))
+}
+
+fn not_visible(reference: u64) -> String {
+    format!(
+        "[{reference}] is not visible on the page, so nothing was done. If it is in a closed \
+         section or menu, open that first"
+    )
+}
+
+/// Why control `reference` was not pressed, from what [`LOCATE_JS`] says.
+/// `under_mouse`: it could be until the mouse was on it.
+fn not_pressed(reference: u64, at: &Value, under_mouse: bool) -> String {
+    let Some(covered) = at["covered"].as_str() else {
+        return if at["off"] == true {
+            format!("[{reference}] takes no clicks now; nothing was clicked")
+        } else {
+            not_visible(reference)
+        };
+    };
+    match at["by"].as_u64() {
+        _ if under_mouse => format!(
+            "[{reference}] is covered by \"{covered}\" as soon as the mouse is on it; nothing was \
+             clicked. Use what is shown there now, or another control"
+        ),
+        Some(by) => format!(
+            "[{reference}] is covered by [{by}] \"{covered}\"; nothing was clicked. Click [{by}] if \
+             that is what you want, or close it first"
+        ),
+        None => format!(
+            "[{reference}] is covered by \"{covered}\"; nothing was clicked. Close or answer that \
+             first"
+        ),
+    }
+}
+
+/// What a page's dialog says, cut when it is long.
+fn said_in_short(message: &str) -> String {
+    let mut said: String = message.chars().take(300).collect();
+    if said.len() < message.len() {
+        said.push('…');
+    }
+    said
 }
 
 fn no_tab(id: &str) -> anyhow::Error {
@@ -2226,21 +2394,55 @@ const SNAPSHOT_JS: &str = r#"(() => {
   const SKIP = new Set(['SCRIPT','STYLE','NOSCRIPT','TEMPLATE','HEAD','META','LINK','TITLE']);
   const BLOCK = new Set(['P','DIV','SECTION','ARTICLE','HEADER','FOOTER','MAIN','NAV','ASIDE','UL','OL','LI','TABLE','TR','FORM','FIELDSET','H1','H2','H3','H4','H5','H6','BLOCKQUOTE','PRE','DL','DT','DD','HR','BR','DETAILS','FIGURE']);
   const ROLES = new Set(['button','link','checkbox','radio','tab','menuitem','option','switch','combobox','textbox','searchbox']);
+  const INNER = ['a[href]','button','summary','select','textarea','input:not([type=hidden])','[contenteditable]','[onclick]',...Array.from(ROLES, r => '[role=' + r + ']')].join(',');
   const visible = el => {
     const s = getComputedStyle(el);
     return s.display !== 'none' && s.visibility !== 'hidden';
   };
-  const labelOf = el => {
-    let label = el.getAttribute('aria-label');
+  const CELL = 'td,th,[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]';
+  globalThis.__pekoInner = INNER;
+  // A box to tick, or a file to choose, that is drawn by its label.
+  const byLabel = el => el.tagName === 'INPUT' && ['checkbox','radio','file'].includes(el.type);
+  const drawnByLabel = el => byLabel(el) && Array.from(el.labels || []).some(l => l.getClientRects().length > 0);
+  // Whether `walk` comes to a control and lists it.
+  const listed = el => {
+    if (!visible(el) && !drawnByLabel(el)) return false;
+    for (let up = el.parentNode || el.host; up; up = up.parentNode || up.host) if (up.nodeType === 1 && !visible(up)) return false;
+    return true;
+  };
+  const stoodFor = new Set();
+  const cut = (s, most = 120) => s.length > most ? s.slice(0, most) + '…' : s;
+  const quoted = (s, most) => '"' + (s.length > most ? s.slice(0, most) + '…" (' + s.length + ' characters)' : s + '"');
+  const named = el => {
+    const by = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map(id => el.getRootNode().getElementById(id));
+    return clean(el.getAttribute('aria-label')) || clean(by.map(e => e ? e.innerText : '').join(' '));
+  };
+  const labelOf = (el, kind) => {
+    let label = named(el);
     if (!label && el.labels && el.labels.length) label = el.labels[0].innerText;
     if (!label && el.id) {
       const by = el.ownerDocument.querySelector('label[for="' + CSS.escape(el.id) + '"]');
       if (by) label = by.innerText;
     }
-    if (!label && !['INPUT','TEXTAREA','SELECT'].includes(el.tagName)) label = el.innerText;
+    if (!label && kind !== 'editable' && !['INPUT','TEXTAREA','SELECT'].includes(el.tagName)) label = el.innerText;
     if (!label) label = el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || el.getAttribute('name') || '';
     if (!label) { const img = el.querySelector && el.querySelector('img[alt]'); if (img) label = img.alt; }
-    return clean(label).slice(0, 120);
+    return cut(clean(label));
+  };
+  // Where a link goes: without the site when it is this one, and nothing
+  // for a place on this page.
+  const goesTo = el => {
+    try {
+      const u = new URL(el.href);
+      if (!/^https?:$/.test(u.protocol)) return '';
+      if (u.hash && u.href.split('#')[0] === location.href.split('#')[0]) return '';
+      const to = u.origin === location.origin ? u.pathname + u.search + u.hash : u.href;
+      return ' ' + cut(to, 200);
+    } catch (_) { return ''; }
+  };
+  const site = src => {
+    try { const u = new URL(src); return ' from ' + (/^https?:$/.test(u.protocol) ? cut(u.origin + u.pathname, 200) : u.protocol); }
+    catch (_) { return ''; }
   };
   const describe = el => {
     const tag = el.tagName;
@@ -2259,10 +2461,13 @@ const SNAPSHOT_JS: &str = r#"(() => {
     if (el.isContentEditable && !(el.parentElement && el.parentElement.isContentEditable)) return 'editable';
     if (ROLES.has(role)) return role;
     if (el.hasAttribute('onclick')) return 'clickable';
+    // What the label is for is listed, and takes the click.
+    if (tag === 'LABEL' && el.control && listed(el.control)) return null;
     if (getComputedStyle(el).cursor === 'pointer' && !(el.parentElement && getComputedStyle(el.parentElement).cursor === 'pointer')) return 'clickable';
     return null;
   };
-  const control = (el, kind) => {
+  // `inside`: what it holds is listed after it, not in its label.
+  const control = (el, kind, inside) => {
     let n = ids.get(el);
     if (n === undefined) {
       n = (globalThis.__pekoNext || 0) + 1;
@@ -2271,45 +2476,74 @@ const SNAPSHOT_JS: &str = r#"(() => {
     }
     refs.set(n, el);
     let line = '[' + n + '] ' + kind;
-    const label = labelOf(el);
+    const label = inside ? cut(named(el)) : labelOf(el, kind);
     if (label) line += ' "' + label + '"';
     const tag = el.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') {
       const type = (el.type || '').toLowerCase();
       if (type === 'checkbox' || type === 'radio') line += el.checked ? ' (checked)' : ' (not checked)';
       else if (type === 'password') line += el.value ? ' = (filled)' : ' = (empty)';
-      else if (el.value) line += ' = "' + clean(el.value).slice(0, 120) + '"';
+      else if (el.value) line += ' = ' + quoted(clean(el.value), 120);
       else line += ' = (empty)';
     } else if (tag === 'SELECT') {
       const chosen = el.selectedOptions[0];
       line += ' = "' + clean(chosen ? chosen.text : '') + '"';
-      const options = Array.from(el.options).slice(0, 30).map(o => clean(o.text)).filter(Boolean);
-      if (options.length) line += ' options: ' + options.join(' | ');
+      const options = Array.from(el.options).map(o => clean(o.text)).filter(Boolean);
+      if (options.length) line += ' options: ' + options.slice(0, 30).join(' | ');
+      if (options.length > 30) line += ' | … (' + (options.length - 30) + ' more; `type` one by name)';
+    } else {
+      if (tag === 'A') line += goesTo(el);
+      if (kind === 'editable') { const held = clean(el.innerText); line += held ? ' = ' + quoted(held, 2000) : ' = (empty)'; }
+      const aria = k => el.getAttribute('aria-' + k);
+      if (aria('checked')) line += aria('checked') === 'true' ? ' (checked)' : aria('checked') === 'mixed' ? ' (partly checked)' : ' (not checked)';
+      if (aria('selected') === 'true' || aria('pressed') === 'true') line += ' (selected)';
+      if (aria('expanded')) line += aria('expanded') === 'true' ? ' (open)' : ' (closed)';
     }
-    if (el.disabled) line += ' (disabled)';
+    if (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true') line += ' (disabled)';
     push('\n' + line + '\n');
   };
+  const within = el => {
+    if (el.shadowRoot) for (const child of el.shadowRoot.childNodes) walk(child);
+    for (const child of el.childNodes) walk(child);
+  };
   const walk = node => {
-    if (node.nodeType === 3) { const t = node.nodeValue; if (t && t.trim()) push(t.replace(/\s+/g, ' ')); return; }
+    if (node.nodeType === 3) { if (node.nodeValue) push(node.nodeValue.replace(/\s+/g, ' ')); return; }
     if (node.nodeType !== 1) return;
     const el = node;
     if (SKIP.has(el.tagName)) return;
-    if (!visible(el)) return;
-    const kind = describe(el);
-    if (kind) { control(el, kind); return; }
-    if (el.tagName === 'IMG') { const alt = clean(el.alt); if (alt) push(' (image: ' + alt.slice(0, 120) + ') '); return; }
-    if (el.tagName === 'SVG' || el.tagName === 'svg' || el.tagName === 'CANVAS' || el.tagName === 'VIDEO') return;
-    if (el.tagName === 'IFRAME') {
-      try { if (el.contentDocument && el.contentDocument.body) { push('\n'); walk(el.contentDocument.body); push('\n'); } }
-      catch (_) { push('\n(a frame from ' + clean(el.src).slice(0, 120) + ' that cannot be read)\n'); }
+    if (!visible(el) && !drawnByLabel(el)) return;
+    // The label of a box that lies in a part of the page that is not shown
+    // is the box, as a person sees it.
+    if (el.tagName === 'LABEL' && el.control && byLabel(el.control) && !listed(el.control)) {
+      if (!stoodFor.has(el.control)) control(el.control, describe(el.control));
+      stoodFor.add(el.control);
+      within(el);
+      push('\n');
       return;
     }
-    const block = BLOCK.has(el.tagName);
+    const kind = describe(el);
+    if (kind) {
+      const shadow = el.shadowRoot;
+      const inside = kind !== 'editable' && !['INPUT','TEXTAREA','SELECT'].includes(el.tagName)
+        && (clean(el.innerText).length > 120 || el.querySelector(INNER + ',' + CELL) || (shadow && (shadow.querySelector(INNER) || !clean(el.innerText))));
+      control(el, kind, inside);
+      if (inside) { within(el); push('\n'); }
+      return;
+    }
+    if (el.tagName === 'IMG') { const alt = clean(el.alt); if (alt) push(' (image: ' + cut(alt) + ') '); return; }
+    if (el.tagName === 'SVG' || el.tagName === 'svg' || el.tagName === 'CANVAS' || el.tagName === 'VIDEO') return;
+    if (el.tagName === 'IFRAME') {
+      if (el.contentDocument) { if (el.contentDocument.body) { push('\n'); walk(el.contentDocument.body); push('\n'); } }
+      else if (el.offsetWidth >= 30 && el.offsetHeight >= 30) push('\n(a frame' + site(el.src) + ' that cannot be read; `screenshot` shows it)\n');
+      return;
+    }
+    const cell = el.matches(CELL);
+    const block = (BLOCK.has(el.tagName) || el.matches('[role=row]')) && !cell;
     if (block) push('\n');
     if (/^H[1-6]$/.test(el.tagName)) push('#'.repeat(+el.tagName[1]) + ' ');
     if (el.tagName === 'LI') push('- ');
-    if (el.shadowRoot) for (const child of el.shadowRoot.childNodes) walk(child);
-    for (const child of el.childNodes) walk(child);
+    within(el);
+    if (cell && el.nextElementSibling) push(' | ');
     if (block) push('\n');
   };
   if (document.body) walk(document.body);
@@ -2317,27 +2551,214 @@ const SNAPSHOT_JS: &str = r#"(() => {
   return { url: location.href, title: document.title, text };
 })()"#;
 
-/// Scroll a control into view and say where its middle is.
-const LOCATE_JS: &str = r#"(n) => {
+/// Scroll a control into view and say where a click presses it (`x`, `y`,
+/// and `point`, to ask about that place again), or else what is in the way
+/// (`covered`, and `away` from it), or that it cannot be seen (`unseen`) or
+/// takes no clicks (`off`).
+///
+/// A click presses the nearest control that holds what lies on top there.
+/// The first place where that is this one or its label is taken; one where it
+/// is a button inside a card or a link in a label is passed over. Something
+/// else on top there will do only when it is there for this control alone
+/// (`standsForIt`), and covers all of it or leaves no place of its own.
+const LOCATE_JS: &str = r#"(n, asked) => {
   const el = globalThis.__pekoRefs && globalThis.__pekoRefs.get(n);
   if (!el || !el.isConnected) return { error: 'stale' };
-  el.scrollIntoView({ block: 'center', inline: 'center' });
-  const r = el.getBoundingClientRect();
-  if (r.width === 0 && r.height === 0) return { error: 'hidden' };
-  let x = r.left + r.width / 2, y = r.top + r.height / 2;
-  let win = el.ownerDocument.defaultView;
-  while (win && win !== win.top && win.frameElement) {
-    const fr = win.frameElement.getBoundingClientRect();
-    x += fr.left; y += fr.top;
-    win = win.parent;
-  }
-  return { x, y, tag: el.tagName.toLowerCase() };
+  const inner = globalThis.__pekoInner, ids = globalThis.__pekoIds;
+  const clean = s => (s || '').replace(/\s+/g, ' ').trim();
+  const up = node => node.assignedSlot || node.parentNode || node.host || null;
+  const holds = (outer, node) => {
+    for (; node; node = up(node)) if (node === outer) return true;
+    return false;
+  };
+  const its = [el, ...(el.labels || [])];
+  if (el.tagName === 'LABEL' && el.control) its.push(el.control);
+  const isIts = e => its.includes(e);
+  const isControl = e => ids.has(e) || e.matches(inner);
+  const presses = node => {
+    for (; node; node = up(node)) if (isIts(node) || (node.nodeType === 1 && isControl(node))) return node;
+    return null;
+  };
+  const sized = e => { const r = e.getBoundingClientRect(); return (r.width > 0 || r.height > 0) && getComputedStyle(e).visibility !== 'hidden'; };
+  // What lies on top at a point, in shadow trees too.
+  const onTop = (doc, x, y) => {
+    let hit = doc.elementFromPoint(x, y);
+    while (hit && hit.shadowRoot) {
+      const within = hit.shadowRoot.elementFromPoint(x, y);
+      if (!within || within === hit || !holds(hit, within)) break;
+      hit = within;
+    }
+    return hit;
+  };
+  // A point of the control's document as one of the window's, and what lies
+  // on top there: also what lies over the frames it is in.
+  const reach = ({ x, y }) => {
+    let hit = onTop(el.ownerDocument, x, y);
+    for (let win = el.ownerDocument.defaultView; win && win !== win.top && win.frameElement; win = win.parent) {
+      const frame = win.frameElement, r = frame.getBoundingClientRect(), s = getComputedStyle(frame);
+      x = r.left + (frame.clientLeft + parseFloat(s.paddingLeft) + x) * (r.width / frame.offsetWidth || 1);
+      y = r.top + (frame.clientTop + parseFloat(s.paddingTop) + y) * (r.height / frame.offsetHeight || 1);
+      const over = onTop(frame.ownerDocument, x, y);
+      if (!over || !holds(over, frame)) hit = over;
+    }
+    return { x, y, hit };
+  };
+  // Its middle, then along its edges; of each line, for a link over several.
+  const points = box => [box.getBoundingClientRect(), ...box.getClientRects()].flatMap(r => {
+    const along = (from, size) => [from + size / 2, from + Math.min(4, size / 2), from + size - Math.min(4, size / 2)];
+    return along(r.top, r.height).flatMap(y => along(r.left, r.width).map(x => ({ x, y })));
+  });
+  const show = box => box.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+  const find = (boxes, right) => {
+    const at = point => { const { x, y, hit } = reach(point); return hit && right(hit) ? { x, y, point } : null; };
+    let found = asked && at(asked);
+    for (const box of boxes) {
+      if (found) break;
+      show(box);
+      for (const point of points(box)) if ((found = at(point))) break;
+    }
+    return found;
+  };
+  // Whether every control in a box is one `right` says yes to.
+  const only = (box, right) => [box, box.shadowRoot].every(root => !root || Array.from(root.querySelectorAll('*'))
+    .every(e => (!isControl(e) || right(e) || !sized(e)) && (!e.shadowRoot || only(e.shadowRoot, right))));
+  const shows = (box, but) => {
+    if (getComputedStyle(box).backgroundImage !== 'none') return true;
+    if (Array.from(box.querySelectorAll('img,svg,canvas,video')).some(e => sized(e) && !holds(but, e))) return true;
+    const texts = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) if (clean(texts.currentNode.data) && !holds(but, texts.currentNode) && sized(texts.currentNode.parentElement)) return true;
+    return false;
+  };
+  const inside = (r, all) => r.left >= all.left - 8 && r.right <= all.right + 8 && r.top >= all.top - 8 && r.bottom <= all.bottom + 8;
+  // Whether it lies on (nearly) all of the control.
+  const covers = e => {
+    const r = e.getBoundingClientRect(), mine = el.getBoundingClientRect();
+    const both = Math.max(0, Math.min(r.right, mine.right) - Math.max(r.left, mine.left)) * Math.max(0, Math.min(r.bottom, mine.bottom) - Math.max(r.top, mine.top));
+    return both >= mine.width * mine.height * 0.9;
+  };
+  // A field, a box to tick: pages hide the real one and draw their own.
+  const field = el.matches('input,select,textarea,[role=checkbox],[role=radio],[role=switch],[role=combobox]');
+  const standsForIt = hit => {
+    const to = presses(hit), mine = el.getBoundingClientRect();
+    // Around one control and nothing else: that one is all of it.
+    if (to && holds(el, to)) {
+      const all = to.getBoundingClientRect();
+      return all.width * 2 >= mine.width && all.height * 2 >= mine.height && !shows(el, to) && only(el, c => holds(to, c));
+    }
+    // A link over the whole card its own link is in, to the same page.
+    if (to && el.tagName === 'A' && to.tagName === 'A' && to.href === el.href && to.target === el.target && /^http/.test(el.href)
+      && el.href.split('#')[0] !== el.ownerDocument.location.href.split('#')[0]) return true;
+    // The box a field is in, with no other control: the page draws it there.
+    if (holds(hit, el)) return field && only(to || hit, isIts);
+    // Drawn over it, in a box with it: no control, and nothing that stays in
+    // place when the page scrolls. What has a number of its own covers it
+    // whole.
+    let both = el;
+    while (both && !holds(both, hit)) both = up(both);
+    if (both && both.nodeType === 11) both = both.host;
+    if (!both || both.nodeType !== 1 || both === both.ownerDocument.body || both === both.ownerDocument.documentElement) return false;
+    let drawn = hit;
+    for (let e = hit; e && e !== both; e = up(e)) {
+      if (e.nodeType !== 1) continue;
+      if (e.matches(inner) || /fixed|sticky/.test(getComputedStyle(e).position)) return false;
+      if (ids.has(e) && !covers(e)) return false;
+      drawn = e;
+    }
+    if (!only(drawn, c => !c.matches(inner))) return false;
+    const alone = () => only(both, c => isIts(c) || holds(drawn, c));
+    // Words over a field that is not drawn itself are what it holds.
+    if (clean(drawn.innerText)) {
+      let drawnItself = true;
+      for (let e = el; e !== both; e = up(e)) {
+        if (e.nodeType !== 1) continue;
+        const r = e.getBoundingClientRect();
+        if (getComputedStyle(e).opacity === '0' || Math.min(r.width, r.height) <= 2) drawnItself = false;
+      }
+      return field && !drawnItself && alone();
+    }
+    const over = hit.getBoundingClientRect(), small = box => box.height <= Math.max(64, mine.height * 1.5);
+    return small(over) && (inside(over, mine) || (small(both.getBoundingClientRect()) && alone()));
+  };
+  // Whether the boxes it is in cut off all of it, as a closed section does.
+  const cutOff = box => {
+    let seen = box.getBoundingClientRect(), place = getComputedStyle(box).position;
+    for (let e = up(box); e; e = up(e)) {
+      if (e.nodeType !== 1 || e === e.ownerDocument.body || e === e.ownerDocument.documentElement) continue;
+      const s = getComputedStyle(e);
+      if (place === 'fixed' ? s.transform === 'none' : place === 'absolute' && s.position === 'static' && s.transform === 'none') continue;
+      place = s.position;
+      if (s.overflow === 'visible' || /^(inline|contents)$/.test(s.display)) continue;
+      const r = e.getBoundingClientRect();
+      seen = { left: Math.max(seen.left, r.left), right: Math.min(seen.right, r.right), top: Math.max(seen.top, r.top), bottom: Math.min(seen.bottom, r.bottom) };
+      if (seen.left >= seen.right || seen.top >= seen.bottom) return true;
+    }
+    return false;
+  };
+  const about = { tag: el.tagName.toLowerCase(), type: (el.type || '').toLowerCase() };
+  const boxes = its.filter(sized);
+  const direct = hit => isIts(presses(hit)) || (!holds(hit, el) && covers(hit) && standsForIt(hit));
+  let at = find(boxes, direct);
+  if (at) return { ...about, ...at };
+  // What it holds may have room of its own, where it has none itself.
+  const parts = Array.from(el.querySelectorAll('*')).filter(e => presses(e) === el && sized(e)).slice(0, 50);
+  if (!boxes.length && !parts.length) return { error: 'hidden' };
+  if (!boxes.length) boxes.push(parts[0]);
+  at = find(parts, direct);
+  if (!at && boxes.every(cutOff)) return { ...about, unseen: true };
+  at = at || find([...boxes, ...parts], standsForIt);
+  if (at) return { ...about, ...at };
+  show(boxes[0]);
+  const over = reach(points(boxes[0])[0]).hit;
+  if (!over) return { ...about, unseen: true };
+  const to = presses(over);
+  if (!to && holds(over, el)) return getComputedStyle(el).pointerEvents === 'none' ? { ...about, off: true } : { ...about, unseen: true };
+  const name = clean((to || over).innerText) || clean((to || over).getAttribute('aria-label')) || (to || over).id || (to || over).tagName.toLowerCase();
+  const number = globalThis.__pekoRefs.get(ids.get(to)) === to ? ids.get(to) : null;
+  // A corner of the window with nothing there but what holds them both.
+  const corners = [0, innerHeight - 1].flatMap(y => [0, innerWidth - 1].map(x => ({ x, y })));
+  const away = corners.find(({ x, y }) => { const hit = onTop(document, x, y); return hit && holds(hit, el) && holds(hit, over); }) || corners[0];
+  return { ...about, covered: name.length > 80 ? name.slice(0, 80) + '…' : name, by: number, away };
 }"#;
 
-/// Focus a control and select what it holds, so typed text replaces it.
+/// Fields that take no typed text: their value is set whole.
+const SET_TYPES: [&str; 7] = [
+    "date",
+    "time",
+    "datetime-local",
+    "month",
+    "week",
+    "color",
+    "range",
+];
+
+/// Give one of [`SET_TYPES`] the value `wanted`. The error does not repeat
+/// it: it may be a secret.
+const SET_JS: &str = r#"(n, wanted) => {
+  const el = globalThis.__pekoRefs && globalThis.__pekoRefs.get(n);
+  if (!el) return { error: 'the field is not on the page any more' };
+  if (el.matches(':disabled') || el.readOnly) return { error: 'this ' + el.type + ' field cannot be changed' };
+  const before = el.value;
+  wanted = wanted.trim();
+  el.focus();
+  el.value = wanted;
+  const took = el.type === 'range' ? el.value !== '' && Number(el.value) === Number(wanted)
+    : el.type === 'color' ? el.value.toLowerCase() === wanted.toLowerCase() : el.value !== '';
+  if (wanted && !took) {
+    el.value = before;
+    const takes = { date: '2027-01-05', time: '14:30', 'datetime-local': '2027-01-05T14:30', month: '2027-01', week: '2027-W01', color: '#aabbcc',
+      range: 'a number from ' + (el.min || 0) + ' to ' + (el.max || 100) + (el.step ? ' in steps of ' + el.step : '') };
+    return { error: 'this ' + el.type + ' field did not take that text; it takes ' + takes[el.type] };
+  }
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  return { ok: true };
+}"#;
+
+/// Focus a field and select what it holds, so typed text replaces it.
 const FOCUS_JS: &str = r#"(n) => {
   const el = globalThis.__pekoRefs && globalThis.__pekoRefs.get(n);
-  if (!el) return false;
+  if (!el) return { error: 'the field is not on the page any more' };
+  if (el.matches(':disabled') || el.readOnly) return { error: 'this field cannot be changed' };
   el.focus();
   if (typeof el.select === 'function') { try { el.select(); } catch (_) {} }
   else if (el.isContentEditable) {
@@ -2347,7 +2768,7 @@ const FOCUS_JS: &str = r#"(n) => {
     selection.removeAllRanges();
     selection.addRange(range);
   }
-  return true;
+  return { ok: true };
 }"#;
 
 /// Whether the page shows `wanted`, ignoring case and spacing: its text,
@@ -2369,10 +2790,11 @@ const SHOWS_JS: &str = r#"(wanted) => {
 /// Choose the option of a list whose text or value is `wanted`.
 const SELECT_JS: &str = r#"(n, wanted) => {
   const el = globalThis.__pekoRefs && globalThis.__pekoRefs.get(n);
-  if (!el) return { error: 'stale' };
+  if (!el) return { error: 'the list is not on the page any more' };
+  if (el.matches(':disabled')) return { error: 'this list cannot be changed' };
   const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const option = Array.from(el.options).find(o => norm(o.text) === norm(wanted) || o.value === wanted);
-  if (!option) return { error: 'the list has no option "' + wanted + '"' };
+  if (!option) return { error: 'the list has no such option; nothing was chosen' };
   el.value = option.value;
   el.dispatchEvent(new Event('input', { bubbles: true }));
   el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -2388,6 +2810,14 @@ mod tests {
         assert_eq!(key_definition("enter"), Some(("Enter", 13, Some("\r"))));
         assert_eq!(key_definition("PageDown"), Some(("PageDown", 34, None)));
         assert!(key_definition("F13").is_none());
+        for (alias, code) in [
+            ("esc", "Escape"),
+            ("Return", "Enter"),
+            ("Down", "ArrowDown"),
+            ("pgdn", "PageDown"),
+        ] {
+            assert_eq!(key_definition(alias).unwrap().0, code);
+        }
     }
 
     #[test]

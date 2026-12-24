@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use serde_json::json;
 
-use peko_tools_core::traits::Tool;
+use peko_tools_core::{traits::Tool, ToolContext};
 
 use crate::tools::builtin::async_control::{
     build_cancel_response, AsyncTaskHelper, SharedAsyncRuntime,
@@ -31,8 +31,7 @@ impl Tool for AsyncStopAction {
     }
 
     fn description(&self) -> String {
-        r"Cancel a pending or running task. Stopping a task that already ended is a no-op (`success: true, already_terminal: true`), not an error."
-            .to_string()
+        "end `task_id`; one that has already ended is left as it is.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -49,12 +48,21 @@ impl Tool for AsyncStopAction {
     }
 
     async fn execute(&self, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+        self.execute_with_context(params, &ToolContext::default_for_tool("Async"))
+            .await
+    }
+
+    async fn execute_with_context(
+        &self,
+        params: serde_json::Value,
+        ctx: &ToolContext,
+    ) -> anyhow::Result<serde_json::Value> {
         let task_id = params
             .get("task_id")
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow::anyhow!("Async action stop requires 'task_id'"))?;
 
-        let result = self.helper.cancel_task(task_id).await;
-        Ok(build_cancel_response(result, task_id))
+        let result = self.helper.cancel_task(task_id, &ctx.acting_for()).await;
+        build_cancel_response(result, task_id)
     }
 }

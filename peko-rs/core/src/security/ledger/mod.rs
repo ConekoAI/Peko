@@ -348,10 +348,12 @@ pub fn exit_code(json: &Value) -> Option<i64> {
 }
 
 /// The task id of a detached call's receipt (the router's
-/// timeout-detach shape), if `json` is one.
+/// shape for one that ran long or was moved aside by a message), if
+/// `json` is one.
 #[must_use]
 pub fn detached_task_id(json: &Value) -> Option<String> {
-    (json["_async_status"] == "queued" && json["reason"] == "timeout")
+    (json["_async_status"] == "queued"
+        && (json["reason"] == "timeout" || json["reason"] == "message"))
         .then(|| json["task_id"].as_str().map(str::to_string))
         .flatten()
 }
@@ -408,9 +410,15 @@ mod tests {
 
     #[test]
     fn detach_receipts_are_recognized() {
-        let receipt =
-            json!({ "_async_status": "queued", "reason": "timeout", "task_id": "Bash:1" });
-        assert_eq!(detached_task_id(&receipt).as_deref(), Some("Bash:1"));
+        for reason in ["timeout", "message"] {
+            let receipt =
+                json!({ "_async_status": "queued", "reason": reason, "task_id": "Bash:1" });
+            assert_eq!(
+                detached_task_id(&receipt).as_deref(),
+                Some("Bash:1"),
+                "{reason}"
+            );
+        }
         let spawned = json!({ "_async_status": "queued", "task_id": "Bash:1" });
         assert_eq!(detached_task_id(&spawned), None);
     }

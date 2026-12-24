@@ -67,6 +67,8 @@ pub(crate) async fn annotation_refusal(
     None
 }
 
+const NEEDS_TEXT: &str = "Annotate requires 'text' (or `remove: true` to take one off)";
+
 #[async_trait]
 impl Tool for AnnotateTool {
     fn name(&self) -> &'static str {
@@ -77,14 +79,11 @@ impl Tool for AnnotateTool {
         format!(
             r#"Write a note on one message of a conversation your owner is in. Peko Chat shows it under that message, with your name and the label, to your owner only. An annotation is not a post: it is kept on this computer, is not sent to the conversation's other members, wakes no one and is not in the conversation's log. Your owner can remove any of them.
 
-`on` is the message's `msg_id` (from `ChannelRead`). `channel` is the conversation; left out, it is this turn's own. `label` is a few words saying what the text is (for example "English" or "Note"). You have one annotation per label on a message: writing it again replaces it. `remove: true` takes yours with that label off instead.
+You have one annotation per label on a message: writing it again replaces it. `remove: true` takes yours with that label off instead.
 
 Works for a turn acting for your owner, on any conversation they are a member of, whether or not you are; and for a turn sitting in on a conversation, on that conversation.
 
-Limits: text {MAX_TEXT_CHARS} characters, label {MAX_LABEL_CHARS}, {MAX_PER_AUTHOR_PER_MESSAGE} annotations of yours on one message.
-
-## Result
-`{{success, channel, annotation}}` with the annotation as stored (`id`, `on`, `label`, `text`, `by`, `by_name`, `at`); for `remove`, `{{success, channel, removed}}` (`null` when there was none)."#
+Limits: text {MAX_TEXT_CHARS} characters, label {MAX_LABEL_CHARS}, {MAX_PER_AUTHOR_PER_MESSAGE} annotations of yours on one message. With `remove`, a `removed` of `null` in the result means there was none."#
         )
     }
 
@@ -94,7 +93,7 @@ Limits: text {MAX_TEXT_CHARS} characters, label {MAX_LABEL_CHARS}, {MAX_PER_AUTH
             "properties": {
                 "on": {
                     "type": "string",
-                    "description": "The `msg_id` of the message the annotation is on."
+                    "description": "The message: its `msg_id` or `id` from ChannelRead."
                 },
                 "text": {
                     "type": "string",
@@ -102,7 +101,7 @@ Limits: text {MAX_TEXT_CHARS} characters, label {MAX_LABEL_CHARS}, {MAX_PER_AUTH
                 },
                 "label": {
                     "type": "string",
-                    "description": "A few words saying what the text is; optional."
+                    "description": "A few words saying what the text is (for example \"English\" or \"Note\"); optional."
                 },
                 "channel": {
                     "type": "string",
@@ -120,6 +119,19 @@ Limits: text {MAX_TEXT_CHARS} characters, label {MAX_LABEL_CHARS}, {MAX_PER_AUTH
     fn parallelizable(&self) -> bool {
         // Read-modify-write of one file per conversation: calls apply in order.
         false
+    }
+
+    async fn resolve_call(
+        &self,
+        params: &serde_json::Value,
+        _ctx: &ToolContext,
+    ) -> anyhow::Result<Option<serde_json::Value>> {
+        let text = params["text"].as_str().unwrap_or_default();
+        anyhow::ensure!(
+            params["remove"] == true || !text.trim().is_empty(),
+            NEEDS_TEXT
+        );
+        Ok(None)
     }
 
     async fn execute(&self, _params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
@@ -171,6 +183,8 @@ Limits: text {MAX_TEXT_CHARS} characters, label {MAX_LABEL_CHARS}, {MAX_PER_AUTH
         {
             anyhow::bail!("Annotate: {reason}");
         }
+        let on = super::msg_id_of(self.port.as_ref(), &channel, "Annotate: on", on).await?;
+        let on = on.as_str();
 
         let me = self
             .port
@@ -200,9 +214,7 @@ Limits: text {MAX_TEXT_CHARS} characters, label {MAX_LABEL_CHARS}, {MAX_PER_AUTH
                 "removed": removed,
             }));
         }
-        let text = text_of("text").ok_or_else(|| {
-            anyhow::anyhow!("Annotate requires 'text' (or `remove: true` to take one off)")
-        })?;
+        let text = text_of("text").ok_or_else(|| anyhow::anyhow!(NEEDS_TEXT))?;
         let by_name = me
             .display_name
             .clone()
@@ -464,5 +476,40 @@ mod tests {
         )
         .await
         .err("not a member");
+    }
+
+    /// `on` takes a message's line `id` too, and stores its `msg_id`.
+    #[tokio::test]
+    async fn a_message_is_named_by_either_id() {
+        let h = ToolHarness::new().await;
+        let (dm, theirs, _) = person_dm(&h).await;
+        let owner = owner_in(Compartment::Internal);
+        let read = h
+            .call_as(&owner, "ChannelRead", json!({ "channel": dm.as_str() }))
+            .await
+            .ok();
+        let line = read["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|ev| ev["msg_id"] == theirs.as_str())
+            .unwrap()["id"]
+            .clone();
+        let out = h
+            .call_as(
+                &owner,
+                "Annotate",
+                json!({ "channel": dm.as_str(), "on": line, "text": "Hello" }),
+            )
+            .await
+            .ok();
+        assert_eq!(out["annotation"]["on"], theirs.as_str());
+        h.call_as(
+            &owner,
+            "Annotate",
+            json!({ "channel": dm.as_str(), "on": "9999", "text": "Hello" }),
+        )
+        .await
+        .err("9999 is not a message in");
     }
 }

@@ -49,18 +49,24 @@ impl ToolInterruptNotice {
             rolled_back: Vec::new(),
             leaked: Vec::new(),
             resume_hint: Some(format!(
-                "{tool_name} call was cancelled by user. The tool will be observed \
-                 at its next polling boundary; if it completed, the response above \
-                 reflects completion."
+                "The run was stopped while {tool_name} was running. It may have taken \
+                 effect: check before repeating it."
             )),
         }
+    }
+
+    /// Whether the tool reported effects of its own: something preserved,
+    /// rolled back or left in an unknown state.
+    #[must_use]
+    pub fn reports_effects(&self) -> bool {
+        !(self.preserved.is_empty() && self.rolled_back.is_empty() && self.leaked.is_empty())
     }
 
     /// Format for injection into a tool-result content block.
     ///
     /// The rendered text becomes the body of the `ToolResult` message the
-    /// calling agent sees on its next turn, replacing the tool's natural
-    /// output when the cancel wins.
+    /// calling agent sees on its next turn, in place of a call that did not
+    /// finish.
     #[must_use]
     pub fn to_tool_result_text(&self) -> String {
         let mut out = if self.tool_call_id.is_empty() {
@@ -210,6 +216,10 @@ mod tests {
     fn notice_without_call_id_omits_id_from_rendering() {
         let notice = ToolInterruptNotice::soft_default("", "Read");
         let text = notice.to_tool_result_text();
-        assert!(text.starts_with("[Read call was CANCELLED]"));
+        assert_eq!(
+            text,
+            "[Read call was CANCELLED]\nHint: The run was stopped while Read was running. It \
+             may have taken effect: check before repeating it."
+        );
     }
 }

@@ -21,7 +21,35 @@ The wire catalog states each field's schema once: in a multi-action tool's
 calls in far fewer tokens. The dispatcher validates against the full schema and
 explains a failure for the action the caller chose — a missing field, a field the
 action does not take (with the ones it does), an either/or group, or an unknown
-action. A call that cannot do what was asked (unknown id, missing channel,
+action. The model reads one description per field, so a field several actions
+take has one text, true for all of them ([schema.rs](../../peko-rs/tools-core/src/schema.rs)).
+
+A built-in that declares fields refuses any other top-level field, whether or not
+its schema sets `additionalProperties`. Before anything else reads a built-in's
+arguments, and only when its schema refuses them, the dispatcher tries their one
+other reading ([arg_repair.rs](../../peko-rs/core/src/tools/arg_repair.rs)): a
+`null` for an optional field is left out (not in actions that change something,
+such as `update`, `set` or `mark_step`, where it may mean "clear"); a string of
+JSON is read as the array, object, number or boolean the field wants; one string
+becomes a list of one where a list of strings is wanted. The result is used only
+when the schema accepts it, and the ledger, the trust floor, the owner's approval
+and the tool all see it. MCP servers' schemas and arguments are taken as they are.
+
+`Read`, `Grep` and `Bash` results reach the model as the text itself, not as JSON
+([model_text.rs](../../peko-rs/core/src/tools/model_text.rs)): Read's numbered
+lines, then `[lines a-b of N; next_offset: X]` when more remain; Grep's lines, then
+a line when nothing matched or the search was cut; for Bash, `exit code N` first
+when it is not 0, stdout, stderr after a `[stderr]` line, and `[no output]` when
+both are empty. Background receipts, media and base64 stay JSON, and workflows,
+the ledger and `Async` `output` get every tool's JSON as before.
+
+A call that finished while its run was being stopped keeps its result, after a
+line saying the run was stopped; one that did not finish says it may have taken
+effect. The ledger records both as `cancelled`. A receipt for work that goes on in the
+background is neither: it reaches the model as it is. After two identical failures with
+no other call succeeding in between, the same call is refused with its last error.
+
+A call that cannot do what was asked (unknown id, missing channel,
 unknown skill, refused run) is a tool error, never a success carrying an
 `error` field.
 
@@ -81,14 +109,22 @@ caller's own registry, and the janitor purges finished tasks from each. A
 foreground call is not a
 background task: the dispatcher's routing entry for it appears in Async
 list/status only once the call detaches on the foreground timeout.
+A finished task whose result was sent to its session stays readable for a day,
+so a result that arrived cut can be read whole; one a call waited for goes after
+5 minutes. Tasks live in memory and do not survive an engine restart. A
+background result over 2 KB reaches the session as its first and last 1 KB with
+the task id to read the rest by.
 Every background task has an owning principal: the principal of the call that
 created it (Async spawn, background Bash, a call detached on timeout, subagent
 runs, cron tool jobs). Async list/status/output/stop see only the caller's own
-tasks. Work created without a principal is owned by the system principal and is
-visible to no principal; the `ExecuteTool` IPC path refuses calls whose session
-key resolves to no loaded principal (ADR-061 D2).
-These lifetimes do not introduce a new authorization boundary; the principal
-remains the trust boundary. See ADR-069.
+tasks. A task also keeps the compartment it was started in (ADR-078), as a
+session does: an owner run reaches all of the principal's tasks, any other run
+only those of its own conversation, and any other task reads as not there. A
+task the owner approved for a conversation belongs to that conversation, where
+its result goes. Work created without a principal is owned by the system
+principal and is visible to no principal; the `ExecuteTool` IPC path refuses
+calls whose session key resolves to no loaded principal (ADR-061 D2).
+See ADR-069 for the lifetimes.
 
 ## Parameter conventions
 
@@ -100,7 +136,7 @@ by runtime code rather than JSON Schema; schema defaults alone do not inject val
 
 ### Read
 
-Read text with inline line numbers, binary content as base64, or images, audio, and video as media the model views directly.
+Read text with inline line numbers, or images, audio, and video as media the model views directly.
 
 [Implementation](../../peko-rs/core/src/tools/builtin/fs/read.rs)
 
@@ -111,7 +147,7 @@ Read text with inline line numbers, binary content as base64, or images, audio, 
 | `limit` | integer | no | ≥ 1 |
 | `encoding` | utf8 \| base64 | no | — |
 
-A folder is refused with a hint to list it with `Glob`. Offset is 1-based. Limit defaults to 2000 lines, and returned text is capped at 256 KiB (cut at a line boundary; a single longer line is cut and marked). A bounded read returns `truncated: true` and `next_offset`. Encoding defaults to utf8; binary content is detected automatically, and binary files over 256 KiB are refused. There is no PDF pages selector.
+A folder is refused with a hint to list it with `Glob`. Offset is 1-based. Limit defaults to 2000 lines, and returned text is capped at 256 KiB (cut at a line boundary; a single longer line is cut and marked). Whenever lines remain after the returned ones, the result has `truncated: true` and `next_offset`; an offset past the end returns no text and a `note` with the file's length. A file that is not all UTF-8 is read as text, with a `note` that the bytes that are not are shown as U+FFFD (Edit refuses such a file); UTF-16 with a byte-order mark is read as text too, with a `note` that Edit and Grep do not take it; one that contains a NUL byte is binary and is refused with its type and size. `encoding: "base64"` returns the bytes of any file up to 256 KiB. There is no PDF pages selector.
 
 Media (ADR-088 D6): an image (PNG, JPEG, GIF, WebP), audio (WAV, MP3, FLAC, M4A, OGG), or video (MP4, MOV, AVI, WMV, WebM) file returns `content` (a line describing it), `mime`, `size_bytes`, and `media: {kind, mime, path}`. The engine attaches the file to the tool result as an image / audio / video block when the run's model spec takes that kind and the file is within the block limit (5 MB images, 20 MB audio/video); otherwise the model reads a note that it cannot take it. Only `Read` may point the engine at a file this way. `encoding: "base64"` returns a media file's bytes as base64 text instead.
 
@@ -143,7 +179,7 @@ Replace exact text; requires a unique match unless replace_all is true.
 | `new_string` | string | yes | — |
 | `replace_all` | boolean | no | default false |
 
-old_string must match exactly and occur once unless replace_all is true.
+old_string must match exactly and occur once unless replace_all is true. Returns `{path, replacements}`, the number of replacements. Read shows no `\r`, so in a file whose lines all end in `\r\n`, line breaks in `old_string` and `new_string` stand for `\r\n` (unless `old_string` has a `\r` itself); in a file with both kinds of line ending that is tried only when `old_string` is not there as given. The checks on an edit (a conversation folder's size, a scheduled run's additions to memory) judge the text it will leave, worked out by the same code. When old_string is not there but one place differs from it only in spaces or line breaks, the error names the lines and shows them as the file has them; nothing is changed.
 
 ### Glob
 
@@ -160,9 +196,9 @@ Find files and optionally directories by glob pattern.
 | `include_dirs` | boolean | no | default false |
 | `limit` | integer | no | default 1000, ≥ 1, ≤ 10000 |
 
-path defaults to the calling workspace. An explicit path overrides workspace injection. A pattern with `**` searches from the directory before its first `**` and matches the remainder against each path below it (`**/tests/*.py`); without `**`, the last segment matches names in one directory. Results are in path order with paths relative to the base directory. Like ripgrep, hidden names and files excluded by `.gitignore` / `.ignore` (and git's exclude/global lists) are skipped — in or out of a git repository — unless include_hidden / include_ignored.
+path defaults to the calling peko's workspace, and a relative one (`.` and `./kb` included) resolves in it, as Grep's `path` and Bash's `cwd` do. `*` and `?` match within one path segment, in any segment (`skills/*/SKILL.md`), `**` any number of folders, `{a,b}` either alternative. The leading segments of a pattern that name something there exactly, such as a folder called `[id]`, stand for that name. Elsewhere in a pattern (after a wildcard, inside braces) `[…]` matches the characters it lists and also its own text, so `**/[id]/page.tsx` finds `app/[id]/page.tsx` and `app/i/page.tsx`; one that is no valid class (`[user-id]`) is only the name. The folders a pattern names before its first wildcard are where the search starts; when that folder is missing the result is empty with a `note`, while a missing `path` is an error. Each entry has `path`, `size_bytes`, `modified_at`, and with include_dirs a `type` (`file` or `dir`). Entries are in path order; `path` is relative to the calling workspace when inside it, else absolute, so Read takes it as it is. Like ripgrep, hidden names and files excluded by `.gitignore` / `.ignore` (and git's exclude/global lists) are skipped — in or out of a git repository — unless include_hidden / include_ignored.
 
-A visitor's search (ADR-113) from a folder above what it may reach, such as the workspace itself, is not refused: the dispatcher limits the walk to the reachable paths under it (the conversation's own folder and the `read` / `write` paths of its `ACCESS.toml` section) and the folders leading to them. Nothing else is listed or opened, other conversations' folders included. A search from a folder with nothing reachable in it is refused as before. The limit travels as `__visitor_scope`, which only the dispatcher sets; a model's own value is dropped. Grep searches the same way.
+A visitor's search (ADR-113) from a folder above what it may reach, such as the workspace itself, is not refused: the dispatcher limits the walk to the reachable paths under it (the conversation's own folder and the paths its `read:` / `write:` rows in `ACCESS.toml` share) and the folders leading to them. Nothing else is listed or opened, other conversations' folders included, nor what a row keeps out of a shared folder. A search from a folder with nothing reachable in it is refused, and one from a folder whose own row says `ask` goes to the owner. An owner run's search skips what its column keeps back in the same way. The folder a pattern names before its first wildcard is checked as the place the search starts, links followed. The limit travels as `__search_scope`, which only the dispatcher sets; a model's own value is dropped. Grep searches the same way.
 
 ### Grep
 
@@ -185,7 +221,7 @@ Regex search with context, filename-only, or count output.
 | `include_ignored` | boolean | no | default false |
 | `output_mode` | content \| files_with_matches \| count | no | default "content" |
 
-context overrides context_before/context_after. Content/context controls apply only to content mode. Output is a plain-text string with accompanying JSON metadata; paths inside the workspace are relative to it. Files are walked in path order; hidden names and files excluded by `.gitignore` / `.ignore` are skipped unless include_hidden / include_ignored.
+context overrides context_before/context_after. Content/context controls apply only to content mode. `limit` caps lines in content mode and files in the other two, where counts are complete; `truncated` is true only when something was left out, and a `note` then says what cut the search and what to do: `limit`, or the 256 KiB of output. `include` matches file names, or the path below `path` when it has a `/` (a leading `./` is dropped, and brackets are read as in Glob); it takes `{a,b}` and `**`, is ignored when `path` is a file, and an invalid glob is an error. Output is a plain-text string with accompanying JSON metadata, in ripgrep's form: matches as `path:line:text`, context as `path-line-text`, each line once, `--` between groups. A line over 1,000 bytes is cut around its match and marked `…`, and output stops at 256 KiB. Paths inside the calling workspace are relative to it. Files that are not UTF-8 text are skipped, and are an error when `path` names one. Files are walked in path order; hidden names and files excluded by `.gitignore` / `.ignore` are skipped unless include_hidden / include_ignored.
 
 ### Bash
 
@@ -210,7 +246,7 @@ leaves it out of their wire catalog.
 
 `secrets` (ADR-116 D5) sets each named peko secret as that environment variable for this command only; a name with no secret fails the call and points to `Secret`. Every value of 8 or more characters is replaced by `[secret NAME]` in `stdout`, `stderr` and a background task's live output. A background spawn reads them in its task body.
 
-timeout is milliseconds. max_output_bytes defaults to 100000 per stream and is ignored in background mode, where each stream keeps its last 100000 bytes (a dropped start is marked `(truncated)...`). Background execution returns an async receipt; it runs through the caller principal's Async runtime exactly like `Async action=spawn tool=Bash`, and `timeout` bounds the task.
+The call ends when its shell exits. A process left running with `&` lives on; its output is taken up to half a second after the shell's exit and thrown away after that, so it can go on printing for as long as the engine runs. A `cwd` that is not a folder is an error. timeout is milliseconds; when it passes, the command and everything it started are killed and the error carries the output so far. Each stream keeps its last max_output_bytes (default 100000, and always that in background mode); a dropped start is marked `(truncated)...`. Background execution returns an async receipt; it runs through the caller principal's Async runtime exactly like `Async action=spawn tool=Bash`, and `timeout` bounds the task. `timeout` holds the same way in a command that `Async` spawned or a `Cron` tool job runs.
 
 ## Agents, roles, and skills
 
@@ -224,7 +260,7 @@ Run work in a new, resumed, compacted, or branched session.
 |---|---|---|---|
 | `action` | new \| resume \| compact \| branch | no | default "new" |
 | `prompt` | string | yes | nonempty |
-| `role` | string | no | default "worker" |
+| `role` | string | no | new and resume only; default "worker" |
 | `path` | string | yes | nonempty |
 | `model` | string | no | — |
 | `source` | string | no | — |
@@ -235,9 +271,9 @@ Run work in a new, resumed, compacted, or branched session.
 | `item` | string | no | with `as_owner`, in a group: the board item the task serves (ADR-100 D6) |
 | `wait` | boolean | no | default false: the run starts in the background and the call returns a receipt; true waits for the run and returns its result |
 
-A call starts its run in the background and returns `{status: "running", task_id, tool_name, path, note}` at once: the tool re-enters itself as a task of the caller's principal (the path Bash `run_in_background` takes), and the run's result reaches the calling session as that task's completion, starting a turn when the session is idle. `wait: true` keeps the call waiting and returns the result itself. A call that is already a task's body (an `Async` spawn, a cron tool job, an approved call) runs inline, as does a call with no task runtime. A role that does not exist is refused by the call; other refusals (a session with an active run, the run limit) are the background run's result.
+A call starts its run in the background and returns `{status: "running", task_id, tool_name, path, note}` at once: the tool re-enters itself as a task of the caller's principal (the path Bash `run_in_background` takes), and the run's result reaches the calling session as that task's completion, starting a turn when the session is idle. The result is `{status, path, run_id, role, output}`, without `role` for compact and branch; a run that fails is an error. `wait: true` keeps the call waiting and returns the result itself. Stopping the task with Async `stop` ends the run. A call that is already a task's body (an `Async` spawn, a cron tool job, an approved call) runs inline, as does a call with no task runtime. A role that does not exist is refused by the call, naming the roles there are; other refusals (a session with an active run, the run limit) are the background run's result.
 
-A run that called `Ask` (ADR-114 D4) returns `needs_input: true` and its `questions` beside its `output`, on the foreground result and on the background completion; continue it with `new` on the same `path` and the answers as `prompt`. All four actions require nonempty prompt and path. role names the template the run follows (a RoleCatalog id); omitted, it is `worker`, the seeded role for a delegated task. new is create-or-resume; new/branch accept a single relative slug or an absolute session address, while resume/compact use absolute addresses such as sess:/worker. source and overwrite are branch-only; source defaults to the calling session and overwrite defaults false. page_limit is new/branch-only, 0–10000 (0 clears the cap), omission preserves an existing cap (new sessions are unlimited); exceeding it permanently deletes the oldest closed pages. model is new/resume/branch-only and refused for compact. title is new-only and names the session the call creates, in a few words, for Session `list` and `find`; it is stored as one line of at most 80 characters, and a session that already exists keeps the title it has. A session created without one is named after the first line of its prompt (at most 60 characters); a branch with no title of its own is named the same way. All live runs share the principal’s concurrency pool (default 20); delegation depth is unrestricted.
+A run that called `Ask` (ADR-114 D4) returns `needs_input: true` and its `questions` beside its `output`, on the foreground result and on the background completion; continue it with `new` on the same `path` and the answers as `prompt`. All four actions require nonempty prompt and path. role names the template a new or resumed run follows (a RoleCatalog id); omitted, it is `worker`, the seeded role for a delegated task. compact and branch run with the caller's role and refuse the field. new is create-or-resume; new/branch accept a single relative slug, a session directly under the caller's, or an absolute session address; one that does not exist is created only as a relative slug (or the caller's own path plus one segment) or one segment at the top, while resume/compact use absolute addresses such as sess:/worker. source and overwrite are branch-only; source defaults to the calling session and overwrite defaults false. page_limit is new/branch-only, 0–10000 (0 clears the cap), omission preserves an existing cap (new sessions are unlimited); exceeding it permanently deletes the oldest closed pages. model is new/resume/branch-only and refused for compact, which runs on the caller's model; a peko's `cost_per_call_max` is checked against the picked model. title is new-only and names the session the call creates, in a few words, for Session `list` and `find`; it is stored as one line of at most 80 characters, and a session that already exists keeps the title it has. A session created without one is named after the first line of its prompt (at most 60 characters); a branch with no title of its own is named the same way. All live runs share the principal’s concurrency pool (default 20); delegation depth is unrestricted.
 
 `as_owner: true` (ADR-100) hands the task to the owner. Only a run the owner's own post started in a conversation others share may use it (its stamp carries `owner_request`), and only with action new, a bare-slug `path`, and a `prompt` of at most 4,000 characters: the whole brief, since the run sees nothing else. The dispatcher refuses it to every other run. It never goes to the policy reviewer: it waits as an `owner_task` approval, which the owner approves once (never *always*). On approval the brief runs as the owner (owner trust, internal compartment, origin `approval`) at `sess:/<slug>` at the top of the owner's tree, outside the conversation's reach, and its report wakes the session that asked. In a group it first checks the board item it serves (`item`, else the one item the peko is working on): when someone else has done or is doing that work, or a twin waiting on its own approval was added first, it does not run, and the owner's reply, the peko's inbox and the item's note say why; otherwise the item turns `doing` (ADR-100 D6).
 
@@ -265,7 +301,7 @@ Load a SKILL.md body, resolve dynamic shell context, and substitute arguments.
 | `args` | string[] | no | — |
 | `page` | string | no | one of the skill's pages (ADR-127 D2) |
 
-args is string[]. The body supports $ARGUMENTS, positional $0/$1/etc., named frontmatter arguments, and dynamic shell context. Presence in the principal workspace determines availability; there is no principal capability allowlist.
+args is string[]. The body supports $ARGUMENTS, positional $0/$1/etc., named frontmatter arguments, and dynamic shell context; when args are passed and no placeholder takes a value, the body ends with `ARGUMENTS: <args>`. Presence in the principal workspace determines availability, under exactly the folder's name; there is no principal capability allowlist.
 
 Skills that ship with the runtime (`peko-rs/core/src/resources/skills/`) sit beneath the workspace's: a workspace skill of the same name wins. A bundled skill returns `dir: null`, since it has no files beside it. The catalog lists one as `(ships with the runtime)`, and an owner-only one (`coding-agents`, `computer-use`, `triage`) only for runs acting for the owner; `Skill` itself does not check `owner_only`. `peko`, the peko's own manual (ADR-127), is listed for every run.
 
@@ -287,33 +323,34 @@ Inspect and manage persisted sessions and compaction pages.
 | `query` | string | no | — |
 | `page` | integer | no | ≥ 1 |
 | `offset` | integer | no | default 0, ≥ 0 |
-| `max_results` | integer | no | default 20, ≥ 0 |
 | `title` | string | no | — |
 | `page_limit` | integer | no | ≥ 0, ≤ 10000 |
 | `recursive` | boolean | no | default false |
 | `peer` | string | no | — |
 | `agent_name` | string | no | — |
 | `limit` | integer | no | ≥ 0; per-action defaults |
-| `active_minutes` | integer | no | ≥ 0; ≤ floor(u64::MAX / 60000) |
-| `include_tools` | boolean | no | default true |
+| `active_minutes` | integer | no | ≥ 0 |
+| `include_tools` | boolean | no | default true; false gives only what was said, without tool calls, their results or the runtime's notes |
 | `timezone` | string | no | — |
 
-action is required. Both Agent and Session reject unknown fields, explicit nulls, and fields outside the chosen action on dispatcher and direct calls. Session result limits, offsets, and page numbers must fit usize; active_minutes is bounded so conversion to milliseconds cannot overflow. See the action table below for conditional requirements and actual defaults. Absolute addresses use sess:/a/b; sess:/ identifies the trunk for reads. Omitted read paths select the calling session. Mutation ownership/run guards remain in the session runtime.
+action is required. Both Agent and Session reject unknown fields and fields outside the chosen action on dispatcher and direct calls; a null is refused too, except where the dispatcher leaves it out (see the top of this page). Refusals name sessions by path, never by id. See the action table below for conditional requirements and actual defaults. Absolute addresses use sess:/a/b; sess:/ identifies the trunk for reads. Omitted read paths select the calling session. Mutation ownership/run guards remain in the session runtime.
 
 | Action | Purpose | Required fields besides action | Optional fields / runtime defaults |
 |---|---|---|---|
-| status | Metadata and usage; `this_run` says whom the calling run acts for (`acting_for`, `name`, `trust`, `conversation`) and what it reaches (`everything` for the owner; for a visitor, its files, own folder, tools, MCP servers and whether requests go to the owner) | — | path, timezone |
+| status | Metadata and usage; `this_run` says whom the calling run acts for (`acting_for`, `name`, `trust`, `conversation`) and what it reaches (`everything` for the owner; for a visitor, its files, own folder, tools, MCP servers, the tools, servers and parts denied to it (`denied`), and whether requests go to the owner) | — | path, timezone |
 | list | List/filter sessions | — | path, peer, agent_name, active_minutes, limit=50 |
-| history | Messages | — | path, limit=100, include_tools=true |
+| history | The newest messages, oldest first; `omitted_older` counts the ones before them and `offset` skips that many of the newest | — | path, limit=100, offset=0, include_tools=true |
 | find | Search session names, then transcripts | query | path, peer, limit=50 |
 | copy | Copy to a new address | path, target | title |
 | move | Reparent/rename/update retention | path and at least one of target/title/page_limit | page_limit=0 means unlimited; maximum 10000 |
 | remove | Delete a session | path | recursive=false |
 | list_pages | Compaction page catalog | — | path |
-| read_page | Render one page | page (1-based) | path, offset=0, limit=200 |
-| search_pages | Search all pages | query | path, max_results=20 |
+| read_page | Render one page from line `offset`; a page or line that does not exist is an error naming what there is | page | path, offset=0, limit=200 |
+| search_pages | Search all pages; a hit's `page_number` and `line` are read_page's `page` and `offset` | query | path, limit=20 |
 
 find is a case-insensitive substring search. Sessions whose title or own slug contains the query come first, most recently active first, as hits with `matched: "name"`, `role: "session"`, and the title (or slug) as `snippet`; messages that contain it follow with `matched: "text"`. Every hit carries the session's `path` and, when it has one, its `title`; `limit` counts both kinds together. An ancestor's slug does not name the sessions under it.
+
+list, find and search_pages answer `more: true` when `limit` cut the results. history and the page actions name the session read by its `path`.
 
 A move with target plus title/page_limit applies subsequent updates at the destination and returns that effective path. Invalid arguments reject before any storage mutation.
 
@@ -355,21 +392,27 @@ Reach follows the run's acting-for stamp (ADR-078 D4). An owner run sees every
 channel and every learned contact. Any other run sees its own actor and the
 participants of its own conversation only; `resolve` searches the same scope, and
 learning a new contact (local or Hub) is refused. An unstamped call sees no
-conversation. Each listed channel carries its `kind` (`dm` / `group`), the
-caller's session `binding`, and its `wake` policy (ADR-082).
+conversation. Each listed channel carries its `kind` (`dm` / `group`), a group's
+`name`, the addresses of its `participants`, and the caller's `wake` policy (ADR-082).
 
 ### ChannelSend
 
-Send with `to` (the old `channel` input is a compatibility alias; do not supply both).
+Send with `to`. `channel` and `channel_id` are read as `to` before the call is
+checked, approved and recorded; a call that names the target twice is refused. A
+blank `to` is the same as none.
 
 - No `to`: the message is posted at once in the conversation the calling turn is in,
   while the turn keeps working. Only that conversation's own turn may leave `to` out;
   a run it delegated to reports back instead. The turn's final text is still posted
   when it ends, unless it is `NO_REPLY` or repeats one of these posts word for word.
+  In a group turn another peko's post started it is not posted. The result's `note`
+  says which holds, and tells a delegated run that its final text goes to the run
+  that started it.
 
-- `principal:local:<id> / principal:hub:<UUID>`, `principal:<local-name>`, `principal:<owner>/<name>` resolves
-  an actor and posts on its pair DM. Local messaging needs no Hub setup.
-- `user:local:<id>` / `user:hub:<UUID>` or `visitor:local:<id>` / `visitor:hub:<UUID>` names the peko's DM with that person: the send is a plain post there, as the peko (`dm_channel` in the result), the same as posting to its `dm_<hash>`. It writes nothing into a session and starts no turn. A person the peko has no DM with gets nothing, and the call fails saying so. A run that serves someone else (a visitor's turn writing to the owner) has `📨 [via <actor> (<trust>)]` put in front by the runtime (ADR-078).
+- `principal:local:<id>` / `principal:hub:<UUID>` posts on the pair DM with that
+  peko (names are resolved with `Contacts`). Local messaging needs no Hub setup. The
+  peko's own address is refused.
+- `user:local:<id>` / `user:hub:<UUID>` or `visitor:local:<id>` / `visitor:hub:<UUID>` names the peko's DM with that person: the send is a plain post there, as the peko (`dm_channel` in the result), the same as posting to its `dm_<hash>`. It writes nothing into a session and starts no turn. A person the peko has no DM with gets nothing, and the call fails saying so (for the owner: that their conversation opens with the welcome message, or when they first write). A run that serves someone else (a visitor's turn writing to the owner) has `📨 [via <actor> (<trust>)]` put in front by the runtime (ADR-078).
 - `dm_<hash>`, `chan_<id>`, or `group:<slug>` posts directly to a conversation;
   `parent` threads a reply using an event's line `id` or its stable `msg_id`
   (resolved to the line). Actor targets do not accept
@@ -395,8 +438,7 @@ Send with `to` (the old `channel` input is a compatibility alias; do not supply 
   - The result carries `brief_file`, the workspace-relative path.
 - `options` (2–4 strings, one line and at most 60 characters each, no
   duplicates) adds suggested replies to the post (ADR-093): readers can send one
-  with a tap, as their own message. Refused on notes to users; broken options
-  refuse the whole send.
+  with a tap, as their own message. Broken options refuse the whole send.
 - `react` (one emoji) with `parent` (the message, by line `id` or `msg_id`) and
   no `text` reacts instead of posting (ADR-126 D5); `remove: true` takes the
   caller's reaction off. Conversation IDs only. The store checks the emoji (one
@@ -430,8 +472,9 @@ as mentioning it (ADR-126 D7).
 ### ChannelRead
 
 Accepts real conversation IDs including `dm_<hash>`. Each result includes current
-`participants` (canonical address, known name, mention token), the channel's
-`kind`, and the caller's session `binding` and `wake` policy (ADR-082). New and legacy histories remain readable; raw legacy local
+`participants` (`address`, `name`, and `display_name` / `handle` when they have one), the channel's
+`kind`, and the caller's `wake` policy (ADR-082). An event does not repeat the channel, and
+leaves out the fields only the runtime uses (`from`, `proof`). New and legacy histories remain readable; raw legacy local
 authors are normalized when their principal identity is known. Watches and unread
 summaries use the same human/group mention rules as turn admission.
 
@@ -451,13 +494,13 @@ Read or search channel events with backward/forward pagination, or wait for the 
 | `watch` | boolean | no | false |
 | `reply_to` | string | no | — |
 
-Accepts chan_<id> or group:<slug>; caller membership is required. limit defaults to 50, capped at 1000 for reads and 200 for searches. Nonempty query or author activates search mode. since overrides before for reads and is ignored in search mode. Returns events oldest-to-newest with has_more and next_cursor.
+Accepts dm_<hash>, chan_<id> or group:<slug>; caller membership is required, except as below. limit defaults to 50, capped at 1000 for reads and 200 for searches. Nonempty query or author activates search mode. `since`, `before` and `reply_to` take a post's line `id` or its `msg_id`; one that names no message there is refused. Reactions are not events here and do not count toward limit; each post carries the ones on it. since overrides before for reads, and is where a search stops. Returns events oldest-to-newest with has_more and next_cursor, and `hidden` when posts by stopped visitors were left out.
 
 Reaction posts (ADR-126) are not returned as events; each post carries
 `reactions`, every emoji on it with who put it there (`[{emoji, by}]`), omitted
 when there are none. A reply's `reply_to` names the `msg_id` it answers.
 
-`watch: true` waits until someone else posts after `since` (default: the newest event at call time) and returns those posts in the same shape; `author`, `query`, and `reply_to` (an event id the post must be threaded onto) narrow which posts count. The caller's own posts never end a watch, nor do reactions, nor posts that start turns by themselves (a user's post on a DM channel, reply or not; in a group, a user's post the caller's wake policy wakes on — an `@<name>` mention by default, every one under `human`, none under `off` — and, unless the policy is `off`, another peko's mention of the caller, or anyone's reply to one of its posts, ADR-120, ADR-126 D7) — they already reach a session as a turn. There is no time limit: past the 10-minute foreground cap the call moves to the background and its result arrives as a completion. Reads and watches advance the calling session's read mark, which the session context's unread summary uses, and clear the returned posts from the session's waiting list (other principals' posts the summary keeps listing until answered — ADR-072 D4a).
+`watch: true` waits until someone else posts after `since` (default: the newest event at call time) and returns those posts in the same shape; `author`, `query`, and `reply_to` (the message the post must be a reply to) narrow which posts count. The caller's own posts never end a watch, nor do reactions, nor posts that start turns by themselves (a user's post on a DM channel, reply or not; in a group, a user's post the caller's wake policy wakes on — an `@<name>` mention by default, every one under `human`, none under `off` — and, unless the policy is `off`, another peko's mention of the caller, or anyone's reply to one of its posts, ADR-120, ADR-126 D7) — they already reach a session as a turn. There is no time limit: past the 10-minute foreground cap the call moves to the background and its result arrives as a completion. Reads and watches advance the calling session's read mark, which the session context's unread summary uses, and clear the returned posts from the session's waiting list (other principals' posts the summary keeps listing until answered — ADR-072 D4a).
 
 An owner run also reads a conversation its owner (this computer's person) is a member of and the peko is not (ADR-155 D2): a DM between two people, or a group without the peko. Such a read is not a `watch`, and keeps no read mark or waiting list. For an owner run, each post carries `annotations`, the notes kept on it for the owner (see `Annotate`), omitted when there are none; other runs never get them.
 
@@ -469,17 +512,17 @@ A principal manages its groups (ADR-082, ADR-092) and the role it runs in each c
 
 | Action | Parameters | Effect |
 |---|---|---|
-| `create` | `name`; optional `slug`, `members` | Creates a group (`group:<slug>`, else `chan_*`) with the caller as creator and first member, provisions its group session and binding (`wake: mention`), adds the owner when the run acts for them (a group made for the owner has them in it), and invites each member as `invite` does. Returns `channel` and the `invited` addresses. |
-| `invite` | `channel`, `actor` | The peko that owns a group adds its owner or a known contact. A shared group records the addition on its signed roster. |
+| `create` | `name`; optional `slug`, `members` | Creates a group (`group:<slug>`, else `chan_*`) with the caller as creator and first member, provisions its group session and binding (`wake: mention`), adds the owner when the run acts for them (a group made for the owner has them in it), and invites each member as `invite` does. Every member is resolved first: when one cannot be, nothing is created. Returns `channel`, the `invited` addresses, and `not_invited` (`{member, reason}`) for any that could not be added. |
+| `invite` | `channel`; `actor` or `members` | The peko that owns a group adds its owner or known contacts, by address, name or `owner`. A name is looked up only once the floor and the owner's rules let the call through, so a refused call saves no contact and asks PekoHub nothing; the ledger's `start` keeps the names as written, and an approval request shows the addresses. A name that several share is refused with the candidates. A shared group records the addition on its signed roster. |
 | `leave` | `channel` | Removes the caller from a group and deletes its binding; the session stays as history. |
 | `wake` | `channel`, `policy` | Sets the caller's policy on a group: `mention` (a post that addresses the caller starts a turn, whoever wrote it: a mention, a reply to one of its posts, or a board item for it; the default), `human` (so does a person's post that addresses no one; the owner's decision), or `off` (ADR-120, ADR-128). |
 | `role` | `channel`; optional `role` | Sets the role (a `RoleCatalog` id) the caller's turns run in a DM or group; omitting `role` returns it to the default role (`routing.peer_agent`, else `group` in a group, else `conversation`). Refuses a role the principal does not have. |
-| `remove` | `channel`, `actor` | The group's owner takes a member out of the group (ADR-133 D11). The owner is never removed, and the caller leaves rather than removing itself. It is a `remove` link on the group's roster chain, signed on any computer of the caller's; every member's computer and the removed member's own are handed it, and the removed member's copy keeps what it had and gets nothing new (ADR-150 D2). It does not stop them (see `Access` `stop`). Returns `removed` (the address). |
-| `board` | `channel`, `op`; per op `title` / `for` (add), `item` (claim, update, release, drop), `state` / `note` (update), `check_at` (claim, update) | Changes the group's board (ADR-101) by posting the change in the group; the runtime writes the post's readable line. `add` makes an item (`for` asks a member, by address or name, and wakes it like a mention); `claim` takes one for the caller (refused while someone else holds it); `update` moves one the caller holds or added (the group's owner may too) to `doing` / `blocked` / `done` with a `note`; `release` lets go; `drop` removes one the caller added. `check_at` (10 minutes to 30 days ahead) brings an item the caller holds back to it once; `blocked` without one gets 24 hours. Returns the item with its short `id` and a `note`; an `add` or `claim` also returns `similar`, the open items whose titles look like the same work (they share at least half the longer title's words). Groups only; open to any run that may post there. |
+| `remove` | `channel`, `actor` | The group's owner takes a member out of the group (ADR-133 D11); a name is looked up among its members only. The owner is never removed, and the caller leaves rather than removing itself. It is a `remove` link on the group's roster chain, signed on any computer of the caller's; every member's computer and the removed member's own are handed it, and the removed member's copy keeps what it had and gets nothing new (ADR-150 D2). It does not stop them (see `Access` `stop`). Returns `removed` (the address). |
+| `board` | `channel`, `op`; per op `title` / `for` (add), `item` (claim, update, release, drop), `state` / `note` (update), `check_at` (add, claim, update) | Changes the group's board (ADR-101) by posting the change in the group; the runtime writes the post's readable line. `add` makes an item (`for` asks a member, by address or name, and wakes it like a mention; `state` `doing` or a `check_at` takes it for the caller at once); `claim` takes one for the caller (refused while someone else holds it); `update` moves one the caller holds or added (the group's owner may too) to `doing` / `blocked` / `done` with a `note`; `release` lets go; `drop` removes one the caller added. `check_at` (10 minutes to 30 days ahead) brings an item the caller holds back to it once; `blocked` without one gets 24 hours. Returns the item with its short `id` and a `note`; an `add` or `claim` also returns `similar`, the open items whose titles look like the same work (they share at least half the longer title's words). Groups only; open to any run that may post there. |
 | `register` | `channel` | The group's owner registers it as invite-only on PekoHub to issue signed links. The ID alone grants no access. |
 | `link` | `channel`; optional `days`, `revoke` | The group's owner makes an invite link to a registered group, good for `days` (1–30, default 7): `link` and `expires`. With `revoke: true`, stops every link instead and returns how many were live. On any computer of the owner's (ADR-150 D6). |
 | `join` | `link` | The caller itself (not its owner) joins a group by its invite link, or the link's token: the caller's runtime keeps a request and asks through PekoHub, and the group's roster chain, handed over by the computer of the owner that lets it in, completes it — taken even by a private peko without a `Chat` grant (ADR-150 D6, §4.4). Returns `channel`, `name`, and `status` (`joined` or `requested`). The peko must be registered on PekoHub (ADR-098 D2). |
-| `info` | `channel` | The channel's `kind`, `name`, `creator`, `participants`, and `you` (`member`, `wake`, `role`, and — for owner runs — `session`). For a group also `owner`, `board` (items not done, and those done in the last day), once registered `hubId` and `visibility`, and `you.owner`. |
+| `info` | `channel` | The channel's `kind`, `name`, `creator`, `participants`, and `you` (`member`, `wake`, `role`, and — for owner runs — `session`). For a group also `owner`, `board` (items not done, and those done in the last day), once registered `hub_id`, and `you.owner`. |
 | `conversations` | — | Owner runs of a peko of this computer's person only (ADR-155): that person's conversations on this computer (their DMs and groups), each `{channel, kind, name?, with: [{address, name}], you_are_member, sitting_in?: {peko, local_id, on}}`. This is how a peko finds a conversation its owner is in and it is not. |
 | `sit` | `channel`; optional `on` (`others` \| `all` \| `off`), `brief` (at most 4,000 characters) | Owner runs only (ADR-155 D4): the caller sits in on a conversation its owner (this computer's person) is a member of and the caller is not. `off` ends it; `on` left out is `others`, or what it was. `brief` is the owner's words for those turns; left out, the words kept stay. Another peko of the owner's replaces the one sitting in. Returns `{channel, sitting_in, peko, on, brief}`. |
 
@@ -506,16 +549,16 @@ Send files to the person the run is talking to (ADR-088 D7) — the counterpart 
 | `paths` | string[] | yes | 1–8 items |
 | `text` | string | no | — |
 
-Each path (absolute, `~/…`, or relative to the workspace) passes the same floor as `Read` (ADR-113: an untrusted run reaches only its conversation's own folder and the paths `ACCESS.toml` lists), then the file is copied to `<workspace>/attachments/<YYYY-MM-DD>/<8 hex>-<name>` under the inbound limits (at most 8 files, 20 MB each, regular files only; nothing is copied unless every file passes). In a conversation with anyone on the Hub or another runtime (ADR-094) the limits are 10 MB a file and 25 MB a call, and each file also goes to the channel's file store under its SHA-256, which the post carries; the other runtimes pull the bytes through PekoHub. The copies are posted on the run's conversation channel — the stamp's compartment — as one message from the principal with `text` as its caption, so `principal_log` and the desktop show them beside the reply. Returns `{success, channel, id, attachments: [{name, path, mime, size}]}` with absolute paths.
+Each path (absolute, `~/…`, or relative to the workspace) passes the same floor as `Read` (ADR-113: an untrusted run reaches only its conversation's own folder and the paths `ACCESS.toml` shares; a path whose row says `ask` puts the call to the owner), then the file is copied to `<workspace>/attachments/<YYYY-MM-DD>/<8 hex>-<name>` under the inbound limits (at most 8 files, 20 MB each, regular files only; nothing is copied unless every file passes). In a conversation with anyone on the Hub or another runtime (ADR-094) the limits are 10 MB a file and 25 MB a call, and each file also goes to the channel's file store under its SHA-256, which the post carries; the other runtimes pull the bytes through PekoHub. The copies are posted on the run's conversation channel — the stamp's compartment — as one message from the principal with `text` as its caption, so `principal_log` and the desktop show them beside the reply. Returns `{success, channel, id, attachments: [{name, path, mime, size}]}` with absolute paths.
 
-A non-owner run's call goes to the policy reviewer first, as `Read` does. Refused outside a conversation (cron, internal work). Calls run alone (not parallel).
+A non-owner run's call goes to the policy reviewer too. Refused outside a conversation (cron, internal work). Calls run alone (not parallel).
 
 For a [Peko Chat theme](../../mods/) (ADR-158), attach a file named `mod.toml`
 of at most 1 KiB. Chat offers **Preview theme** and validates the manifest.
 The reader confirms each install or replacement. The `mods` page of the
 bundled `peko` skill gives the format.
 
-An `.html` attachment is a **page** (ADR-118): Peko Chat shows it inline, served from its own `pekopage:` protocol with a policy of its own (`sandbox allow-scripts`, no network, nothing of the app), at most 2 MB; larger pages and other clients show a file. The description tells the peko to make pages self-contained.
+An `.html` attachment is a **page** (ADR-118): Peko Chat shows it inline, served from its own `pekopage:` protocol with a policy of its own (`sandbox allow-scripts`, no network, nothing of the app), at most 2 MB; larger pages and other clients show a file. The bundled `peko` skill's `pages-in-chat` page says how to write one.
 
 A page's marked elements send a message (ADR-149): `data-peko-send="text"` on an element sends that text, at most 500 characters, as the reader's own message in reply to the post that carries the page. Peko Chat puts a script of its own ahead of the page's, which reports the marked element the reader points at; the app shows that text in a strip under the page and sends on a click only what the strip had shown for 300 ms, from the frame that has focus, at most once a second. Nothing changes on the wire: the send is an ordinary reply. Only pages in a peko's post send, and only where the reader can post.
 
@@ -529,7 +572,7 @@ Offer suggested replies with the run's reply (ADR-093 D3) — a few short answer
 |---|---|---|---|
 | `replies` | string[] | yes | at most 4; `[]` clears |
 
-A conversation's reply is the run's final text, posted after the run, so `Suggest` posts nothing: it stages 2–4 replies (one line, at most 60 characters each, no duplicates, trimmed) for the run's conversation ([reply_options.rs](../../peko-rs/core/src/principal/reply_options.rs)), and the reply post carries them as `options`. A later call replaces the earlier one. The staged replies are dropped when the reply is empty or withheld by the policy reviewer, and when anyone else posted in the conversation after the call, so a run that never replied cannot hand them to a later reply. Returns `{success, channel, replies}`.
+A conversation's reply is the run's final text, posted after the run, so `Suggest` posts nothing: it stages 2–4 replies (one line, at most 60 characters each, no duplicates, trimmed) for the run's conversation ([reply_options.rs](../../peko-rs/core/src/principal/reply_options.rs)), and the reply post carries them as `options`. A later call replaces the earlier one. The staged replies are dropped when the reply is empty or withheld by the policy reviewer, and when anyone else posted in the conversation after the call, so a run that never replied cannot hand them to a later reply. Refused in a turn whose final text is not posted (a group turn another peko's post started): there they go on a post, as `ChannelSend` `options`. Returns `{success, channel, replies}`.
 
 Refused outside a conversation (cron, internal work) and for a run that is not the conversation's bound session (an `Agent` worker shares the compartment but reports back). Exempt from the policy reviewer: the replies are text the person may choose to send, and a tap carries no authority — no message decides an approval (ADR-078).
 
@@ -541,19 +584,19 @@ Read and change the peko's access matrix (ADR-134), and stop the visitor a run a
 
 | Action | Parameters | Who | Notes |
 |---|---|---|---|
-| `show` | optional `actor`, `resource`, `tag` | any run: its own column; owner runs: any, or the whole matrix | the resolved column (tools, parts, MCP servers, paths, `unlisted`/`unclear`, a stop as `reach`); for the owner also tags and rank, stops, posts hooks held, cards waiting and recent changes. Owner runs: `actor` + `resource` is the runtime's trace (each layer, which decided, who set it, when, the owner's `words`; ADR-144 D6); `tag` is one tag's cells, holders and rank. A non-owner run never sees tag names |
-| `set` | `changes`: `{column, resource, cell, until?}` or `{column, setting, value}`; optional `words` | runs acting for the owner themself | `column` is `owner`, `visitors`, `mine`, an actor's address, `members:<group>`, `tag:<name>` (a new tag is made just above `member`) or `conversation:<channel>`; `cell` is `allow`/`review`/`ask`/`propose`/`deny` or `default`; settings are `clearance` (owner/visitors), `unlisted`/`unclear` (ask/deny) and `cap` (least/driver, on a conversation) |
+| `show` | optional `actor`, `resource`, `tag` | any run: its own column; owner runs: any, or the whole matrix | the resolved column (tools, parts, MCP servers, what is asked about (`ask`) or denied (`deny`), paths, `unlisted`/`unclear`, a stop as `reach`); for the owner also tags and rank, stops, posts hooks held, cards waiting and recent changes. Owner runs: `actor` + `resource` is the runtime's trace (each layer, which decided, who set it, when, the owner's `words`; ADR-144 D6; for a `read:` or `write:` path, what a file tool's call on it meets, with the deciding `row`, or `why` when no row decided); `tag` is one tag's cells, holders and rank. A non-owner run never sees tag names |
+| `set` | `changes`: `{column, resource, cell, until?}` or `{column, setting, value}`; optional `words` | runs acting for the owner themself | `column` is `owner`, `visitors`, `mine`, an actor's address, `members:<group>`, `tag:<name>` (a new tag is made just above `member`) or `conversation:<channel>`; `cell` is `allow`/`review`/`ask`/`propose`/`deny` or `default`; `until` is a length from now (`2d`), a date (its end, in this computer's zone) or an RFC 3339 time, always in the future, and goes only with a `cell` other than `default`; a `resource` is kept as calls are checked against it, here and in `show` and `request`: another letter case of a tool, an action, a workflow, skill or MCP server the peko has, or a tool that server last listed is corrected, a full `read:`/`write:` path inside the workspace is made relative to it, and a tool or part that does not exist is refused, as is a `*` for everything or a pattern in a path (a workflow, skill, MCP server, server's tool or path to read that is not there now is taken, and the reply says so; `default` also removes a row spelled as it is in the file); a `setting` needs its `value` (`default` removes it) and does not go with a `resource` in one change; settings are `clearance` (owner/visitors), `unlisted`/`unclear` (ask/deny) and `cap` (least/driver, on a conversation) |
 | `tag` | `actor`, `add`, `remove`, optional `words` | as `set` | gives or takes tags (ADR-144 D5); the result carries the rank |
 | `rank` | `tag`, `above` or `below`, optional `words` | as `set` | moves one tag; facts (`member`, `mine`, `visitor`) move too, `owner` never |
 | `drop` | `tag`, optional `words` | as `set` | deletes a tag from everyone |
-| `undo` | optional `id` | owner | restores the text before the change (newest when omitted) when the file has not changed since |
-| `request` | `resource`, `why` | runs whose column's `unlisted` or `unclear` is `ask` | a bare `access_request` card: Always adds the cell, Deny leaves it; one per actor and resource |
+| `undo` | optional `id` | owner | restores the text before the change (newest when omitted) when the file has not changed since (else it says whether later changes can be undone first); judged and held as a `set` is |
+| `request` | `resource`, `why` | runs whose column's `unlisted` or `unclear` is `ask` | a bare `access_request` card: Always adds the cell, and with it the rows by which a lower column keeps back a part of it; Deny leaves it; one per actor and resource |
 | `stop` | `reason`, optional `for` | runs acting for a visitor, for that visitor only | as ADR-133: refused for the owner, an owner request, a group turn no member started, and outside a conversation; kept in `<local>/blocks.json`; a `visitor_block` card |
 | `lift` | `actor`, or `post` | owner | ends a stop now; or lets a post an `Incoming` hook held through, delivered as though it had just arrived (ADR-143 D6) |
 
-`tag`, `rank`, `drop` and `set` on a tag are judged by what they do to people (ADR-144 D5): every tagged actor is resolved before and after, so taking a narrowing tag away is a widening, and a risk line names how many carry the tag.
+Every change is judged by what it does to people (ADR-134 D11, ADR-144 D5): what visitors, the owner's other pekos and each actor the file names reach is resolved before and after, so taking away a `deny` or a narrowing tag is a widening where something else then allows the call. So is a deny given an end, a higher spending limit or none, a first spending limit for a website's visitors (it replaces the defaults in dollars and in tokens), a hook turned on or off for someone, and a row of the owner's own column that no longer refuses. A tag no one carries is judged as if someone did. A risk line about a tag names how many carry it.
 
-`set` writes `ACCESS.toml` itself (a version-1 file becomes version 2, comments kept) and logs the text before and after in `<local>/access_log.jsonl`. Two kinds of change wait for the owner as an `access_change` card instead (`<local>/access_pending.json`): one with a risk line ([access_edit.rs](../../peko-rs/core/src/security/access_edit.rs): owner clearance, an uncapped conversation, `Bash`/`Computer`/`Browser`/`Secret`/`Plan`/`Changes`, `Agent:as_owner`, `Channel:*`, `post:*`, writes), and a widening one made while the session's context holds words the owner did not write (others in the conversation, or a call to `Fetch`, `Browser`, `ChannelRead`, `Session`, `ToolLog`, `Contacts`, `Agent`, `Async`, `Workflow`, `Skill` or an MCP tool in the session). A runtime write keeps `<local>/access_last.toml`; a hand edit that widens someone's reach, or a file that does not parse, leaves that copy in force with a card. No file tool writes `ACCESS.toml` or these files, the owner's runs included.
+`set` writes `ACCESS.toml` itself (a version-1 file becomes version 2, comments kept) and logs the text before and after in `<local>/access_log.jsonl`. Two kinds of change, by `set` or `undo`, wait for the owner as an `access_change` card instead (`<local>/access_pending.json`): one with a risk line ([access_edit.rs](../../peko-rs/core/src/security/access_edit.rs): owner clearance, an uncapped conversation, `Bash`/`Computer`/`Browser`/`Secret`/`Plan`/`Changes`, `Agent:as_owner`, `Channel:*`, `post:*`, writes), and a widening one made while the session's context holds words the owner did not write (others in the conversation, or a call to `Fetch`, `Browser`, `ChannelRead`, `Session`, `ToolLog`, `Contacts`, `Agent`, `Async`, `Workflow`, `Skill` or an MCP tool in the session). A runtime write keeps `<local>/access_last.toml`; a hand edit that widens someone's reach, or a file that does not parse, leaves that copy in force with a card. Until the owner answers that card, `set` and `undo` are refused and say so; `request` still files. A held change is judged again when the owner confirms it: if it would do more than its card says, nothing is written and a new card replaces it. No file tool writes `ACCESS.toml` or these files, the owner's runs included.
 
 Every run has it, whatever `ACCESS.toml` lists, and the policy reviewer never reviews it: each action checks who may use it.
 
@@ -572,7 +615,7 @@ Each question is at most 300 characters, with no options (free text) or 2–4 op
 
 - **The conversation's bound session:** they are staged for the run's reply ([reply_options.rs](../../peko-rs/core/src/principal/reply_options.rs)) and the reply post carries them as `ask`, replacing any staged suggested replies. They are dropped with the reply the same way `Suggest` replies are. `for` names who should answer; it must be a person on the conversation's roster and is stored as their canonical address. The person's answer is a root post carrying `answers` (ADR-114 D1, D5); in a group, a plain root post by whom the open card is for (anyone, without `for`) also wakes the peko under `mention` and closes the card.
 - **A delegated run** (an `Agent` spawn that is not a conversation turn): they are staged for its result ([delegated_asks.rs](../../peko-rs/core/src/agents/delegated_asks.rs)). When the run ends, the `Agent` result — foreground, or the background completion after the 10-minute receipt — carries `needs_input: true` and `questions`. `for` is refused.
-- **Anything else** (the trunk, cron work): refused.
+- **Anything else** (the trunk, cron work): refused, as is a conversation turn whose final text is not posted (a group turn another peko's post started).
 
 A later call replaces the earlier one. A conversation turn that asked and then ends quietly (`NO_REPLY` or nothing) replies with the text it wrote beside the call; with none, the card is posted with text listing the questions. Returns `{success, to: "conversation" | "delegator", questions, note}`, plus `channel` in a conversation.
 
@@ -586,7 +629,7 @@ Write a note on one message of a conversation the owner is in (ADR-155 D1, D2), 
 
 | Parameter | Type | Required | Schema default / bounds |
 |---|---|---|---|
-| `on` | string | yes | the message's `msg_id` |
+| `on` | string | yes | the message's `msg_id` or line `id` |
 | `text` | string | unless `remove` | at most 2,000 characters |
 | `label` | string | no | at most 24 characters |
 | `channel` | string | no | the turn's own conversation |
@@ -611,7 +654,7 @@ Ask the owner for a secret (ADR-116) — a token, password or API key — withou
 | `why` | string | request | 1–300 characters, shown to the owner |
 | `server` | string | no | an MCP server in the workspace's `mcp/` |
 
-`request` stores a `sec_…` record in `<local>/secret_requests/`, announces it in the owner's conversation (`🔑 Secret requested`), and returns `{success, id, secret, status: "waiting", expires_at}`. Asking again for a target already waiting returns that request; at most 5 wait at once, and each lapses after 24 hours. The owner answers on the desktop card or with `peko secret set` / `decline` (IPC `secret_provide` / `secret_decline`, owner only, local callers only). The value goes to the vault — namespace `secret:principal:<id>` named by the variable, or the server's `mcp:principal:<id>:<server>` slot — and the session that asked gets a completion saying it was saved or declined, never the value. `list` returns `{success, secrets: [name], waiting: [{id, secret, why, expires_at}]}`. Calls run alone (not parallel).
+`request` stores a `sec_…` record in `<local>/secret_requests/`, announces it in the owner's conversation (`🔑 Secret requested`), and returns `{success, id, secret, status: "waiting", expires_at}`. Asking again for a target already waiting returns that request; at most 5 wait at once, and each lapses after 24 hours. The owner answers on the desktop card or with `peko secret set` / `decline` (IPC `secret_provide` / `secret_decline`, owner only, local callers only). The value goes to the vault — namespace `secret:principal:<id>` named by the variable, or the server's `mcp:principal:<id>:<server>` slot — and the session that asked gets a completion saying it was saved or declined, never the value. A saved value reaches `Bash` (`secrets`), `Browser` and `Computer` (`secret` on `type`), and is replaced in output when it is 8 characters or longer. `list` returns `{success, secrets: [name], waiting: [{id, secret, why, expires_at}]}`. Calls run alone (not parallel).
 
 ## Web
 
@@ -623,13 +666,14 @@ Read one public web page or text file by URL (ADR-103). A plain GET, not a brows
 
 | Parameter | Type | Required | Schema default / bounds |
 |---|---|---|---|
-| `url` | string | yes | `http` or `https`, no user or password |
+| `url` | string | yes | `http` or `https`, no user or password; one without a scheme gets `https` |
 | `raw` | boolean | no | false; true returns an HTML page's source |
 | `max_chars` | integer | no | 40000; 1000–200000 |
+| `offset` | integer | no | 0; continue a long page from this character |
 
-Returns `{url, status, content_type, text, total_chars, truncated}`, plus `final_url` after a redirect, `title` for an HTML page, and a `note` when the text was cut or the page looks drawn by JavaScript. HTML is rendered to plain text with its links kept; plain text, JSON, XML and similar types come back unchanged; a charset declared in the header or the page is decoded. At most 2 MB is read, the call takes at most 30 seconds, and up to 5 redirects are followed.
+Returns `{url, status, content_type, text, total_chars, truncated}`, plus `final_url` after a redirect, `title` for an HTML page, and a `note` when the text was cut (which characters it holds, the `offset` that continues, whether the page was larger than is read) or the page looks drawn by JavaScript. HTML is rendered to plain text with its links kept; plain text, JSON, XML and similar types come back unchanged; a charset declared in the header or the page is decoded. At most 2 MB is read, the call takes at most 30 seconds, and up to 5 redirects are followed.
 
-**Limits the model is told.** The description says that `Fetch` reads only part of the internet: not pages that need JavaScript or a sign-in, not sites that block automated requests, not PDFs, images or other files, and it does not search. Every failure names its reason (bot check, refusal, rate limit, not text, timeout) and tells the model not to retry the URL. It identifies itself as `Peko/<version>` and does not imitate a browser.
+**Limits the model is told.** The description says what `Fetch` cannot read: pages that need JavaScript or a sign-in, sites that block automated requests, PDFs, images and other files; and that it does not search. Every failure names its reason. One that lasts (bot check, refusal, not text) says not to retry the URL, and tells an owner run that `Browser` can often read it; one that may pass (no answer, a timeout, HTTP 408, 429 and 5xx) says that the same URL can work later. It identifies itself as `Peko/<version>` and does not imitate a browser.
 
 **Addresses.** Every hop, redirects included, must resolve to public addresses only, and the request is pinned to the address that was checked. Loopback, private, link-local, carrier-NAT and reserved ranges are refused for every run, owner runs included (an owner run has `Bash` for local services).
 
@@ -639,15 +683,16 @@ Returns `{url, status, content_type, text, total_chars, truncated}`, plus `final
 
 An owner turn can list the account's static pages or request a change
 (ADR-162). Use `action: list` to check the invitation and current URLs.
-Use `action: publish` with a workspace-relative `path` to one HTML file
-or a ZIP or finished folder with index.html, plus `slug` for a new prefix or
+Use `action: publish` with a `path` inside the workspace (relative, or
+the whole path) to one HTML file or a ZIP or finished folder with
+index.html, plus `slug` for a new prefix or
 `replace` for the existing URL. Set `spa: true` for client-side routing.
 Use `action: history` with `address` to find a retained release, then
 `action: restore` with that address and `version` to republish it.
 Use `action: remove` with `address` to
 take one offline. Changes require an individual approval. Replacement
 publishes the entire snapshot at the same address. The result includes
-the URL and state. Sharing requires a separate action. See the owner
+the URL and state; a refusal gives PekoHub's reason. Sharing requires a separate action. See the owner
 manual's `publishing` page for examples.
 
 ### Hub
@@ -673,7 +718,7 @@ Saved searches (ADR-157): `POST /v1/me/searches` keeps a search on PekoHub, and 
 
 The call goes to the PekoHub this computer is signed in to (the origin of the tunnel URL in its PekoHub credential), with `authorization: PekoRuntime <proof>`: a 60-second EdDSA proof by the runtime key whose `path` claim is the request's path as sent, without its query (PekoHub compares exactly that). PekoHub takes it for the computer's person while the computer is on their signed device list (ADR-111).
 
-**Paths.** Matched by whole path parts: `/v1/posts…`, `/v1/deals…`, `/v1/topics`, `/v1/me/posts`, `/v1/me/deals`, `/v1/me/hub`; with `GET` only, `/v1/seeds…` and `/v1/search` (one search over services, posts, pekos, people, seeds and Chat mods, Hub ADR-016 D3 and runtime ADR-158); and `POST /v1/seeds/<owner>/<name>/deals`, a deal on a priced or private seed (Hub ADR-016 D5), the one write under `/v1/seeds`. Anything else is refused with a sentence naming what the tool reaches, and nothing is sent: account, keys, devices, pekos and the listing switches (`/v1/me/listing`, `/v1/me/pekos/<id>/listing`) are not reached with it. A path holding a scheme or host, `.`, `..`, an empty part, a space, `%`, `\`, `#` or `;` is refused. A query written into `path` (`/v1/posts?q=x`) is moved into the query; `query` parameters are sent in name order.
+**Paths.** Matched by whole path parts: `/v1/posts…`, `/v1/deals…`, `/v1/topics`, `/v1/me/posts`, `/v1/me/deals`, `/v1/me/hub`; with `GET` only, `/v1/seeds…` and `/v1/search` (one search over services, posts, pekos, people, seeds and Chat mods, Hub ADR-016 D3 and runtime ADR-158); and `POST /v1/seeds/<owner>/<name>/deals`, a deal on a priced or private seed (Hub ADR-016 D5), the one write under `/v1/seeds`. Anything else is refused with a sentence naming what the tool reaches, and nothing is sent: account, keys, devices, pekos and the listing switches (`/v1/me/listing`, `/v1/me/pekos/<id>/listing`) are not reached with it. Other top-level fields than the four above are refused. A path holding a scheme or host, `.`, `..`, an empty part, a space, `%`, `\`, `#` or `;` is refused. A query written into `path` (`/v1/posts?q=x`) is decoded and moved into the query; `query` parameters are sent in name order.
 
 **Result.** `{status, body}`: the HTTP status and the JSON answer (text when it is not JSON, `null` when empty). An answer over 32 KB is returned as its first 32 KB of text with `cut: true` and a `note`. A status of 400 or more is returned as data, with PekoHub's sentence in `error`, not as a tool failure. A computer that is not signed in, a PekoHub that cannot be reached (30-second limit), and a call made where no engine runs are tool errors that say so. Runtime tags in returned strings are defused, and the description says the answer is other people's text. Results count as read words for an `Access` widening (`READERS`, ADR-134 D11). Calls run alone (not parallel).
 
@@ -690,22 +735,22 @@ The browser a person shares with their pekos (ADR-119, ADR-163), for pages `Fetc
 | Parameter | Type | Required | Schema default / bounds |
 |---|---|---|---|
 | `action` | `open` \| `read` \| `click` \| `type` \| `press` \| `wait` \| `steps` \| `screenshot` \| `tabs` \| `close` \| `handoff` | yes | — |
-| `url` | string | open | `http` or `https` |
+| `url` | string | open | `http` or `https`; without a scheme, `https` (`http` for `localhost` and an IP address); with `tab`, also a path on that page's site |
 | `tab` | string | all but `open`, `tabs` | a tab id (`t1`) from `open` or `tabs`; on `open`, reuses that tab |
 | `ref` | integer | click, type | a control's number from the page text |
-| `text` | string | type (or `secret`), wait | type: replaces what the field holds; for a list, the option to choose. wait: the text to wait for |
+| `text` | string | type (or `secret`), wait | type: replaces what the field holds; for a list, the option to choose; for a date, time, colour or range field, its value (`2027-01-05`, `14:30`, `#aabbcc`, a number). wait: the text to wait for |
 | `secret` | string | type (or `text`) | the name of a peko secret (ADR-116) to put in the field |
 | `submit` | boolean | no | false; true presses Enter after typing |
-| `key` | string | press | Enter, Tab, Escape, Backspace, Delete, Space, the arrows, PageUp, PageDown, Home, End |
+| `key` | string | press | Enter, Tab, Escape, Backspace, Delete, Space, the arrows, PageUp, PageDown, Home, End, ignoring case; also Esc, Return, Del, Up, Down, Left, Right, PgUp, PgDn, Spacebar |
 | `seconds` | integer | no | wait: 10; 1–30 |
 | `steps` | array | steps | 1–20 objects, each `{action: click \| type \| press \| wait}` with that action's fields |
 | `offset` | integer | no | 0; `read` continues a long page from this character |
 | `max_chars` | integer | no | 30000; 1000–100000 |
 | `why` | string | handoff | 1–300 characters, shown to the owner |
 
-`open` and `read` return `{success, tab, url, title, text}` and `more` when the page continues. The text is the page as it is drawn (scripts have run), with each visible control on a line of its own, `[n] kind "label"`, where `n` is the reference `click` and `type` take; a password field says only whether it is filled. A control keeps its number across reads of the same page (the isolated world maps each element to the number it was first given), so a reference from an earlier read still reaches its control while it is on the page; references end when the page navigates. `click`, `type`, `press` and `wait` return the page afterwards, as `read` does, plus `dialog` when the page showed an alert (it is accepted), so an action needs no second call to see what it did. `wait` returns once the page shows its text (ignoring case and spacing; page text, fields other than passwords, and same-origin frames) and fails after `seconds`; text already on the page matches at once, so the description tells the peko to wait for words only the finished result has. `steps` runs up to 20 of those actions in order in one call and returns the page once, after the last, with `done` (how many ran) and `stopped` naming the first that failed; every step is checked before any runs. `screenshot` returns the page as an image for models that take images. `tabs` lists `{tab, url, title, opened_by?}` for the tabs the peko may use (`opened_by` in the shared browser: a peko's name, its own included, or `your owner`) and `others`, how many more are open; a peko keeps at most 12 tabs. What a click opens in a new tab is opened as one of the peko's own, behind the person's, and listed in `opened`; `refused_downloads` names files that were not saved.
+`open` and `read` return `{success, tab, url, title, text}`, `more` when the page continues, and `empty` when there is no text to return, saying why. The text is the page as it is drawn (scripts have run), with each visible control on a line of its own, `[n] kind "label"`, where `n` is the reference `click` and `type` take; a password field says only whether it is filled. After the label come a field's value, a list's options (30, and how many more), a link's address (the path alone on the page's own site; none for a place on the page) and states (`(checked)`, `(selected)`, `(open)`, `(disabled)`), those given with `aria-…` included. A control that holds other controls or more than 120 characters, and a table row that can be clicked, is a line with its number, and what it holds is listed after it. Table cells, those of a grid made of other elements (`role="gridcell"`) included, are parted by ` | `. What is cut ends in `…`. A frame of another site is named with its address, without its query, and not read. A control keeps its number across reads of the same page (the isolated world maps each element to the number it was first given), so a reference from an earlier read still reaches its control while it is on the page; references end when the page navigates. `click`, `type`, `press` and `wait` return the page afterwards: as `changed`, only what changed since the run last saw that page in that tab (as `Computer` does, ADR-138: each line starts with its mark, `~ [n] …`, `+ …`, `- …`, or `= …` for a line that is as it was and is there to show the place, like the heading above), with a `note` saying what the marks mean, cut at `max_chars` (`more` says how much is left); or as `read` does, when the run had not seen the page or the call has no run (a workflow, a hook), its address changed, more than half of it changed, or the whole is shorter. They add `dialog` when the page showed an alert (it is accepted), so an action needs no second call to see what it did. One that fails returns `success: false` and `error` with the page, or fails as a whole when the page cannot be read either. What a run saw is kept line by line: lines a `read` with `offset` gave are known as they were then, the rest as before, so that what changed there is still told. A new page, or a mostly new one, given from its start counts as seen whole even when it was cut (`more`), and one that is mostly new by the time `offset` is read comes back whole with the next action. `click` moves the mouse to a point where the control, its label or something drawn for it alone is on top, and presses once that still holds with the mouse there. What covers it has a second to go away, with the mouse moved off it. Else nothing is pressed, and the error names what covers it, with its number when that is a control, or says that it is not visible (in a closed section). `wait` returns once the page shows its text (ignoring case and spacing; page text, fields other than passwords, and same-origin frames) and fails after `seconds`; text already on the page matches at once, so the description tells the peko to wait for words only the finished result has. `steps` runs up to 20 of those actions in order in one call and returns the page once, after the last, with `done` (how many ran), and `success: false` with `stopped` naming the first that failed; every step is checked before any runs. `screenshot` returns the page as an image for models that take images. `tabs` lists `{tab, url, title, opened_by?}` for the tabs the peko may use (`opened_by` in the shared browser: a peko's name, its own included, or `your owner`) and `others`, how many more are open; a peko keeps at most 12 tabs. What a click opens in a new tab is opened as one of the peko's own, behind the person's, and listed in `opened`; `refused_downloads` names files that were not saved.
 
-**The browser.** One per person, started on first use from an installed Chrome, Edge, Brave or Chromium (or `PEKO_BROWSER_PATH`), else from the Chrome for Testing build `peko browser install` downloads into `<runtime>/browser/`. On macOS an installed browser runs from a copy in that folder, so links and Dock clicks still reach the owner's own. Its profile is `<runtime>/browser-profile`. It starts with no window, never takes the focus, and shows one when the person asks (Peko Chat, `peko browser show`); on a computer without a screen it is headless. It is driven over a pipe it inherits, and quits after 15 minutes without a call, a viewer or an open window, unless a hand-off waits. Pekos' pages come back when they are next used. A peko set to have its own browser (`peko browser share <peko> --off`), one that had a profile before ADR-163, and one that belongs to someone else, each have a headless one with the profile `<local>/browser/profile`, outside snapshots.
+**The browser.** One per person, started on first use from an installed Chrome, Edge, Brave or Chromium (or `PEKO_BROWSER_PATH`), else from the Chrome for Testing build `peko browser install` downloads into `<runtime>/browser/`. On macOS an installed browser runs from a copy in that folder, so links and Dock clicks still reach the owner's own. Its profile is `<runtime>/browser-profile`. It starts with no window, never takes the focus, and shows one when the person asks (Peko Chat, `peko browser show`); on a computer without a screen it is headless. It is driven over a pipe it inherits, and quits after 15 minutes without a call, a viewer or an open window, unless a hand-off waits. Pekos' pages open again when a peko next uses it; the person's stay closed. A peko set to have its own browser (`peko browser share <peko> --off`), one that had a profile before ADR-163, and one that belongs to someone else, each have a headless one with the profile `<local>/browser/profile`, outside snapshots.
 
 **Taking turns (ADR-163 D5).** The engine hears the person's clicks and keys in a tab a peko uses (not what they type) and holds a peko's input there until they have been still for 3 seconds, or 0.4 after moving the pointer; after 20 seconds the call fails, saying so. It puts the person's cursor back after a peko's click. One peko works in a tab at a time: another is refused for a minute after the last call.
 
@@ -715,7 +760,7 @@ The browser a person shares with their pekos (ADR-119, ADR-163), for pages `Fetc
 
 **Signing in without pekos (D2a).** Google and some other sites refuse a sign-in in a browser under control. `sign_in` waits up to 30 seconds for running calls to end, quits the browser, and starts it on that page with nothing connected; calls are refused meanwhile. When the person says they are done it starts connected again, on the same pages. Chrome writes new cookies down every 30 seconds and loses the rest when it quits, so the engine has it write them first.
 
-**Secrets.** `type` with `secret` reads the value from the vault; it is in no parameter, and every later result of the tool has that value replaced by `[secret:NAME]`.
+**Secrets.** `type` with `secret` reads the value from the vault; it is in no parameter, and every later result of the tool has that value replaced by `[secret:NAME]`, also where the page or the listing shows it cut short, escaped (in HTML, JSON or a script) or in a link's address.
 
 **Hand-off (ADR-119 D3, D4).** `handoff` records what the peko needs, tells the owner in their conversation (`🌐 Browser needs you`), and returns `{success, status: "waiting"}`. The owner takes control from a viewer: Peko Chat on this computer (IPC `browser`), a paired phone (device verb `browser`), or Peko Chat on another of their computers (IPC `channel_peko_browser`, tunnel `tunnel_peko_browser_request`). A viewer that names a `tab` holds that tab, for every peko; one that names none holds all of that peko's. While one is held every action on it fails with "your owner is using …" and changes nothing; nothing the owner sees or types is recorded or reaches the model. When they release it (or close the page, or their device goes away for 90 seconds) the session that asked gets a completion and reads the page again. A hand-off lapses after 24 hours.
 
@@ -758,7 +803,7 @@ The owner's own computer (ADR-123, ADR-135): read a window's controls and use th
 | `secret` | string | type (or `text`) | the name of a peko secret (ADR-116) to type |
 | `keys` | string | key | a key or chord: `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, the arrows, `home`, `end`, `pageup`, `pagedown`, `insert`, `f1`…`f20`, a character; modifiers `cmd`, `ctrl`, `alt`, `shift`, `win` (Windows) joined by `+` |
 
-`screens` returns `{screens: [{id, bounds: {x, y, width, height}, scale, main}]}`. `read` returns `{window, text, more?, complete?: false, note?, empty?}`, plus `matched` (how many lines) with `query`; a query nothing matches returns empty `text` and a `note`. `wait` reads the window (or lists the windows, for `title`) every 300 ms and returns as soon as its condition holds: for `text` / `enabled`, what `read` with that `query` returns plus `waited_ms`; for `title`, `{window: {window, app, pid, title}, waited_ms}`. After `timeout_ms` it returns `{success: false, status: "timeout"}`; a refusal while waiting (a window gone stale, the computer stopped) returns at once. It only reads, and takes no screen. `windows` returns `{windows: [{window, app, pid, title, bounds, minimized}]}`, front to back, minimized (macOS: off screen) last; Peko Chat's indicator is never listed. `screenshot` returns `{frame, width, height, of, content, media}` with the picture as `media` (an image, for models that take them); every input action returns `{success, done, effect, route, screen, window: {window, app, pid, title}}`, the window read again just after the input (its title as the input left it; no `window` when the input closed it); an action by `ref` (and `steps`, once, after the last) also returns the window afterwards (ADR-138): as `changed`, only what changed since the run last saw that window (`~ [n] …` a control whose line changed, `+ …` a new line, `- …` one that went away; each new or changed line under the nearest heading above it, the gone ones last; controls are matched by number, other lines by text; `"(nothing in the window changed)"` when nothing did), with a `note` saying unlisted lines are as they were; or as `text`, the whole window as `read` returns it, when the run had not seen the window, the read was cut short (`complete: false`), or the change is more than half the window. `read` and `wait` update what the run has seen. For `steps`, the change is measured from before the first step.
+`screens` returns `{screens: [{id, bounds: {x, y, width, height}, scale, main}]}`. `read` returns `{window, text, more?, complete?: false, note?, empty?}`, plus `matched` (how many lines) with `query`; a query nothing matches returns empty `text` and a `note`. `wait` reads the window (or lists the windows, for `title`) every 300 ms and returns as soon as its condition holds: for `text` / `enabled`, what `read` with that `query` returns plus `waited_ms`; for `title`, `{window: {window, app, pid, title}, waited_ms}`. After `timeout_ms` it returns `{success: false, status: "timeout"}`; a refusal while waiting (a window gone stale, the computer stopped) returns at once. It only reads, and takes no screen. `windows` returns `{windows: [{window, app, pid, title, bounds, minimized}]}`, front to back, minimized (macOS: off screen) last; Peko Chat's indicator is never listed. `screenshot` returns `{frame, width, height, of, content, media}` with the picture as `media` (an image, for models that take them); every input action returns `{success, done, effect, route, screen, window: {window, app, pid, title}}`, the window read again just after the input (its title as the input left it; no `window` when the input closed it); an action by `ref` (and `steps`, once, after the last) also returns the window afterwards (ADR-138): as `changed`, only what changed since the run last saw that window (each line starts with its mark: `~ [n] …` a control whose line changed, `+ …` a new line, `- …` one that went away, `= …` one that is as it was, to show the place: the nearest heading above, the lines around; in the order of the window; controls are matched by number, other lines by text and place; `"(nothing in the window changed)"` when nothing did), with a `note` saying unlisted lines are as they were; or as `text`, the whole window as `read` returns it, when the run had not seen the window, the read was cut short (`complete: false`), or the change is more than half the window. A `read` from the start updates what the run has seen; one with `query` or `offset`, and `wait`, only the lines they gave. For `steps`, the change is measured from before the first step.
 
 **Frames (D1).** Every screenshot is a numbered frame of a screen or a window; input names the frame and gives `x, y` in that picture's pixels, and the runtime maps them to the screen. A window frame is relative to the window and the window's bounds are read again before acting, so a window that moved still works; one that changed size, closed, or was minimized fails with `status: "stale"` ("take a new screenshot"). A frame of one window cannot steer input to another. Frames are kept for the run's last 8 screenshots. Pictures are JPEG, at most 1568 px on the long edge and 1.2 megapixels; a `region` shows part of a frame at up to full resolution.
 
@@ -789,7 +834,7 @@ The owner's other computers (ADR-145): list them, and attach the turn to one tha
 | Parameter | Type | Required | Schema default / bounds |
 |---|---|---|---|
 | `action` | `list` \| `use` | yes | — |
-| `machine` | string | use | a name from `list` (or its id), or `here` |
+| `machine` | string | use | a name from `list`, its `id` (needed when two computers have the same name), or `here` |
 
 `list` returns `{machines: [{machine, id, system, status, last_seen_secs_ago?, tools, roots, ask, current}]}`: `here` first, then each computer on the account's device list, with `status` `online`, `offline`, `lends nothing to you` or `not heard from` (offline, or a Peko too old to lend). `use` returns `{using: …}` (that row), or fails with `[unknown]`, `[not_lent]` or `[offline]`; the turn stays where it was. A computer not heard from is asked first (5 s).
 
@@ -809,10 +854,10 @@ List configured models, optionally filtered by capability and text.
 
 | Parameter | Type | Required | Schema default / bounds |
 |---|---|---|---|
-| `filter` | vision \| tools \| thinking \| priced \| json_mode | no | — |
+| `filter` | vision \| tools \| thinking \| priced \| json_mode \| decisions | no | — |
 | `contains` | string | no | — |
 
-filter and contains are AND-combined; contains matches id, display_name, and note case-insensitively. Each model's entry includes its `effort` (absent when unset). Requires a bound model catalog; every run inherits the principal service.
+filter and contains are AND-combined; contains matches id, display_name, and note case-insensitively. Returns `{count, entries, unknown?}`. An entry has `id`, `display_name`, `model_id`, `context_window`, `max_output_tokens`, `effort`, `note`, and what its spec records (`image_input`, `audio_input`, `video_input`, `tool_support`, `thinking`, `json_mode`, `decisions`, `pricing`); a field with nothing recorded is absent, and `enabled` appears only as `false`. The endpoint, headers and credential id are never returned. With `filter`, `unknown` lists the ids left out because the model has no spec. Requires a bound model catalog; every run inherits the principal service.
 
 ### ModelCall
 
@@ -829,11 +874,11 @@ Make one sessionless completion or structured judgment call.
 | `state` | string \| object | no | — |
 | `questions` | object | no | nonempty object |
 
-Exactly one mode is required: prompt for completion, or state plus a nonempty questions map for judgment. system/max_tokens are completion-only; no sampling settings are taken (models use their own defaults). model defaults to the principal’s preferred model. Judgment requires decisions:true; question specs are passed through and support boolean, choice (options), and score (min/max). Calls are attributed to the principal and metered.
+Exactly one mode is required: prompt for completion, or state plus a nonempty questions map for judgment. system/max_tokens are completion-only; no sampling settings are taken (models use their own defaults). model defaults to the principal’s preferred model. A completion the model stopped at its token limit returns `truncated: true`. Judgment requires decisions:true; question specs are passed through and support boolean, choice (options), and score (min/max). Calls are attributed to the principal and metered.
 
 ### Workflow
 
-Run a saved Python workflow from the principal’s workflows directory.
+Run a saved Python workflow from the principal’s workflows directory. The file's name is spelled exactly as on disk, whatever other spellings (letter case, Unicode form, a trailing dot) the disk would open it under, so an `ACCESS.toml` rule for `Workflow:<name>` covers it.
 
 [Implementation](../../peko-rs/core/src/tools/builtin/workflow.rs)
 
@@ -844,7 +889,7 @@ Run a saved Python workflow from the principal’s workflows directory.
 | `timeout_ms` | integer | no | — |
 | `input` | any | no | — |
 
-The script's environment says whom the run is for, from the run's stamp and never from its arguments: `PEKO_ACTING_FOR` (`user:local`, `visitor:local:<id>`, …) and `PEKO_ACTING_FOR_TRUST` (`owner` or `untrusted`); `peko_workflow.acting_for()` and `acting_for_trust()` read them. A script that serves one person keys on these, not on `args` or `input`. `input` is written to the script's stdin (an object as JSON, a string as is), so a peko can try a hook's workflow on a sample payload (ADR-143 D12). The engine writes its bundled `peko_workflow` library to `<config>/runtime/python` and puts that first on the script's `PYTHONPATH`, so `from peko_workflow import tools; tools.call("ModelCall", …)` works without installing anything. `tools.call` waits as long as the tool takes; `_timeout` (seconds) limits one call, after which it raises `DaemonError` while the tool may still finish. It raises `DaemonError` too when the engine stops or restarts during the call. On Windows a script cannot call tools yet: `tools.call` raises an error that says so. path must resolve to a .py file inside workflows/. timeout_ms is optional; omitted or zero means no limit. The run token is revoked when the run ends. The process receives runtime identity and can call tools through the workflow SDK. Nesting depth is injected internally from the run token and is absent from the public schema.
+The script's environment says whom the run is for, from the run's stamp and never from its arguments: `PEKO_ACTING_FOR` (`user:local`, `visitor:local:<id>`, …) and `PEKO_ACTING_FOR_TRUST` (`owner` or `untrusted`); `peko_workflow.acting_for()` and `acting_for_trust()` read them. A script that serves one person keys on these, not on `args` or `input`. `input` is written to the script's stdin (an object as JSON, a string as is), so a peko can try a hook's workflow on a sample payload (ADR-143 D12). The engine writes its bundled `peko_workflow` library to `<config>/runtime/python` and puts that first on the script's `PYTHONPATH`, so `from peko_workflow import tools; tools.call("ModelCall", …)` works without installing anything. `tools.call` waits as long as the tool takes; `_timeout` (seconds) limits one call, after which it raises `DaemonError` while the tool may still finish. It raises `DaemonError` too when the engine stops or restarts during the call. On Windows a script cannot call tools yet: `tools.call` raises an error that says so. path must resolve to a .py file inside workflows/: `triage.py`, `triage`, `workflows/triage.py` (as the prompt's catalog prints it) and the absolute path all name the same script and the same `Workflow:triage` access resource. The script runs in the workspace folder. timeout_ms is optional; omitted or zero means no limit. The run token is revoked when the run ends. The process receives runtime identity and can call tools through the workflow SDK. Nesting depth is injected internally from the run token and is absent from the public schema.
 
 ## Session todos
 
@@ -864,7 +909,7 @@ Create a session-local todo.
 | `description` | string | no | — |
 | `activeForm` | string | no | — |
 
-Todos are stored in the calling session’s todos.jsonl sidecar.
+Todos are stored in the calling session’s todos.jsonl sidecar. `activeForm` is kept with the todo; nothing shows it.
 
 #### get
 
@@ -906,6 +951,8 @@ At least one of status or owner is required, in addition to taskId.
 
 Required `action`: `create`, `list`, `get`, `add_step`, `mark_step`, `record_evidence`, `close`. Each action accepts only its documented fields.
 
+A plan is returned as `{planId, title, nodes: [{nodeId, step, status, dependsOn?, checkAt?, reason?}], closed?}`, with `status` a plain string and optional fields only when set; `get` adds each step's `evidence` and the times. A planId that is not there is an error naming the open plans; a nodeId that is not in the plan, one naming its steps. A closed plan refuses every change. `checkAt` is a length from now (`30m`, `4h`, `7d`, `2w`), a date (its start) or a time in this computer's zone, or an RFC 3339 time.
+
 Open plans also reach every owner run without a call: the `## Open plans` tail section lists up to five unfinished plans (most recently active first) with their due check-ins first, then in-progress, ready, and blocked or failed steps, and re-injects when a plan changes. A step's `checkAt` (ADR-084) says when to come back to it: until then a ready or in-progress step is snoozed and shows `check at <time>`; after it the check-in is due. An attention-gated heartbeat (ADR-083) runs for unsnoozed ready or in-progress steps, and once for each check-in that came due since its last turn.
 
 **Owner runs only (ADR-078).** Plans are the principal's internal work and
@@ -928,11 +975,11 @@ Create a principal-owned durable plan with dependency nodes.
 | `title` | string | yes | — |
 | `nodes` | object[] | yes | at least 1 item |
 
-nodes contains at least one object: {step, nodeId?, dependsOn?: string[], status?, checkAt?}. nodeId is auto-assigned when omitted; status defaults to pending. checkAt is an RFC 3339 time or a duration from now (90m, 2d). Plans belong to the principal and persist across sessions.
+nodes contains at least one object: {step, nodeId?, dependsOn?: string[], status?, reason?, checkAt?}; any other field is refused. nodeId is the caller's own id, 1 to 64 letters, digits, `-` and `_`, unique in the plan, and is generated when omitted; status defaults to pending. Plans belong to the principal and persist across sessions.
 
 #### list
 
-List all plans owned by the current principal.
+The principal's open plans, oldest first, then the closed ones as `{planId, title, closed}`: `{count, plans}`.
 
 [Implementation](../../peko-rs/core/src/tools/builtin/plan/list.rs)
 
@@ -942,7 +989,7 @@ List all plans owned by the current principal.
 
 #### get
 
-Fetch a plan record.
+One plan, open or closed, with each step's evidence and times.
 
 [Implementation](../../peko-rs/core/src/tools/builtin/plan/get.rs)
 
@@ -963,13 +1010,14 @@ Append a node to an open plan.
 | `nodeId` | string | no | — |
 | `dependsOn` | string[] | no | — |
 | `status` | pending \| in_progress \| completed \| blocked \| failed | no | — |
+| `reason` | string | no | — |
 | `checkAt` | string | no | — |
 
-nodeId is auto-assigned when omitted; status defaults to pending. checkAt is an RFC 3339 time or a duration from now (90m, 2d). Closed plans refuse new nodes.
+nodeId, status, reason and checkAt are as in create. The same nodeId and step again change nothing; a nodeId that is another step's is refused.
 
 #### mark_step
 
-Change a plan node’s status.
+Change a plan node’s status, its check-in, or both.
 
 [Implementation](../../peko-rs/core/src/tools/builtin/plan/mark_step.rs)
 
@@ -977,11 +1025,11 @@ Change a plan node’s status.
 |---|---|---|---|
 | `planId` | string | yes | — |
 | `nodeId` | string | yes | — |
-| `status` | pending \| in_progress \| completed \| blocked \| failed | yes | — |
+| `status` | pending \| in_progress \| completed \| blocked \| failed | no | — |
 | `reason` | string | no | — |
 | `checkAt` | string | no | — |
 
-reason applies to blocked/failed states. checkAt sets the step's check-in (RFC 3339 or a duration from now); an empty string clears it, and completing the step clears it. Statuses: pending, in_progress, completed, blocked, failed.
+At least one of status and checkAt is required. reason applies to blocked/failed states and is refused with any other status or none; marking a step blocked or failed again without one keeps the one it has. checkAt sets the step's check-in; an empty string clears it, and completing the step clears it. Statuses: pending, in_progress, completed, blocked, failed.
 
 #### record_evidence
 
@@ -1010,7 +1058,7 @@ Close a plan with a reason.
 | `planId` | string | yes | — |
 | `reason` | string | yes | — |
 
-Repeated closure returns AlreadyClosed.
+Closing a closed plan is an error that gives its reason.
 
 ## Background execution
 
@@ -1032,7 +1080,7 @@ Start a tool in the background and return an async receipt.
 | `wake_on_completion` | boolean | no | — |
 | `timeout_secs` | integer \| null | no | ≥ 1 |
 
-params is forwarded verbatim. wake_on_completion defaults true; completion enters the spawning session’s inbox and may start an idle-session follow-up. timeout_secs is an optional lifetime limit; null/omit means no limit.
+A name that is no tool's is refused at once; one of an MCP server that is down is tried. params is forwarded verbatim. wake_on_completion defaults true; completion enters the spawning session’s inbox and may start an idle-session follow-up. timeout_secs is an optional lifetime limit; null/omit means no limit.
 
 #### output
 
@@ -1047,7 +1095,7 @@ Fetch output, optionally waiting for completion.
 | `timeout_ms` | integer | no | ≥ 0 |
 | `tail_lines` | integer | no | default 0, ≥ 0 |
 
-block defaults false. With block=true, timeout_ms (the wait, not a limit on the task) defaults to 300000. tail_lines=0 returns full output; positive values select the last N lines.
+block defaults false. With block=true, timeout_ms (the wait, not a limit on the task) defaults to 300000. tail_lines=0 returns full output; positive values keep the last N lines of each text in `result`, whatever the tool calls it, and of `partial_output`. A finished task gives `result` or `error`. A command without a result gives `partial_output`, what it has printed: the last 4 KB while it runs, and once it failed, timed out or was stopped the last 64 KB, which is all that is kept. An unknown `task_id` is an error, here and for status and stop.
 
 #### status
 
@@ -1061,7 +1109,7 @@ Inspect a background task’s state and metadata.
 
 #### list
 
-List background tasks in the bound async runtime.
+List the background tasks the calling run reaches.
 
 [Implementation](../../peko-rs/core/src/tools/builtin/async_control/list.rs)
 
@@ -1074,7 +1122,7 @@ Uses the principal-owned async runtime shared across runs. Statuses: pending, ru
 
 #### stop
 
-Cancel a background task.
+Cancel a background task. Its work ends with it: a command's processes, an Agent run, a call that moved to the background.
 
 [Implementation](../../peko-rs/core/src/tools/builtin/async_control/stop.rs)
 
@@ -1087,6 +1135,8 @@ Cancel a background task.
 ### Cron
 
 Required `action`: `create`, `list`, `delete`, `update`, `trigger`, `history`. Each action accepts only its documented fields.
+
+`delete`, `update`, `trigger` and `history` take a job's `id` or its `label`, in either field; `job_id` is read as `id`. An exact id is tried first, then a label. A label several jobs have is refused with their ids, and a job that is not there with the ids and labels of the jobs the run may see.
 
 #### create
 
@@ -1112,11 +1162,11 @@ Schedule an instruction-driven agent turn or a fixed tool invocation.
 | `timezone` | string | no | — |
 | `idle_ms` | integer | no | — |
 
-Requires exactly one nonempty message or tool, plus a schedule. message starts an agent turn in the creating session (trunk fallback); tool invokes fixed parameters and may itself use an LLM. model (message jobs only) names the configured model each fire's turn runs on instead of the principal's pinned one; the runtime refuses a model it cannot resolve. when (message jobs on a recurring schedule) is always (default), attention, or quiet: an attention job runs a due fire's turn only when something waits on the principal (channel posts its digest would show, ready or in-progress plan steps, another job failed since its last turn) or its last turn is an hour old; other fires are quiet ticks that call no model and leave last_status quiet (ADR-083). A quiet job (interval or cron schedule, not idle_ms) holds a due fire until nobody has talked to the principal for 4 hours, at most 12 hours past due; a held fire moves next_run_at and leaves last_status quiet (ADR-080 D9). params defaults to {}; wake_on_completion defaults false and timeout_secs is an optional per-run limit (omitted means no limit). delay is a positive relative duration (90s, 5m, 1h, 1d, or bare milliseconds) and cannot be combined with another schedule. Explicit fields resolve by precedence at > interval_ms > cron > idle_ms. timezone applies to cron and defaults to the machine's IANA zone (recorded on the job; UTC if it cannot be determined). idle_ms rounds down to whole minutes, with a one-minute minimum; the job fires once per quiet stretch — when nobody has talked to the principal for that long (cron turns, completion wakes, and other principals' posts are not activity) — and again only after new activity. Activity persists across daemon restarts. one_shot=true deletes after the first fire; at/delay jobs are always one-shot. Same-job runs do not overlap, and overdue interval slots are skipped. message jobs on interval_ms require at least 60000 ms.
+Requires exactly one nonempty message or tool, plus a schedule. message starts an agent turn in the creating session (trunk fallback); tool invokes fixed parameters and may itself use an LLM. model (message jobs only) names the configured model each fire's turn runs on instead of the principal's pinned one; the runtime refuses a model it cannot resolve. when (message jobs on a recurring schedule) is always (default), attention, or quiet: an attention job runs a due fire's turn only when something waits on the principal (channel posts its digest would show, ready or in-progress plan steps, another job failed since its last turn) or its last turn is an hour old; other fires are quiet ticks that call no model and leave last_status quiet (ADR-083). A quiet job (interval or cron schedule, not idle_ms) holds a due fire until nobody has talked to the principal for 4 hours, at most 12 hours past due; a held fire moves next_run_at and leaves last_status quiet (ADR-080 D9). params defaults to {} and is checked as the tool will read it: a tool that does not exist, a field the tool does not have and one this call needs (its action's, or ChannelSend's `brief` for another conversation) are refused here with the reason. A tool of an MCP server that is down is accepted unchecked, and the result has a `note` that says so. params, wake_on_completion and timeout_secs belong to tool jobs and are refused with message, except an empty params and a false wake_on_completion, which change nothing. A field that a job stored by an earlier version names and its built-in tool does not have is left out at each fire, with a warning in the log. wake_on_completion defaults false and timeout_secs is an optional per-run limit (omitted means no limit). Exactly one of delay, at, interval_ms, cron and idle_ms is given. delay is a length from now with its unit (90s, 5m, 1h, 1d), stored in the machine's zone. at is a time with its own offset or a length from now, neither of which takes a timezone (nor do delay, interval_ms and idle_ms), or a time without an offset, read in timezone and stored with its offset; a local time that clocks skip or that happens twice is refused. cron is 5 fields, minute hour day month weekday; weekdays are 0-7, 0 and 7 both Sunday, or names (a 6- or 7-field expression keeps the cron crate's own numbering, 1 Sunday to 7 Saturday). timezone applies to cron and at and defaults to the machine's IANA zone (recorded on a cron job; UTC if it cannot be determined). idle_ms rounds down to whole minutes, with a one-minute minimum; the job fires once per quiet stretch — when nobody has talked to the principal for that long (cron turns, completion wakes, and other principals' posts are not activity) — and again only after new activity. Activity persists across daemon restarts. one_shot=true deletes after the first fire; at/delay jobs are always one-shot. Same-job runs do not overlap, and overdue interval slots are skipped. message jobs on interval_ms require at least 60000 ms. Returns the job's `id`, its schedule and `next_run_at` in the job's zone (`null` when nothing is due, as for an idle job).
 
 #### list
 
-List the calling principal’s scheduled jobs. Each entry reports its schedule in create's fields (`at`, `interval_ms`, `cron` + `timezone`, or `idle_ms`) and its `message` (with `model` and `when` when set) or `tool` + `params`.
+List the calling principal’s scheduled jobs. Each entry reports its schedule in create's fields (`at`, `interval_ms`, `cron` + `timezone`, or `idle_ms`) and its `message` (with `model` and `when` when set) or `tool` + `params`, its `status` (active, disabled, or disabled after failed runs), `next_run_at`, `run_count`, and `last_run_at`, `last_status` and `consecutive_failures` when there are any.
 
 [Implementation](../../peko-rs/cron/src/tools/list.rs)
 
@@ -1135,7 +1185,7 @@ Delete a scheduled job.
 | `id` | string | no | — |
 | `label` | string | no | — |
 
-Supply exactly one of id or label.
+Supply exactly one of id or label. The runtime's own jobs (`genesis`, `keepalive`, `memory`) are deleted only in a run started by the owner's own message.
 
 #### update
 
@@ -1157,7 +1207,7 @@ Pause/resume a job, change completion wake behavior, change a message job's mode
 | `timezone` | string | no | — |
 | `idle_ms` | integer | no | — |
 
-Requires id or label and at least one of enabled/wake_on_completion/model/when/message/interval_ms/cron/timezone/idle_ms. model, when and message apply to message jobs; an empty model returns the job to the pinned model, when attention needs a recurring schedule, and when quiet an interval or cron schedule. The `memory` job's marker message cannot be replaced (ADR-080 D5); replacing the message of a job whose `when` came from the runtime's tick text pins that `when`. At most one of interval_ms, cron and idle_ms replaces the schedule, validated as in create (message jobs on interval_ms need at least 60000 ms); the next fire is computed from the new schedule from now. A new cron keeps the job's timezone unless timezone is given; timezone alone moves a cron job to that zone. The job keeps its id, creator, counters and history, so the runtime's seeded `keepalive` and `memory` jobs keep the behavior tied to their ids. A nonempty id takes precedence if both selectors are supplied. Re-enabling resets consecutive failures; completion subscription applies to tool jobs and uses the creating session (trunk fallback).
+Supply exactly one of id or label (label names the job; it does not rename it), and at least one of enabled/wake_on_completion/model/when/message/interval_ms/cron/timezone/idle_ms. model, when and message apply to message jobs; an empty model returns the job to the pinned model, when attention needs a recurring schedule, and when quiet an interval or cron schedule. The `memory` job's marker message cannot be replaced (ADR-080 D5); replacing the message of a job whose `when` came from the runtime's tick text pins that `when`. At most one of interval_ms, cron and idle_ms replaces the schedule, validated as in create (message jobs on interval_ms need at least 60000 ms); the next fire is computed from the new schedule from now. A new cron keeps the job's timezone unless timezone is given; timezone alone moves a cron job to that zone. The job keeps its id, creator, counters and history, so the runtime's seeded `keepalive` and `memory` jobs keep the behavior tied to their ids. A job is disabled after 3 failed runs in a row; re-enabling resets the count. Pausing one of the runtime's own jobs takes a run started by the owner's own message; completion subscription applies to tool jobs and uses the creating session (trunk fallback).
 
 #### trigger
 
@@ -1184,7 +1234,7 @@ Fetch a job’s recent run history.
 | `label` | string | no | — |
 | `limit` | integer | no | — |
 
-Supply exactly one of id or label. limit defaults to 10, caps at 50, and returns newest runs first. Fired one-shot jobs delete themselves but keep their runs: read them by the job_id returned at creation (labels resolve live jobs only).
+Supply exactly one of id or label. limit defaults to 10, caps at 50, and returns newest runs first. Fired one-shot jobs delete themselves but keep their runs: read them by the id returned at creation (labels resolve live jobs only).
 
 ## MCP integrations
 
@@ -1200,8 +1250,8 @@ call's definition changes. Started calls retain their original connection.
 
 | action | Additional fields | Behavior |
 |---|---|---|
-| `status` | none | Own servers, source paths, connection/catalog state, tool counts, sanitized errors; does not connect |
-| `refresh` | optional `server` | Scan files and fetch live catalogs for one or all configured servers |
+| `status` | optional `server` | Own servers, source paths, connection/catalog state, tool counts, sanitized errors; does not connect |
+| `refresh` | optional `server` | Scan files and fetch live catalogs for one or all configured servers. For all of them every server is tried, and the status returned carries each one's `error`; for one, a failure is the call's error |
 | `reconnect` | required `server` | Replace the connection, reset retry backoff, and discover again |
 | `authenticate` | required `server` | Return a browser authorization URL for OAuth; owner-bound callback completes without starting a run |
 | `resources` | required `server` | List all resource pages |
@@ -1210,7 +1260,12 @@ call's definition changes. Started calls retain their original connection.
 | `prompts` | required `server` | List all prompt pages |
 | `get_prompt` | required `server`, `name`; optional string-map `arguments` | Retrieve prompt messages as tool data |
 
-`MCP` is not parallelizable. Fields irrelevant to an action fail validation.
+A call that names a `server` also meets that server's `mcp:<server>` row in
+`ACCESS.toml`: `deny` refuses it, `ask` puts it to the owner. With no such row,
+having `MCP` is enough. `status` and `refresh` without a `server` cover every
+server, whatever its row says.
+
+An error of a call that named a server starts with `MCP server '<id>': `. `MCP` is not parallelizable. Fields irrelevant to an action fail validation.
 Stdio and Streamable HTTP use the MCP SDK; SSE remains a compatibility transport.
 Sampling is opt-in and uses the principal's actual model/meter. See
 ADR-075 and the
@@ -1227,13 +1282,14 @@ run acted for, the session, and how the call ended.
 
 | action | Fields | Returns |
 |---|---|---|
-| `search` | optional `tool`, `tool_action`, `session` (slug path or own session id) + `subtree` (default false), `actor`, `outcome`, `since` / `until` (RFC 3339 or an age like `30m`, `6h`, `2d`; default since 7d), `limit` (default 50, 1–200), `cursor` | `{ calls, next_cursor }`: compact rows newest first — `call_id`, `ts`, `tool`, `action`, `session` path, `actor`, `trust`, `outcome`, `duration_ms`, `exit_code`, `parent` |
+| `search` | optional `tool`, `tool_action`, `session` (slug path or own session id) + `subtree` (default false), `actor`, `outcome`, `since` / `until` (RFC 3339 with or without seconds, a date, a date and time in this computer's zone, or a length back from now like `90m`, `6h`, `2d`, `1w`; a date is its start for `since`, its end for `until`; default since 7d), `limit` (default 50, 1–200), `cursor` | `{ calls, next_cursor, since, until? }` (the times as read, UTC): compact rows newest first — `call_id`, `ts`, `tool`, `action`, `session` path, `actor`, `trust`, `outcome`, `duration_ms`, `exit_code`, `parent` |
 | `get` | required `call_id` | The call's `start` and `ends` records (redacted params, result excerpt), its session path, its `parent` row, and its `children` rows |
-| `turns` | optional `session` + `subtree`, `since` / `until` (default since 1d), `limit` (default 50, 1–200; the newest turns are kept) | `{ turns, omitted_older }`: one row per run, oldest first — `run_id`, `session` path, `actor`, `trust`, `started`, `ended`, `calls`, `tools` (name → count), `failed`, and the files it `wrote` / `read` and the channels it read (`channels_read`) and posted to (`channels_posted`) (ADR-085). Turns without tool calls are not listed |
+| `turns` | optional `session` + `subtree`, `since` / `until` (default since 1d), `limit` (default 50, 1–200; the newest turns are kept) | `{ turns, omitted_older, since, until? }`: one row per run, oldest first — `run_id`, `session` path, `actor`, `trust`, `started`, `ended`, `calls`, `tools` (name → count), `failed`, and the files it `wrote` / `read` and the channels it read (`channels_read`) and posted to (`channels_posted`) (ADR-085). Turns without tool calls are not listed |
 
 Outcomes: `ok`, `error` (including a tool-reported failure such as a non-zero
 Bash exit), `cancelled`, `floor_denied`, `policy_denied`, `awaiting_owner`,
-`proposed`, `detached` (still running in the background; a late end follows),
+`proposed`, `detached` (moved to the background, by the 10-minute limit or by a
+message that arrived; a late end follows),
 and `in_flight` (no end yet). `tool_action` filters on the logged call's
 declared action. Session paths resolve when read, so a moved session shows its
 current path. Owner runs see the whole ledger; any other run sees only calls
@@ -1256,7 +1312,7 @@ The files recent turns changed, and undoing one (ADR-117).
 | `all` | boolean | no | list: every conversation, not only this one |
 | `limit` | integer | no | list: 1–50, default 5 |
 
-The dispatcher records what each run changes, in the principal's local tier (`<local>/changes/`): `Write` and `Edit` name the exact file they write (a `FileChangeSink` on the call's context); a `Bash` call's changes inside the peko's workspace are the difference of two scans around it (`.git`, `node_modules`, `target`, `.triage`, `.venv` skipped). Shell changes outside the workspace are not recorded; the turn is marked `shell`. A foreground `Agent` call folds the worker's run into the turn. `list` returns `{success, turns: [{turn, current, updated_at, files: [{path, change}], shell, undone_at?, …}]}`, newest first, in the caller's conversation unless `all`. `undo` puts each file back to what it was before the turn (and the runs it delegated), only where the file is still as the turn left it, and returns `{success, restored: [path], skipped: [{path, why}]}`; a turn is undone once. Files over 5 MB are named but not kept. Turns are kept 7 days. Calls run alone (not parallel).
+The dispatcher records what each run changes, in the principal's local tier (`<local>/changes/`): `Write` and `Edit` name the exact file they write (a `FileChangeSink` on the call's context); a `Bash` call's changes inside the peko's workspace are the difference of two scans around it (`.git`, `node_modules`, `target`, `.triage`, `.venv` skipped). Shell changes outside the workspace are not recorded; the turn is marked `shell`. A foreground `Agent` call folds the worker's run into the turn. `list` returns `{success, turns: [{turn, current, updated_at, files: [{path, change}], shell, undone_at?, …}]}`, newest first, in the caller's conversation unless `all`. `undo` puts each file back to what it was before the turn (and the runs it delegated), only where the file is still as the turn left it, and returns `{success, restored: [path], skipped: [{path, why}]}`; a turn is undone once, but one whose undo restored nothing can be undone again. A workspace of more than 20,000 files has no shell changes recorded. Files over 5 MB are named but not kept. Turns are kept 7 days. Calls run alone (not parallel).
 
 ## Testing
 

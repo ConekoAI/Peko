@@ -76,6 +76,7 @@ pub mod stopped_view;
 pub mod stops;
 pub(crate) mod trust;
 pub mod turn_hooks;
+pub(crate) mod typed_secrets;
 pub mod visitors;
 pub mod web_visitors;
 

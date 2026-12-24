@@ -406,7 +406,7 @@ pub(crate) async fn reply_about(
 /// group responder.
 /// The readable text of a card posted without a reply: one line per
 /// question, its choices after it (ADR-114 D2).
-fn questions_text(ask: &peko_protocol::channel::Ask) -> String {
+pub(crate) fn questions_text(ask: &peko_protocol::channel::Ask) -> String {
     ask.questions
         .iter()
         .map(|q| {

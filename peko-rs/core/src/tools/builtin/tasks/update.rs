@@ -5,7 +5,8 @@ use peko_tools_core::{Tool, ToolContext};
 use serde_json::json;
 
 use crate::tools::builtin::tasks::{
-    missing_session_error, parse_status_param, require_session_id, SharedTodoRuntime,
+    common::todo_not_found, missing_session_error, parse_status_param, require_session_id,
+    SharedTodoRuntime,
 };
 
 /// Update a planning todo in the current session.
@@ -28,8 +29,7 @@ impl Tool for TaskUpdateAction {
     }
 
     fn description(&self) -> String {
-        r"Change a todo's `status` or `owner` by `taskId`. Returns the todo; an unknown id is an error."
-            .to_string()
+        r"Change a todo's `status`, `owner` or both. Returns the todo.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -38,16 +38,16 @@ impl Tool for TaskUpdateAction {
             "properties": {
                 "taskId": {
                     "type": "string",
-                    "description": "The todo id returned by Task action create (e.g., 'todo:abc123')."
+                    "description": "The todo's id, from `create` or `list`"
                 },
                 "status": {
                     "type": "string",
                     "enum": ["pending", "in_progress", "completed"],
-                    "description": "Optional new status."
+                    "description": "New status"
                 },
                 "owner": {
                     "type": "string",
-                    "description": "Optional new owner/agent name."
+                    "description": "New owner, by name"
                 }
             },
             "required": ["taskId"],
@@ -93,7 +93,7 @@ impl Tool for TaskUpdateAction {
             .await?
         {
             Some(todo) => Ok(serde_json::to_value(todo)?),
-            None => Err(anyhow::anyhow!("Todo not found: {task_id}")),
+            None => Err(todo_not_found(task_id)),
         }
     }
 }
@@ -181,7 +181,10 @@ mod tests {
             .execute_with_context(json!({"taskId": "todo:nope", "status": "completed"}), &ctx)
             .await
             .unwrap_err();
-        assert_eq!(result.to_string(), "Todo not found: todo:nope");
+        assert_eq!(
+            result.to_string(),
+            "Todo not found: todo:nope. `list` shows this session's todos"
+        );
     }
 
     #[tokio::test]

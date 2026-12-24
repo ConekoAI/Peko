@@ -207,10 +207,11 @@ impl HotKb {
     /// The hot set a run may see under `scope`, the `kb_scope` prompt
     /// section (ADR-113 D6). Empty scope: all of it. Otherwise the first
     /// line is [`KB_SCOPE_RESTRICTED`] and each further line is a
-    /// workspace-relative path the run may read; `MEMORY.md`,
-    /// `CONVENTIONS.md` and `index.md` stay only when such a path names
-    /// or contains them, and a memory is listed only when such a path
-    /// names its file or a directory above it. The role note is the run's
+    /// workspace-relative path the run may read, or with a `!` before it
+    /// may not; `.` is the whole workspace. `MEMORY.md`, `CONVENTIONS.md`,
+    /// `index.md` and each memory stay only when the longest such path that
+    /// names the file or a directory above it is one it may read. The role
+    /// note is the run's
     /// own role's, and always stays.
     #[must_use]
     pub fn restricted_to(mut self, scope: &str) -> Self {
@@ -223,7 +224,12 @@ impl HotKb {
             let relative = format!("{KB_DIR}/{file}");
             paths
                 .iter()
-                .any(|path| relative == *path || relative.starts_with(&format!("{path}/")))
+                .map(|line| line.strip_prefix('!').map_or((*line, true), |p| (p, false)))
+                .filter(|(path, _)| {
+                    *path == "." || relative == *path || relative.starts_with(&format!("{path}/"))
+                })
+                .max_by_key(|(path, _)| if *path == "." { 0 } else { path.len() })
+                .is_some_and(|(_, open)| open)
         };
         if !may_read(PRINCIPAL_MEMORY_FILE) {
             self.memory = None;
@@ -669,6 +675,13 @@ mod tests {
         assert_eq!(whole_kb.memory.as_deref(), Some("m"));
         // A prefix of a name is no match.
         assert_eq!(full().restricted_to("restricted\nkb/MEM").memory, None);
+        // The longest path that names a file decides, in any order.
+        let but_one = full().restricted_to("restricted\n!kb/MEMORY.md\n.");
+        assert_eq!(but_one.memory, None);
+        assert_eq!(but_one.conventions, full().conventions);
+        let only_one = full().restricted_to("restricted\n!kb\nkb/MEMORY.md");
+        assert_eq!(only_one.memory, full().memory);
+        assert_eq!(only_one.conventions, None);
     }
 
     #[test]

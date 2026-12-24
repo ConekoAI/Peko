@@ -62,45 +62,48 @@ impl SubagentExecutorRuntime {
         &self.executor
     }
 
-    /// Resolve an agent prompt from the principal's agents directory.
-    ///
-    /// Two on-disk shapes are supported:
-    /// - directory layout: `<roles_dir>/<name>/ROLE.md`
-    /// - flat layout: `<roles_dir>/<name>.md`
-    ///
-    /// **Phase A.** Caller passes the typed
-    /// `SharedLayout::roles_dir` directly rather than the
-    /// workspace root + a hand-rolled `"agents"` join.
-    ///
-    /// Errors if neither exists.
-    ///
-    /// Sprint 8 Commit 4: returns the resolved `Arc<AgentPrompt>`
-    /// directly — no more `BuiltinAgentConfig` wrapping. The
-    /// frontmatter's `name` and `description`, and the Markdown
-    /// body, are surfaced through the `AgentPrompt` struct; the
-    /// spawn path constructs the child `Agent`'s `AgentConfig`
-    /// from them as needed.
-    fn resolve_principal_agent(name: &str, roles_dir: &Path) -> anyhow::Result<Arc<AgentPrompt>> {
-        let dir_layout = roles_dir.join(name).join("ROLE.md");
-        let flat_layout = roles_dir.join(format!("{name}.md"));
-
-        let agent_md = if dir_layout.exists() {
-            dir_layout
-        } else if flat_layout.exists() {
-            flat_layout
-        } else {
-            anyhow::bail!(
-                "No agent prompt found for principal agent '{name}' at {:?} or {:?}",
-                dir_layout,
-                flat_layout
-            );
+    /// Resolve a role from the workspace: `roles/<name>/ROLE.md` or
+    /// `roles/<name>.md`. `name` is one file name, so no path outside
+    /// `roles/` can be read as a role.
+    fn resolve_role(name: &str, workspace: &Path) -> anyhow::Result<Arc<AgentPrompt>> {
+        let roles_dir = workspace.join("roles");
+        let is_file_name = Path::new(name).file_name() == Some(std::ffi::OsStr::new(name));
+        let file = [format!("{name}/ROLE.md"), format!("{name}.md")]
+            .into_iter()
+            .find(|file| is_file_name && roles_dir.join(file).is_file());
+        let Some(file) = file else {
+            let roles = role_names(&roles_dir);
+            let roles = if roles.is_empty() {
+                "none".to_string()
+            } else {
+                roles.join(", ")
+            };
+            anyhow::bail!("There is no role '{name}'. Roles: {roles}.");
         };
-
-        let prompt = load_agent_prompt(&agent_md)
-            .with_context(|| format!("Failed to load principal agent prompt '{name}'"))?;
-
+        let prompt = load_agent_prompt(&roles_dir.join(&file))
+            .with_context(|| format!("roles/{file} cannot be read"))?;
         Ok(Arc::new(prompt))
     }
+}
+
+/// The names `resolve_role` accepts, sorted.
+fn role_names(roles_dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(roles_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_str()?.to_string();
+            if entry.path().join("ROLE.md").is_file() {
+                Some(name)
+            } else {
+                name.strip_suffix(".md").map(str::to_string)
+            }
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 #[async_trait]
@@ -117,31 +120,9 @@ impl SubagentRuntime for SubagentExecutorRuntime {
         // id for the agent-side `model_aliases` resolution.
         _model_override: Option<&str>,
     ) -> anyhow::Result<Arc<AgentPrompt>> {
-        // Sprint 8 Commit 2: the workspace is the single source of
-        // truth. The global TOML fallback (`{PEKO_HOME}/agents/<n>/config.toml`)
-        // was dead — every reachable spawn was workspace-scoped. Refuse
-        // when no workspace is bound rather than silently producing an
-        // empty agent.
-        //
-        // Sprint 8 Commit 4: returns `Arc<AgentPrompt>` directly —
-        // the workspace Markdown IS the agent template (no
-        // `BuiltinAgentConfig` projection). The downstream
-        // `execute_and_wait` adapter reads `request.subagent_config`
-        // for observability + naming.
-        let workspace = workspace.ok_or_else(|| {
-            anyhow::anyhow!(
-                "Agent '{name}' cannot be resolved without a workspace — \
-                 the legacy global TOML fallback was retired in Sprint 8."
-            )
-        })?;
-
-        let roles_dir = workspace.join("roles");
-        Self::resolve_principal_agent(name, &roles_dir).with_context(|| {
-            format!(
-                "Agent '{name}' not found under {roles_dir:?} \
-                 (looked for <roles>/<name>/ROLE.md and <roles>/<name>.md)"
-            )
-        })
+        let workspace = workspace
+            .ok_or_else(|| anyhow::anyhow!("This run has no workspace, so it has no roles."))?;
+        Self::resolve_role(name, workspace)
     }
 
     async fn audit_spawn(&self, event: SpawnAuditEvent) {
@@ -174,26 +155,19 @@ impl SubagentRuntime for SubagentExecutorRuntime {
         }
     }
 
-    fn spawn_cost_estimate_usd(&self) -> Option<f64> {
-        // B8b.2: the estimator shares a formula with the
-        // pre-flight gate via `estimate_spawn_cost_usd` in
-        // `agents::subagent_executor`. Returns `None` when the
-        // principal has no `cost_per_call_max` configured or
-        // the provider carries no pricing hint. The surface
-        // estimate (regardless of whether the ceiling would
-        // have rejected the spawn) is what the audit row
-        // records — `ceiling` is consulted only to gate
-        // whether we populate the field at all.
-        let _ceiling = self
-            .executor
+    async fn spawn_cost_estimate_usd(&self, model: Option<&str>) -> Option<f64> {
+        // The number the pre-flight gate compares. `None` without a
+        // `cost_per_call_max`: the audit row says what the gate saw.
+        self.executor
             .quota_meter()
             .as_ref()
             .and_then(|m| m.config().cost_per_call_max)?;
-        let provider = self.executor.provider_for_cost_estimate()?;
-        let pricing = provider.spec().and_then(|s| s.pricing)?;
-        Some(crate::agents::subagent_executor::estimate_spawn_cost_usd(
-            &pricing,
-        ))
+        let (estimate, _) = self.executor.projected_call_cost(model).await?;
+        Some(estimate)
+    }
+
+    async fn session_path(&self, session_id: &str) -> Option<String> {
+        self.executor.session_path(session_id).await
     }
 
     async fn execute_and_wait(&self, request: SpawnRequest) -> anyhow::Result<SubagentRunView> {
@@ -257,12 +231,10 @@ impl SubagentRuntime for SubagentExecutorRuntime {
         &self,
         target: &str,
         prompt: &str,
-        agent: &str,
         caller_session_key: &str,
         acting_for: Option<peko_tools_core::ActingFor>,
         parent_cancel: Option<tokio_util::sync::CancellationToken>,
     ) -> anyhow::Result<SubagentRunView> {
-        let _ = agent; // validated tool-side; the run continues the session's own agent
         let root_config = crate::agents::subagent_executor::ExecutionConfig {
             force_compact: true,
             // Agent tool runs have no time limit.
@@ -291,16 +263,16 @@ impl SubagentRuntime for SubagentExecutorRuntime {
         source: Option<&str>,
         target: &str,
         prompt: &str,
-        agent: &str,
         overwrite: bool,
         page_limit: Option<u32>,
+        model: Option<String>,
         caller_session_key: &str,
         acting_for: Option<peko_tools_core::ActingFor>,
         parent_cancel: Option<tokio_util::sync::CancellationToken>,
     ) -> anyhow::Result<SubagentRunView> {
-        let _ = agent; // validated tool-side; the run uses the resolved role prompt
         let root_config = crate::agents::subagent_executor::ExecutionConfig {
             page_limit,
+            model_override: model,
             // Agent tool runs have no time limit.
             timeout_seconds: 0,
             acting_for,
@@ -394,6 +366,7 @@ fn build_root_execution_config(
         // the compact action's own adapter path below.
         force_compact: false,
         media: Vec::new(),
+        final_text_unposted: false,
         // Agent-tool spawns are delegated tasks, not peer
         // conversations — keep the subagent task framing.
         conversation: false,
@@ -535,5 +508,37 @@ mod tests {
         let request = spawn_request_with_body("   \n  ");
         let root = build_root_execution_config(&request);
         assert!(root.role_prompt.is_none());
+    }
+
+    /// An unknown role is refused with the roles there are, and a name
+    /// that is not one file name reads nothing outside `roles/`.
+    #[test]
+    fn an_unknown_role_is_refused_with_the_roles_there_are() {
+        let workspace = tempfile::tempdir().unwrap();
+        let roles = workspace.path().join("roles");
+        std::fs::create_dir_all(roles.join("reviewer")).unwrap();
+        std::fs::create_dir_all(roles.join("assets")).unwrap();
+        std::fs::create_dir_all(workspace.path().join("kb")).unwrap();
+        std::fs::write(roles.join("worker.md"), "You work.").unwrap();
+        std::fs::write(roles.join("reviewer/ROLE.md"), "You review.").unwrap();
+        std::fs::write(workspace.path().join("kb/MEMORY.md"), "private").unwrap();
+        let resolve = |name: &str| SubagentExecutorRuntime::resolve_role(name, workspace.path());
+
+        for name in ["worker", "reviewer"] {
+            assert!(resolve(name).unwrap().body.starts_with("You "), "{name}");
+        }
+        for name in ["reviewr", "../kb/MEMORY", "..", "worker/"] {
+            assert_eq!(
+                resolve(name).unwrap_err().to_string(),
+                format!("There is no role '{name}'. Roles: reviewer, worker.")
+            );
+        }
+
+        std::fs::write(roles.join("broken.md"), [0xff, 0xfe, 0xff]).unwrap();
+        let error = format!("{:#}", resolve("broken").unwrap_err());
+        assert!(
+            error.starts_with("roles/broken.md cannot be read: "),
+            "{error}"
+        );
     }
 }

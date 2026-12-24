@@ -343,7 +343,9 @@ mod tests {
     async fn write_meanwhile(t: &Talking, text: &str) {
         let taken = done(t.write(text)).await;
         assert!(
-            taken.as_ref().is_ok_and(|r| r.starts_with("Queued")),
+            taken
+                .as_ref()
+                .is_ok_and(|r| r == crate::principal::manager::QUEUED_NOTICE),
             "{taken:?}"
         );
     }
@@ -501,6 +503,8 @@ mod tests {
     /// meanwhile is queued for that turn, and answered after it when the
     /// turn did not take it in.
     #[tokio::test(flavor = "multi_thread")]
+    // Both the process's wake hook and `PEKO_HOME` (`Talking`) are set here.
+    #[serial_test::serial]
     #[serial_test::serial(wake_hook)]
     async fn a_message_sent_during_an_agent_run_in_the_conversation_is_answered() {
         use peko_tools_core::Tool as _;
@@ -657,6 +661,8 @@ mod tests {
     /// A peko goes on with a finished background task, someone writes, and
     /// that turn fails: the message is answered all the same.
     #[tokio::test(flavor = "multi_thread")]
+    // Both the process's wake hook and `PEKO_HOME` (`Talking`) are set here.
+    #[serial_test::serial]
     #[serial_test::serial(wake_hook)]
     async fn a_message_sent_during_a_wake_turn_that_fails_is_answered() {
         use crate::async_exec::executor::wake;

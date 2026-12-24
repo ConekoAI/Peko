@@ -250,6 +250,15 @@ impl WatchFilter {
     }
 }
 
+fn check_reply_to(params: &serde_json::Value) -> anyhow::Result<()> {
+    let reply_to = params["reply_to"].as_str().unwrap_or_default();
+    anyhow::ensure!(
+        reply_to.is_empty() || params["watch"] == true,
+        "ChannelRead: 'reply_to' needs 'watch': true"
+    );
+    Ok(())
+}
+
 #[async_trait]
 impl Tool for ChannelReadTool {
     fn name(&self) -> &'static str {
@@ -257,12 +266,12 @@ impl Tool for ChannelReadTool {
     }
 
     fn description(&self) -> String {
-        r#"Read a channel you are a member of, search it, or wait for its next post. `channel` is a channel id (`chan_…`, `dm_…`) or `group:<slug>`. A turn acting for your owner also reads any conversation your owner is a member of on this computer, whether or not you are in it (not `watch`).
-- Read (default): the newest `limit` events (default 50, at most 1000); `before` pages to older ones, `since` catches up on newer ones (and overrides `before`). A post with `notice` was written by the runtime in its author's place.
-- Search: `query` (case-insensitive text) and/or `author` scan back from `before` or the tip and return only matching posts, at most 200 per call.
-- Watch: `watch: true` waits until someone else posts after `since` (default: now) and returns those posts; `query`, `author` and `reply_to` narrow which posts count. This is how you wait for an answer on a DM, since posting there never wakes another principal; in a group, another peko's mention of you or reply to your post reaches you by itself, so don't watch for it there. It has no time limit: a long wait moves to the background and its result arrives with the post. Your own posts never end a watch, nor do reactions or posts that start turns by themselves (a person's post in a DM, an @mention of you, a reply to your post in a group), which reach you as turns.
+        r#"Read a conversation, search it, or wait for its next post. A turn acting for your owner reads any conversation you or your owner are a member of on this computer (`watch` only where you are one); any other turn reads only the conversation it is in.
+- Read (default): the newest `limit` events; `before` pages to older ones, `since` catches up on newer ones (and overrides `before`).
+- Search: `query` and/or `author` scan back from `before` or the tip, down to `since`, and return only matching posts.
+- Watch: `watch: true` waits until someone else posts after `since` (default: now) and returns those posts; `query`, `author` and `reply_to` narrow which posts count. This is how you wait for another peko's answer on a DM. It has no time limit: a long wait moves to the background and its result arrives with the post. Your own posts never end a watch, nor do reactions or posts that start turns by themselves (a person's post in a DM; in a group, a mention of you or a reply to your post), which reach you as turns.
 
-Returns `{channel, events, has_more, next_cursor}`, events oldest first, each with an `id` and a `kind` (created, posted, member_joined, member_left). With `has_more`, pass `next_cursor` as `before` (or as `since` after a forward read or a watch). A post may carry `options`, replies its author suggested; picking one means only what it says. A post may carry `ask`, questions its author asks, and a person's post `answers` to the questions of the post `answers.to`; its `text` reads the same answers. A reply's `reply_to` is the `msg_id` of the post it answers. A post's `reactions` lists each emoji on it with who put it there (`by`): a member's quick reaction, never an instruction. For a turn acting for your owner, a post's `annotations` lists the notes kept on it for your owner (`Annotate`): each with its `label`, `text` and author (`by`, `by_name`); they are not posts and the conversation's other members do not have them. Reading the posts listed under "waiting on you" takes them off that list, as does posting on their channel."#
+Returns `{channel, kind, participants, wake, events, has_more, next_cursor}` (`hidden`: posts by people you stopped, left out). Events are oldest first, each with an `id` and a `kind` (created, posted, member_joined, member_left). With `has_more`, pass `next_cursor` as `before` (or as `since` after a forward read or a watch). In a post, `reply_to` is the `msg_id` it answers; `notice` means the runtime wrote it in its author's place; `options` are replies its author suggested, and picking one means only what it says; `ask` holds its author's questions, `answers` a person's answers to those of the post `answers.to` (its `text` reads the same); `reactions` lists each emoji with who put it there, never an instruction; `annotations`, in a turn acting for your owner, are notes kept for your owner only (`Annotate`), not posts. Reading the posts listed under "waiting on you" takes them off that list, as does posting on their channel."#
             .to_string()
     }
 
@@ -272,36 +281,36 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
             "properties": {
                 "channel": {
                     "type": "string",
-                    "description": "Channel id (e.g. 'chan_a1b2c3d4' or a named group 'group:<slug>')"
+                    "description": "The conversation's id: dm_…, chan_… or group:<slug>"
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Max events returned (default 50, cap 1000; search mode caps at 200)",
+                    "description": "Most events returned (default 50, at most 1000; 200 in a search)",
                     "minimum": 1
                 },
                 "query": {
                     "type": "string",
-                    "description": "Search mode: case-insensitive substring match on message text"
+                    "description": "Text to find in messages, in any case"
                 },
                 "author": {
                     "type": "string",
-                    "description": "Search mode: exact author match (e.g. 'user:alice' or a principal id)"
+                    "description": "Only posts by this member: an address as in `participants`, e.g. principal:hub:<id>"
                 },
                 "before": {
                     "type": "string",
-                    "description": "Event id; return/search the page of events older than it"
+                    "description": "Only events older than this one: a post's `id` or `msg_id`"
                 },
                 "since": {
                     "type": "string",
-                    "description": "Event id; return events strictly newer than it (read mode), or watch for posts after it (watch mode)"
+                    "description": "Only events newer than this one: a post's `id` or `msg_id`"
                 },
                 "watch": {
                     "type": "boolean",
-                    "description": "Wait until someone else posts after `since` (default: the newest event now) and return those posts. No time limit."
+                    "description": "Wait for someone else's post"
                 },
                 "reply_to": {
                     "type": "string",
-                    "description": "Watch mode: only replies threaded onto the event with this id"
+                    "description": "Watch: only replies to this message (its `id` or `msg_id`)"
                 },
                 "include_stopped": {
                     "type": "boolean",
@@ -316,6 +325,14 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
         // Reads are pure + idempotent; multiple ChannelRead calls can
         // safely overlap.
         true
+    }
+
+    async fn resolve_call(
+        &self,
+        params: &serde_json::Value,
+        _ctx: &ToolContext,
+    ) -> anyhow::Result<Option<serde_json::Value>> {
+        check_reply_to(params).map(|()| None)
     }
 
     async fn execute(&self, _params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
@@ -333,6 +350,7 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
         ctx: &ToolContext,
     ) -> anyhow::Result<serde_json::Value> {
         // Parse + validate arguments.
+        check_reply_to(&params)?;
         let channel_str = params
             .get("channel")
             .and_then(|v| v.as_str())
@@ -340,8 +358,8 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
 
         let channel_id = ChannelId::parse(channel_str).ok_or_else(|| {
             anyhow::anyhow!(
-                "ChannelRead: '{channel_str}' is not a valid channel id \
-                 (expected 'chan_<8 base36 chars>' or 'group:<slug>')"
+                "ChannelRead: '{channel_str}' is not a conversation id (expected 'dm_…', \
+                 'chan_…' or 'group:<slug>')"
             )
         })?;
         // ADR-095 D7: an id kept from before a DM moved still reaches it.
@@ -377,7 +395,13 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
             .map(|s| s.to_string());
 
         let author = match author {
-            Some(reference) => Some(self.port.resolve_actor(&reference).await?.address),
+            Some(reference) => Some(
+                self.port
+                    .resolve_actor(&reference)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("ChannelRead: author: {e}"))?
+                    .address,
+            ),
             None => None,
         };
 
@@ -390,9 +414,6 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
             .map(|s| s.to_string());
-        if reply_to.is_some() && !watch {
-            anyhow::bail!("ChannelRead: 'reply_to' needs 'watch': true");
-        }
 
         let limit = params
             .get("limit")
@@ -449,6 +470,21 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
             );
         }
 
+        let (mut since, mut before, mut reply_to) = (since, before, reply_to);
+        for (field, value) in [
+            ("ChannelRead: since", &mut since),
+            ("ChannelRead: before", &mut before),
+            ("ChannelRead: reply_to", &mut reply_to),
+        ] {
+            if let Some(reference) = value {
+                *reference =
+                    super::line_of(self.port.as_ref(), &channel_id, field, reference).await?;
+            }
+        }
+
+        // ADR-126 D2, D3: reaction posts are not events here, so they do not
+        // count toward `limit` either; each post carries the reactions on it.
+        //
         // Fetch. Search mode (query/author set) runs the store's
         // bounded backward scan; `since` is a forward catch-up walk;
         // the default path is the tail read — the newest `limit`
@@ -505,7 +541,25 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
                 .search(&channel_id, &q)
                 .await
                 .map_err(|e| anyhow::anyhow!("ChannelRead search: {e}"))?;
-            (page.events, page.has_more, page.resume_before)
+            let line = |id: &str| id.parse::<u64>().unwrap_or_default();
+            let after = since.as_deref().map(line);
+            // The scan goes back; `since` is where it ends.
+            let ended = after.is_some_and(|after| {
+                page.resume_before
+                    .as_deref()
+                    .is_some_and(|resume| line(resume) <= after + 1)
+                    || page.events.iter().any(|(id, _)| line(id) <= after)
+            });
+            let events = page
+                .events
+                .into_iter()
+                .filter(|(id, _)| after.is_none_or(|after| line(id) > after))
+                .collect();
+            (
+                events,
+                page.has_more && !ended,
+                page.resume_before.filter(|_| !ended),
+            )
         } else {
             match &since {
                 Some(s) => {
@@ -519,7 +573,7 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
                         .await
                         .map_err(|e| anyhow::anyhow!("ChannelRead peek: {e}"))?
                         .into_iter()
-                        .filter(|(id, _)| id != s)
+                        .filter(|(id, ev)| id != s && ev.reaction().is_none())
                         .collect();
                     let has_more = items.len() > limit;
                     let page: Vec<_> = items.into_iter().take(limit).collect();
@@ -527,17 +581,27 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
                     (page, has_more, next_cursor)
                 }
                 None => {
-                    let page = self
-                        .port
-                        .peek_tail(&channel_id, limit, before.as_ref())
-                        .await
-                        .map_err(|e| anyhow::anyhow!("ChannelRead peek_tail: {e}"))?;
-                    let next_cursor = if page.has_more {
-                        page.events.first().map(|(id, _)| id.clone())
-                    } else {
-                        None
-                    };
-                    (page.events, page.has_more, next_cursor)
+                    let mut events: Vec<(TaskId, ChannelEvent)> = Vec::new();
+                    let mut before = before;
+                    loop {
+                        let mut page = self
+                            .port
+                            .peek_tail(&channel_id, limit - events.len(), before.as_ref())
+                            .await
+                            .map_err(|e| anyhow::anyhow!("ChannelRead peek_tail: {e}"))?;
+                        before = page
+                            .events
+                            .first()
+                            .filter(|_| page.has_more)
+                            .map(|(id, _)| id.clone());
+                        page.events.retain(|(_, ev)| ev.reaction().is_none());
+                        page.events.append(&mut events);
+                        events = page.events;
+                        // Reactions took places in the page: read further back.
+                        if events.len() >= limit || before.is_none() {
+                            break (events, before.is_some(), before);
+                        }
+                    }
                 }
             }
         };
@@ -553,12 +617,6 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
         let returned: std::collections::HashSet<String> =
             events.iter().map(|(id, _)| id.clone()).collect();
 
-        // ADR-126 D2, D3: reaction posts are not events here; each post
-        // carries the reactions on it instead.
-        let events: Vec<_> = events
-            .into_iter()
-            .filter(|(_, ev)| ev.reaction().is_none())
-            .collect();
         // ADR-133 D10: what someone the peko stopped wrote is left out,
         // with a count; an owner run may ask for it.
         let include_stopped = ctx.acting_for().is_owner()
@@ -593,6 +651,11 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
             .map(|(id, ev)| {
                 let mut v = serde_json::to_value(&ev)?;
                 if let serde_json::Value::Object(map) = &mut v {
+                    // The result names the channel once; the proof of who
+                    // wrote a post is the runtime's to check.
+                    for field in ["channel", "from", "proof"] {
+                        map.remove(field);
+                    }
                     map.insert("id".into(), serde_json::Value::String(id));
                     if let ChannelEvent::Posted {
                         msg_id: Some(msg_id),
@@ -674,17 +737,38 @@ Returns `{channel, events, has_more, next_cursor}`, events oldest first, each wi
             .port
             .binding_for(&channel_id, &peko_subject::PrincipalId(principal_str))
             .await?;
-        Ok(json!({
+        let participants: Vec<_> = self
+            .port
+            .participants(&channel_id)
+            .await?
+            .into_iter()
+            .map(|p| {
+                let mut shown = json!({"address": p.address});
+                for (field, value) in [
+                    ("name", p.name),
+                    ("display_name", p.display_name),
+                    ("handle", p.handle),
+                ] {
+                    if let Some(value) = value {
+                        shown[field] = json!(value);
+                    }
+                }
+                shown
+            })
+            .collect();
+        let mut out = json!({
             "channel": channel_id.as_str(),
             "kind": self.port.conversation_kind(&channel_id).await?,
             "events": events,
-            "participants": self.port.participants(&channel_id).await?,
-            "binding": binding.as_ref().map(|b| &b.session),
+            "participants": participants,
             "wake": binding.map(|b| b.wake),
             "has_more": has_more,
             "next_cursor": next_cursor,
-            "hidden": hidden,
-        }))
+        });
+        if let Some(hidden) = hidden {
+            out["hidden"] = json!(hidden);
+        }
+        Ok(out)
     }
 }
 
@@ -1324,5 +1408,170 @@ mod tests {
             post["reactions"],
             json!([{ "emoji": "🎉", "by": ["user:local:bob"] }])
         );
+    }
+
+    /// `limit` counts messages: reactions among them take no place, in any
+    /// way of reading.
+    #[tokio::test]
+    async fn reactions_do_not_count_toward_the_limit() {
+        let fx = Fixture::new().await;
+        let alice = ActorRef::from(&fx.alice);
+        let bob = ActorRef::User("bob".into());
+        let start = fx.post(&bob, "start").await;
+        let first = fx.post(&alice, "first").await;
+        let page = fx.read(json!({ "since": start })).await;
+        let msg_id = page["events"][0]["msg_id"].as_str().unwrap().to_string();
+        let react = |emoji: &'static str| {
+            fx.store.post(
+                &fx.channel,
+                &alice,
+                PostMsg::reaction(&msg_id, emoji, false),
+            )
+        };
+        for emoji in ["🎉", "👍"] {
+            react(emoji).await.unwrap();
+        }
+        fx.post(&alice, "second").await;
+        let third = fx.post(&alice, "third").await;
+        for emoji in ["👀", "🚀", "❤️"] {
+            react(emoji).await.unwrap();
+        }
+
+        let page = fx.read(json!({ "limit": 3 })).await;
+        assert_eq!(texts(&page), ["first", "second", "third"]);
+        assert_eq!(page["has_more"], true, "`start` is older: {page}");
+        assert_eq!(page["next_cursor"], first.as_str());
+        let older = fx.read(json!({ "limit": 1, "before": first })).await;
+        assert_eq!(texts(&older), ["start"]);
+
+        let me = fx.store.actor_info(&alice).await.address;
+        let page = fx.read(json!({ "limit": 3, "author": me })).await;
+        assert_eq!(texts(&page), ["first", "second", "third"]);
+
+        let page = fx.read(json!({ "limit": 2, "since": start })).await;
+        assert_eq!(texts(&page), ["first", "second"]);
+        assert_eq!(page["has_more"], true);
+        let page = fx
+            .read(json!({ "limit": 1, "since": page["next_cursor"] }))
+            .await;
+        assert_eq!(texts(&page), ["third"]);
+        assert_eq!(page["has_more"], false, "only reactions follow: {page}");
+        assert_eq!(page["next_cursor"], third.as_str());
+    }
+
+    /// `since`, `before` and `reply_to` take a post's `msg_id` as well as
+    /// its line `id`, and refuse one that names no message.
+    #[tokio::test]
+    async fn cursors_take_a_posts_msg_id() {
+        let fx = Fixture::new().await;
+        let alice = ActorRef::from(&fx.alice);
+        fx.post(&alice, "first").await;
+        let second = fx.post(&alice, "second").await;
+        fx.post(&alice, "third").await;
+        let page = fx.read(json!({})).await;
+        let msg_id = page["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == second)
+            .unwrap()["msg_id"]
+            .clone();
+
+        let page = fx.read(json!({ "since": msg_id })).await;
+        assert_eq!(texts(&page), ["third"]);
+        let page = fx.read(json!({ "before": msg_id, "limit": 1 })).await;
+        assert_eq!(texts(&page), ["first"]);
+
+        for params in [
+            json!({ "since": "msg_nope" }),
+            json!({ "before": "msg_nope" }),
+            json!({ "reply_to": "msg_nope", "watch": true }),
+        ] {
+            let field = params.as_object().unwrap().keys().next().unwrap().clone();
+            let mut call = params;
+            call["channel"] = json!(fx.channel.as_str());
+            let err = fx
+                .tool
+                .execute_with_context(call, &fx.ctx(None))
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("msg_nope is not a message in"),
+                "{field}: {err}"
+            );
+        }
+    }
+
+    /// A watch for replies takes the `msg_id` of the message replied to.
+    #[tokio::test]
+    async fn watch_reply_to_takes_a_msg_id() {
+        let fx = Fixture::new().await;
+        let bob = ActorRef::User("bob".into());
+        let question = fx.post(&bob, "what is the status?").await;
+        let page = fx.read(json!({})).await;
+        let msg_id = page["events"].as_array().unwrap().last().unwrap()["msg_id"].clone();
+        fx.post(&bob, "unrelated").await;
+        fx.store
+            .post(
+                &fx.channel,
+                &bob,
+                PostMsg::reply(question.clone(), "all green"),
+            )
+            .await
+            .unwrap();
+        let page = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            fx.read(json!({ "watch": true, "since": question, "reply_to": msg_id })),
+        )
+        .await
+        .expect("the reply ends the watch");
+        assert_eq!(texts(&page), ["all green"]);
+    }
+
+    /// A search stops at `since`: nothing older is returned, and there is
+    /// no older page to ask for.
+    #[tokio::test]
+    async fn a_search_stops_at_since() {
+        let fx = Fixture::new().await;
+        let alice = ActorRef::from(&fx.alice);
+        fx.post(&alice, "release one").await;
+        let mark = fx.post(&alice, "release two").await;
+        fx.post(&alice, "release three").await;
+
+        let page = fx.read(json!({ "query": "release", "since": mark })).await;
+        assert_eq!(texts(&page), ["release three"]);
+        assert_eq!(page["has_more"], false, "{page}");
+        assert!(page["next_cursor"].is_null(), "{page}");
+
+        // Without it, the older ones are there.
+        let page = fx.read(json!({ "query": "release" })).await;
+        assert_eq!(page["events"].as_array().unwrap().len(), 3);
+    }
+
+    /// The result names each thing once and leaves out what only the
+    /// runtime uses.
+    #[tokio::test]
+    async fn a_read_leaves_out_what_only_the_runtime_uses() {
+        let fx = Fixture::new().await;
+        fx.post(&ActorRef::from(&fx.alice), "hello").await;
+        let page = fx.read(json!({})).await;
+        for event in page["events"].as_array().unwrap() {
+            for field in ["channel", "from", "proof"] {
+                assert!(event.get(field).is_none(), "{field}: {event}");
+            }
+        }
+        for field in ["binding", "hidden"] {
+            assert!(page.get(field).is_none(), "{field}: {page}");
+        }
+        for person in page["participants"].as_array().unwrap() {
+            assert!(person["address"].is_string(), "{person}");
+            for field in person.as_object().unwrap().keys() {
+                assert!(
+                    ["address", "name", "display_name", "handle"].contains(&field.as_str()),
+                    "{person}"
+                );
+            }
+        }
     }
 }

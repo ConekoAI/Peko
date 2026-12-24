@@ -5189,7 +5189,21 @@ impl ChannelStore {
         let info = ChannelPort::group_info(self, channel).await?;
         let keys = crate::port::PortKeys(self);
         let auth = crate::board::Authority::new(&keys, info.as_ref().map(|i| i.owner.as_str()));
-        board.check(author, &op, &auth).map_err(refuse)?;
+        if let Err(mut reason) = board.check(author, &op, &auth) {
+            // Say who holds it, not only their address.
+            let holder = op
+                .item()
+                .and_then(|item| board.find(item).ok())
+                .and_then(|item| item.claimant.as_deref());
+            if let Some(holder) = holder.filter(|holder| reason.ends_with(*holder)) {
+                let name = self.display_name(holder).await;
+                if name != holder {
+                    reason.truncate(reason.len() - holder.len());
+                    reason.push_str(&format!("{name} ({holder})"));
+                }
+            }
+            return Err(refuse(reason));
+        }
         let title = match op.item() {
             Some(reference) => {
                 let item = board.find(reference).map_err(refuse)?;
@@ -5561,8 +5575,12 @@ impl ChannelPort for ChannelStore {
         Ok(actors)
     }
     async fn resolve_actor(&self, reference: &str) -> Result<ActorInfo> {
-        ActorRef::parse_scoped(reference)
-            .map_err(|_| ChannelError::Adapter("Use kind:local:<id> or kind:hub:<id>".into()))?;
+        ActorRef::parse_scoped(reference).map_err(|_| {
+            ChannelError::Adapter(format!(
+                "{reference} is not an address; use one such as principal:hub:<id> or \
+                 user:local:<id>"
+            ))
+        })?;
         *self.actors.lock().expect("actor registry mutex") =
             actor_index(load_actors(&self.cfg.runtime_dir.join("actors.json"))?);
         self.actors

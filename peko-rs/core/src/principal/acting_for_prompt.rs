@@ -7,7 +7,7 @@
 use async_trait::async_trait;
 use peko_tools_core::{ActingFor, Origin, Trust};
 
-use crate::security::{access, policy, proposals};
+use crate::security::{access, path_rows, policy, proposals};
 
 /// Above `IDENTITY_HOOK_PRIORITY`: whom the run serves comes first.
 pub const ACTING_FOR_PRIORITY: i32 = 200;
@@ -176,7 +176,7 @@ async fn owner_name_for(
 
 /// Says which hot kb files a visitor's run may see (ADR-113 D6): the
 /// `kb_scope` section, which the renderer reads and never shows. Empty
-/// for runs `ACCESS.toml` does not bind.
+/// for the owner's runs, unless a row of their column keeps a path back.
 #[derive(Debug, Default)]
 pub struct KbScopePromptHandler;
 
@@ -194,25 +194,92 @@ impl crate::tools::prompt_sections::PromptSectionProvider for KbScopePromptHandl
             .acting_for
             .clone()
             .unwrap_or_else(ActingFor::unattributed);
-        if !stamp.is_untrusted() {
-            return None;
+        if input.workspace.as_os_str().is_empty() {
+            return stamp.is_untrusted().then(|| kb_scope(&[]));
         }
+        let ws = crate::security::floor::resolve(&input.workspace);
         let keys = crate::security::actor_keys(input.channel_port.as_deref());
-        let reach = if input.workspace.as_os_str().is_empty() {
-            access::Reach::none()
-        } else {
-            access::reach_by_keys(&input.workspace, &stamp, &*keys)?
+        let linked = linked_kb_files(&ws);
+        let marks = |rows: &[path_rows::PathRow], reads: &dyn Fn(&std::path::Path) -> bool| {
+            let mut marks = path_rows::marks(rows, None, &ws, &ws, reads);
+            // A link is read where it leads, whatever covers its own name.
+            marks.retain(|(path, _)| !linked.iter().any(|(link, _)| link == path));
+            marks.extend(linked.iter().map(|(link, to)| (link.clone(), reads(to))));
+            let inside = |(path, open): (std::path::PathBuf, bool)| {
+                let path = path
+                    .strip_prefix(&ws)
+                    .ok()?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                Some((path, open))
+            };
+            marks.into_iter().filter_map(inside).collect::<Vec<_>>()
         };
-        Some(kb_scope(&reach))
+        if let Some(reach) = access::reach_by_keys(&input.workspace, &stamp, &*keys) {
+            return Some(kb_scope(&marks(&reach.rule.paths, &|path| {
+                reach.path_refusal(&ws, path, false).is_none()
+            })));
+        }
+        let owner = owner_rows(&input.workspace, &stamp, &*keys);
+        let marks = marks(&owner.rows, &|path| {
+            owner.denial(&ws, path, false).is_none()
+        });
+        marks
+            .iter()
+            .any(|(_, open)| !open)
+            .then(|| kb_scope(&marks))
     }
 }
 
-/// The `kb_scope` text for `reach`: the marker line, then every path the
-/// run may read.
-#[must_use]
-pub fn kb_scope(reach: &access::Reach) -> String {
+/// The files a prompt may show from the kb that are links, or are reached
+/// through one, and where each leads.
+fn linked_kb_files(ws: &std::path::Path) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
+    use peko_engine::prompt::memory;
+    let kb = ws.join("kb");
+    let memories = memory::described_files(&kb.join("memory"));
+    ["MEMORY.md", "CONVENTIONS.md", "index.md"]
+        .map(|file| kb.join(file))
+        .into_iter()
+        .chain(
+            memories
+                .iter()
+                .map(|entry| kb.join("memory").join(format!("{}.md", entry.name))),
+        )
+        .map(|file| (crate::security::floor::resolve(&file), file))
+        .filter(|(to, file)| to != file)
+        .map(|(to, file)| (file, to))
+        .collect()
+}
+
+/// The path rows an owner-standing run meets.
+fn owner_rows(
+    workspace: &std::path::Path,
+    stamp: &ActingFor,
+    keys: &dyn peko_subject::ActorKeys,
+) -> access::OwnerRows {
+    let same = |a: &str, b: &str| match (
+        a.parse::<peko_subject::ActorRef>(),
+        b.parse::<peko_subject::ActorRef>(),
+    ) {
+        (Ok(a), Ok(b)) => keys.same_actor(&a, &b),
+        _ => a == b,
+    };
+    access::Access::load(workspace).owner_rows(stamp, &same)
+}
+
+/// The `kb_scope` text: the marker line, then each workspace-relative path
+/// where what the run may read changes, `!` before one it may not.
+fn kb_scope(marks: &[(String, bool)]) -> String {
     let mut lines = vec![peko_engine::prompt::memory::KB_SCOPE_RESTRICTED.to_string()];
-    lines.extend(reach.rule.read.iter().chain(&reach.rule.write).cloned());
+    lines.extend(marks.iter().filter_map(|(path, open)| {
+        match (path.as_str(), open) {
+            ("", true) => Some(".".to_string()),
+            // Closed is what a path is when no line names it.
+            ("", false) => None,
+            (path, true) => Some(path.to_string()),
+            (path, false) => Some(format!("!{path}")),
+        }
+    }));
     lines.join("\n")
 }
 
@@ -382,22 +449,14 @@ fn owner_column_lines(
             .map(|(k, r)| format!("`{k}` {}", r.cell.as_str()))
             .collect()
     };
-    if access
-        .matrix
-        .has_owner_clearance(&stamp.actor, false, &same)
-    {
+    if access.stands_by_clearance(stamp, &same) {
         let mut line = format!(
             "Your owner gave {} their clearance: this turn may do what your owner can, except \
              change who may do what (`Access set`)",
             stamp.name.as_deref().unwrap_or(&stamp.actor)
         );
         // ADR-144 D4: the denies of every layer down to the clearance.
-        let who = crate::security::matrix::Who {
-            actor: &stamp.actor,
-            conversation: None,
-            mine: false,
-            same_actor: &same,
-        };
+        let who = access.matrix.who(&stamp.actor, None, &same);
         let mut denied = Vec::new();
         for (_, column) in access.matrix.chain(&who) {
             denied.extend(denies(column));
@@ -723,6 +782,12 @@ impl crate::tools::prompt_sections::PromptSectionProvider for ConversationNotesP
                 };
                 let file = access::brief_path(&input.workspace, &stamp.actor, channel, &same)?;
                 let own = file.strip_suffix(&format!("/{}", access::BRIEF_FILE))?;
+                let resolve = crate::security::floor::resolve;
+                let ws = resolve(&input.workspace);
+                let kept = owner_rows(&input.workspace, stamp, &*keys);
+                if kept.denial(&ws, &resolve(&ws.join(&file)), false).is_some() {
+                    return None;
+                }
                 briefs_block(&input.workspace, own).map(|block| {
                     format!(
                         "{block}What your turns in other conversations recorded for this \
@@ -1371,7 +1436,7 @@ mod tests {
             .render(&input(ws.path(), stamp(Trust::Untrusted)))
             .await
             .unwrap();
-        assert_eq!(seeded, "restricted\npublic\nkb/CONVENTIONS.md");
+        assert_eq!(seeded, "restricted\nkb/CONVENTIONS.md\npublic");
         std::fs::write(
             ws.path().join(access::ACCESS_FILE),
             "[contact.\"user:hub:alice\"]\nread = [\"kb/MEMORY.md\"]\nwrite = [\"drafts\"]\n",
@@ -1381,7 +1446,7 @@ mod tests {
             .render(&input(ws.path(), stamp(Trust::Untrusted)))
             .await
             .unwrap();
-        assert_eq!(alice, "restricted\nkb/MEMORY.md\ndrafts");
+        assert_eq!(alice, "restricted\ndrafts\nkb/MEMORY.md");
         for trust in [Trust::Owner] {
             assert!(KbScopePromptHandler
                 .render(&input(ws.path(), stamp(trust)))
@@ -1395,6 +1460,34 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(none, "restricted");
+    }
+
+    /// A path the owner's own column keeps back is not in the prompts of
+    /// their runs either (ADR-134 D6).
+    #[tokio::test]
+    async fn an_owners_prompt_leaves_out_what_their_column_keeps_back() {
+        use crate::tools::prompt_sections::PromptSectionProvider as _;
+        use peko_engine::prompt::memory::HotKb;
+        let ws = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(ws.path().join("kb/memory")).unwrap();
+        for name in ["diary", "plans"] {
+            let path = ws.path().join(format!("kb/memory/{name}.md"));
+            std::fs::write(path, "---\ndescription: d\n---\nbody\n").unwrap();
+        }
+        std::fs::write(ws.path().join("kb/MEMORY.md"), "facts").unwrap();
+        std::fs::write(
+            ws.path().join(access::ACCESS_FILE),
+            "version = 2\n[owner.cells]\n\"read:kb/memory/diary.md\" = \"deny\"\n",
+        )
+        .unwrap();
+        let scope = KbScopePromptHandler
+            .render(&input(ws.path(), stamp(Trust::Owner)))
+            .await
+            .unwrap();
+        let hot = HotKb::load(ws.path(), "").restricted_to(&scope);
+        let listed: Vec<&str> = hot.memories.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(listed, ["plans"]);
+        assert_eq!(hot.memory.as_deref(), Some("facts"));
     }
 
     /// ADR-129 D2: a visitor's prompt lists a memory exactly when its
@@ -1436,10 +1529,16 @@ mod tests {
                 all.sort_unstable();
                 all
             }),
+            (
+                "read = [\"kb\"]\ncells = { \"read:kb/memory/shop\" = \"deny\", \
+                 \"read:kb/memory/shop/hours.md\" = \"review\", \
+                 \"read:kb/memory/private.md\" = \"ask\" }",
+                vec!["deep/a/b", "shop/hours", "shopping"],
+            ),
         ] {
             std::fs::write(
                 ws.path().join(access::ACCESS_FILE),
-                format!("[contact.\"user:hub:alice\"]\n{rule}\n"),
+                format!("version = 2\n[contact.\"user:hub:alice\"]\n{rule}\n"),
             )
             .unwrap();
             let scope = KbScopePromptHandler
@@ -1484,5 +1583,55 @@ mod tests {
         let text = render(&stamp, None, &peko_subject::CanonicalKeys, 0);
         assert!(text.contains("another peko in this group"), "{text}");
         assert!(text.contains("`as_owner: true`"), "{text}");
+    }
+
+    /// A hot kb file that is a link is in a prompt when `Read` of it is
+    /// allowed, whichever column is asked.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_linked_kb_file_is_shown_where_it_may_be_read() {
+        use crate::tools::prompt_sections::PromptSectionProvider as _;
+        use peko_engine::prompt::memory::HotKb;
+        let outside = tempfile::tempdir().unwrap();
+        for (trust, column) in [
+            (
+                Trust::Untrusted,
+                "[visitors.cells]\n\"read:kb\" = \"review\"\n",
+            ),
+            (Trust::Owner, "[owner.cells]\n"),
+        ] {
+            for (target, row, shown) in [
+                ("vault/m.md", "\"read:kb/MEMORY.md\" = \"deny\"", false),
+                ("vault/m.md", "\"read:vault\" = \"deny\"", false),
+                ("vault/m.md", "\"read:vault\" = \"review\"", true),
+                // A sharing row does not follow a link; the owner needs none.
+                ("vault/m.md", "", trust == Trust::Owner),
+                ("", "\"read:kb/MEMORY.md\" = \"deny\"", false),
+            ] {
+                let ws = tempfile::tempdir().unwrap();
+                std::fs::create_dir_all(ws.path().join("kb")).unwrap();
+                std::fs::create_dir_all(ws.path().join("vault")).unwrap();
+                let to = if target.is_empty() {
+                    outside.path().join("m.md")
+                } else {
+                    ws.path().join(target)
+                };
+                std::fs::write(&to, "facts").unwrap();
+                std::os::unix::fs::symlink(&to, ws.path().join("kb/MEMORY.md")).unwrap();
+                std::fs::write(ws.path().join("kb/index.md"), "map").unwrap();
+                std::fs::write(
+                    ws.path().join(access::ACCESS_FILE),
+                    format!("version = 2\n{column}{row}\n"),
+                )
+                .unwrap();
+                let scope = KbScopePromptHandler
+                    .render(&input(ws.path(), stamp(trust)))
+                    .await
+                    .unwrap_or_default();
+                let hot = HotKb::load(ws.path(), "").restricted_to(&scope);
+                assert_eq!(hot.memory.is_some(), shown, "{trust:?} {target} {row}");
+                assert!(hot.index.is_some(), "{trust:?} {target} {row}");
+            }
+        }
     }
 }

@@ -5,11 +5,13 @@ use peko_plan::NodeId;
 use peko_tools_core::{Tool, ToolContext};
 use serde_json::json;
 
-use crate::tools::builtin::plan::{parse_status_param, require_principal_id, SharedPlanPort};
+use crate::tools::builtin::plan::{
+    parse_check_at, plan_error, plan_view, require_principal_id, status_of, CheckAtParam,
+    SharedPlanPort, CHECK_AT_TEXT, NODE_ID_TEXT, PLAN_ID_TEXT, REASON_TEXT, STATUS_TEXT,
+};
 
 /// Update a node's status (`pending` / `in_progress` / `completed` /
-/// `blocked` / `failed`). Mirrors `Plan action record_evidence` for the
-/// status field.
+/// `blocked` / `failed`), its check-in, or both.
 pub struct PlanMarkStepAction {
     plan_port: SharedPlanPort,
 }
@@ -28,7 +30,7 @@ impl Tool for PlanMarkStepAction {
     }
 
     fn description(&self) -> String {
-        r"Set a step's status. Takes `planId`, `nodeId`, `status`, `reason?` (for blocked or failed), `checkAt?` ('' clears it; completing a step clears it). Returns the plan."
+        "Set a step's `status`, its `checkAt`, or both. Completing a step clears its check-in."
             .to_string()
     }
 
@@ -36,16 +38,17 @@ impl Tool for PlanMarkStepAction {
         json!({
             "type": "object",
             "properties": {
-                "planId":  { "type": "string", "description": "Plan id." },
-                "nodeId":  { "type": "string", "description": "Node id." },
+                "planId":  { "type": "string", "description": PLAN_ID_TEXT },
+                "nodeId":  { "type": "string", "description": NODE_ID_TEXT },
                 "status":  {
                     "type": "string",
-                    "enum": ["pending","in_progress","completed","blocked","failed"]
+                    "enum": ["pending","in_progress","completed","blocked","failed"],
+                    "description": STATUS_TEXT
                 },
-                "reason":  { "type": "string", "description": "Optional reason for blocked/failed." },
-                "checkAt": { "type": "string", "description": "When to come back to the step: RFC 3339 or a duration (\"90m\"); '' clears it" }
+                "reason":  { "type": "string", "description": REASON_TEXT },
+                "checkAt": { "type": "string", "description": CHECK_AT_TEXT }
             },
-            "required": ["planId","nodeId","status"]
+            "required": ["planId","nodeId"]
         })
     }
 
@@ -69,52 +72,34 @@ impl Tool for PlanMarkStepAction {
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow::anyhow!("Plan action mark_step requires 'nodeId'"))?
             .to_string();
-        let status_str = params
-            .get("status")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| anyhow::anyhow!("Plan action mark_step requires 'status'"))?
-            .to_string();
-        let reason = params
-            .get("reason")
-            .and_then(|v| v.as_str())
-            .map(String::from);
+        let status = status_of(&params)?;
         let node_id = NodeId::parse(&node_id_str).map_err(|e| anyhow::anyhow!("{e}"))?;
-        let check_at = crate::tools::builtin::plan::parse_check_at(params.get("checkAt"))?;
-        let mut status = parse_status_param(&status_str)?;
-        if let Some(reason_text) = reason {
-            use chrono::Utc;
-            status = match status {
-                peko_plan::PlanNodeStatus::Blocked { .. } => peko_plan::PlanNodeStatus::Blocked {
-                    reason: reason_text,
-                    since: Utc::now(),
-                },
-                peko_plan::PlanNodeStatus::Failed { .. } => peko_plan::PlanNodeStatus::Failed {
-                    reason: reason_text,
-                    last_attempt_at: Utc::now(),
-                },
-                other => other,
-            };
+        // A completed step keeps no check-in (the port clears it).
+        let completed = matches!(status, Some(peko_plan::PlanNodeStatus::Completed { .. }));
+        let check_at = match parse_check_at(params.get("checkAt"))? {
+            CheckAtParam::Unchanged => None,
+            CheckAtParam::Clear => Some(None),
+            CheckAtParam::At(at) => Some(Some(at)),
         }
-        let completed = matches!(status, peko_plan::PlanNodeStatus::Completed { .. });
-        let mut record = self
-            .plan_port
-            .mark_node_status(&plan_id, &principal_id, &node_id, status)
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        // A completed step keeps no check-in (the port cleared it).
-        let change = match check_at {
-            crate::tools::builtin::plan::CheckAtParam::Unchanged => None,
-            crate::tools::builtin::plan::CheckAtParam::Clear => Some(None),
-            crate::tools::builtin::plan::CheckAtParam::At(at) => Some(Some(at)),
+        .filter(|_| !completed);
+        let port = &self.plan_port;
+        let mark = |status| port.mark_node_status(&plan_id, &principal_id, &node_id, status);
+        let set = |at| port.set_node_check_at(&plan_id, &principal_id, &node_id, at);
+        let changed = match (status, check_at) {
+            (None, None) => {
+                anyhow::bail!("mark_step: nothing to change; give `status`, `checkAt` or both")
+            }
+            (Some(status), None) => mark(status).await,
+            (None, Some(at)) => set(at).await,
+            (Some(status), Some(at)) => match mark(status).await {
+                Ok(_) => set(at).await,
+                refused => refused,
+            },
         };
-        if let Some(check_at) = change.filter(|_| !completed) {
-            record = self
-                .plan_port
-                .set_node_check_at(&plan_id, &principal_id, &node_id, check_at)
-                .await
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
+        match changed {
+            Ok(record) => plan_view(&record, false),
+            Err(e) => Err(plan_error(&self.plan_port, &plan_id, &principal_id, e).await),
         }
-        Ok(serde_json::to_value(record)?)
     }
 }
 
@@ -151,7 +136,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(updated["nodes"][0]["status"]["kind"], "in_progress");
+        assert_eq!(updated["nodes"][0]["status"], "in_progress");
     }
 
     /// ADR-084: `checkAt` is set at create (relative), rescheduled and
@@ -207,6 +192,36 @@ mod tests {
             .await
             .unwrap();
         assert!(check_at(&cleared).is_none(), "{cleared}");
+        assert_eq!(cleared["nodes"][0]["reason"], "waiting", "{cleared}");
+
+        // A check-in alone leaves the state as it is.
+        let snoozed = tool
+            .execute_with_context(mark(json!({ "checkAt": "2w" })), &ctx_with(p.clone()))
+            .await
+            .unwrap();
+        assert!(check_at(&snoozed).is_some(), "{snoozed}");
+        assert_eq!(snoozed["nodes"][0]["status"], "blocked", "{snoozed}");
+        for (params, expected) in [
+            (json!({}), "nothing to change"),
+            (
+                json!({ "reason": "still waiting" }),
+                "`reason` goes with `status`",
+            ),
+            (
+                json!({ "checkAt": "2d", "reason": "still waiting" }),
+                "`reason` goes with `status`",
+            ),
+            (
+                json!({ "status": "completed", "reason": "sent by mail" }),
+                "`record_evidence`",
+            ),
+        ] {
+            let error = tool
+                .execute_with_context(mark(params), &ctx_with(p.clone()))
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains(expected), "{error}");
+        }
 
         tool.execute_with_context(
             mark(json!({ "status": "pending", "checkAt": "1h" })),
@@ -222,6 +237,11 @@ mod tests {
             .await
             .unwrap();
         assert!(check_at(&done).is_none(), "completing clears it: {done}");
+        let error = tool
+            .execute_with_context(mark(json!({ "checkAt": "1h" })), &ctx_with(p.clone()))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("is completed"), "{error}");
 
         let error = tool
             .execute_with_context(
@@ -258,11 +278,16 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(res.to_string().contains("not found in plan"), "{res}");
+        let node = created["nodes"][0]["nodeId"].as_str().unwrap();
+        assert!(
+            res.to_string().contains("not found in plan")
+                && res.to_string().contains(&format!("{node} (pending)")),
+            "{res}"
+        );
     }
 
     #[tokio::test]
-    async fn mark_step_mirrors_blocked_reason() {
+    async fn mark_step_shows_the_reason() {
         let port = std::sync::Arc::new(TestPlanPort::new());
         let p = peko_subject::PrincipalId::generate();
         let create = PlanCreateAction::new(port.clone());
@@ -288,7 +313,6 @@ mod tests {
             )
             .await
             .unwrap();
-        // `blocked_reason` parallel field mirrors the structured payload.
-        assert_eq!(updated["nodes"][0]["blockedReason"], "waiting on review");
+        assert_eq!(updated["nodes"][0]["reason"], "waiting on review");
     }
 }

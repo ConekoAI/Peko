@@ -53,7 +53,7 @@ impl Tool for PlanTool {
         "Plan"
     }
     fn description(&self) -> String {
-        let mut description = "Durable plans: dependency graphs of steps that last across turns. Closed plans cannot be modified. Set a status as a string (`\"blocked\"` plus `reason`); records report it as an object such as `{\"kind\": \"blocked\", \"reason\": \"...\"}`. A step's `checkAt` (RFC 3339, or a duration from now such as `90m` or `2d`) snoozes it until then; after that its check-in is due and your heartbeat runs for it.".to_string();
+        let mut description = "Durable plans: dependency graphs of steps that last across turns. A step's `checkAt` snoozes it until then; after that its check-in is due and your heartbeat runs for it.".to_string();
         description.push_str(&format!(
             "\n\nAction create:\n{}",
             self.create.description()
@@ -147,8 +147,8 @@ mod tests {
             "reason": "flaky linker"
         }))
         .await;
-        assert_eq!(failed["nodes"][0]["status"]["kind"], "failed");
-        assert_eq!(failed["nodes"][0]["status"]["reason"], "flaky linker");
+        assert_eq!(failed["nodes"][0]["status"], "failed");
+        assert_eq!(failed["nodes"][0]["reason"], "flaky linker");
         let blocked = call(json!({
             "action": "mark_step",
             "planId": plan_id,
@@ -156,7 +156,7 @@ mod tests {
             "status": "blocked"
         }))
         .await;
-        assert_eq!(blocked["nodes"][1]["status"]["reason"], "set by tool");
+        assert!(blocked["nodes"][1].get("reason").is_none(), "{blocked}");
         call(json!({
             "action": "record_evidence",
             "planId": plan_id,

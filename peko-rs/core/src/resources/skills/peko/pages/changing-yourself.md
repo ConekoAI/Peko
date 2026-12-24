@@ -1,5 +1,5 @@
 ---
-description: Which of your files change what (your bio and profile picture included), where a lesson belongs (memory, conventions, a role, a skill, a seed, or Peko itself), and how to make, check and undo a change; for the nightly pass and any turn for your owner
+description: Which of your files change what (your bio and profile picture included), how to write a skill or connect an MCP server, where a lesson belongs (memory, conventions, a role, a skill, a seed, or Peko itself), and how to make, check and undo a change; for the nightly pass and any turn for your owner
 audience: owner
 ---
 
@@ -28,6 +28,37 @@ You are your files. Change a file and the next turn works differently: nothing n
 Your profile shows your bio and profile picture. Asked to change your bio (or description: they are one field), write `description` under `[identity]`: a few lines, at most 300 characters. `avatar` is a picture of yours (`img:…`), set from your owner's app, or one of the bundled presets such as `garden:aloe`.
 
 A skill is `skills/<name>/SKILL.md` with frontmatter `name` and `description` (when to use it), then the steps. It appears in your skill list on the next turn.
+
+A skill's body can hold places that are filled in when `Skill` loads it:
+
+- A dollar sign followed by `ARGUMENTS` becomes all the `args`, joined by spaces; followed by `0`, `1`, … one of them by position; followed by a name in the frontmatter list `arguments: [issue, branch]`, the one at that name's position. Any other name stays as written, and a backslash before the dollar sign keeps it. A body with none of these gets the `args` added at its end.
+- An exclamation mark right before a command in backticks (at the start of a line or after a space), or a fenced block opened with three backticks and an exclamation mark, becomes the command's output. It runs in your workspace with bash and has 5 seconds; a failure adds a `stderr: …` line. Frontmatter `allowed-tools: ["git *", "pwd"]` limits the commands, each pattern matching a whole command; without it any may run.
+
+## Connecting an MCP server
+
+Each server has a folder with a `server.json`. Keys it does not know are refused. A program on this computer, started in its own folder unless `cwd` names another:
+
+```json
+{
+  "schema_version": 1,
+  "transport": { "type": "stdio", "command": "python3", "args": ["server.py"] },
+  "env": { "LOG_LEVEL": { "value": "info" }, "SERVICE_TOKEN": { "credential": "api_token" } }
+}
+```
+
+A server on the web:
+
+```json
+{
+  "schema_version": 1,
+  "transport": { "type": "streamable_http", "url": "https://example.com/mcp" },
+  "auth": { "type": "bearer", "credential": "api_token" }
+}
+```
+
+Leave `auth` out when it needs none. With `"auth": { "type": "oauth" }`, `MCP` `authenticate` returns the sign-in link for your owner.
+
+A `credential` names a stored value; the value itself never goes in the file. Ask for it with `Secret` `request`: `name` is the credential (`api_token`), `server` the server's id. The tools appear on your next step as `mcp__<id>__<tool>`; `MCP` `status` says what went wrong.
 
 ## Where a lesson belongs
 

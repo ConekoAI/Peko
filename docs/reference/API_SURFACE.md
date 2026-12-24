@@ -1302,7 +1302,7 @@ Pages are a pure read model over the stitched event log.
 
 | Component | Module | Purpose |
 |-----------|--------|---------|
-| `peko_session::pages` (`list_pages`, `read_page`, `search_pages`, `is_compaction_boundary`, `READ_PAGE_MAX_TOKENS`) | `peko_session::pages` | Logical compaction-page read model: segmentation at compaction boundaries, Read-style windowed transcript rendering with a hard per-call token cap, substring search across pages |
+| `peko_session::pages` (`list_pages`, `read_page`, `search_pages`, `is_compaction_boundary`, `READ_PAGE_MAX_TOKENS`) | `peko_session::pages` | Logical compaction-page read model: segmentation at compaction boundaries, Read-style windowed transcript rendering with a hard per-call token cap, substring search across pages. Page numbers count from the session's first page, pruned ones included; `SearchHit.line` is `read_page`'s `offset` |
 | `SessionPage` / `SearchHit` (`pages::SearchHit`) | `peko_session::pages` | Page catalog entry + page-tagged search hit DTOs (serializable) |
 | `Session::{list_pages, read_page, search_pages}` | `peko_session::unified` | Thin wrappers: `load_events` + delegate to the pure `pages` functions |
 | `SessionRuntime::{list_pages, read_page, search_pages}` | `tools::builtin::session` | Session tool port: page catalog / windowed page render / page search. Production adapter resolves + ownership-gates (same read gate as `get_history`), then delegates to `peko_session::pages` |
@@ -1315,6 +1315,7 @@ Pages are a pure read model over the stitched event log.
 | `AgenticLoop::with_force_compact` / `Agent::with_force_compact` / `ExecutionConfig.force_compact` | `peko_engine::agentic_loop`, `agents::agent`, `agents::subagent_executor` | Carrier chain for the compact action's force flag (config → run closure → child `Agent` → loop → driver) |
 | `ExecutionConfig.{conversation, conversation_channel}` / `AgentConfig.conversation_channel` / `Agent::with_conversation_channel` / `AgentView::conversation_channel` / `TurnPromptContext.conversation_channel` | `agents::subagent_executor`, `agents::agent_config`, `agents::agent`, `peko_engine::agent_view`, `peko_engine::prompt::context` | Conversation mode for peer-ingress turns: skips the subagent wrapper, loads prior session history, and renders the peer's DM channel into the `{{session_context}}` prompt section |
 | `SubagentExecutor::compact_and_execute` / `SubagentRuntime::compact_and_execute` | `agents::subagent_executor`, `tools::builtin::messaging` | `Agent` `action:"compact"` — starts a continuation run that force-compacts first, then processes the prompt; guard stack is `resume_preflight` with `AttachKind::Compact` (no spawned-only gate) |
+| `SubagentRuntime::{session_path, spawn_cost_estimate_usd}` / `SubagentExecutor::projected_call_cost` | `tools::builtin::messaging`, `agents::subagent_executor` | A session's `sess:/` path for results and receipts; the projected cost of a run's first call on the model it picks, for the `cost_per_call_max` gate and the spawn audit row |
 
 ## The tiered system prompt (ADR-052)
 
@@ -1451,6 +1452,7 @@ idle session when it completes.
 | Component | Module | Purpose |
 |-----------|--------|---------|
 | `AsyncToolConfig.principal_id` / `.deliver_completion` | `async_exec::executor::types` | Required `PrincipalId` owner (defaults to `PrincipalId::system()`, visible to no principal); `AsyncExecutorRuntime` shows a task only to its owner; `deliver_completion: false` suppresses the inbox push until `enable_completion_delivery` flips it (router detach). |
+| `AsyncToolConfig.compartment`; `AsyncRuntime::{lookup, list, cancel, wait_for_completion}(.., caller: &ActingFor)` | `async_exec::executor::types`, `tools::builtin::async_control` | The compartment a task was started in (default `Detached`: owner runs alone); a task `caller.may_reach` refuses reads as missing (ADR-078) |
 | `wake::{install_completion_wake_handler, uninstall_completion_wake_handler, notify_completion_wake, CompletionWakeNotice, CompletionWakeHandler, WAKE_TURN_MARKER}` | `async_exec::executor::wake` | Process-global idle-session wake hook; daemon handler in `daemon::completion_wake` drives the successor turn |
 | `executor::DEFAULT_MAX_CONCURRENT_TASKS_PER_EXECUTOR` | `async_exec::executor` | Default task concurrency bound (8) |
 | `AsyncExecutor::enable_completion_delivery` | `async_exec::executor` | Detach-time delivery flip |

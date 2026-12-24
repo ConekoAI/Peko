@@ -6,10 +6,14 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use peko_fs_persistence::{WorkspaceFileLock, DEFAULT_WORKSPACE_LOCK_TIMEOUT_MS};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
 use tokio::fs;
 
 use peko_tools_core::Tool;
+
+/// Longest text of the file quoted in an error.
+const MAX_QUOTED_BYTES: usize = 2000;
 
 /// `Edit` tool arguments
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -23,16 +27,6 @@ pub struct EditArgs {
     /// Replace all occurrences instead of requiring a unique match
     #[serde(default)]
     pub replace_all: bool,
-}
-
-/// Per-call edit summary returned to the caller. Intentionally
-/// minimal: the model already knows `old_string` / `new_string`, so
-/// echoing them back would just inflate the context window. The
-/// useful new information is `occurrences` (how many matches the
-/// `old_string` resolved to and were replaced).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReplacementResult {
-    pub occurrences: usize,
 }
 
 /// `Edit` tool - Targeted string replacement
@@ -123,33 +117,8 @@ impl EditTool {
             .await
             .with_context(|| format!("Failed to read file: {}", resolved.display()))?;
 
-        // Check for empty old string
-        if old_string.is_empty() {
-            return Err(anyhow::anyhow!("Empty 'old_string' is not allowed"));
-        }
-
-        // Count occurrences before replacement
-        let occurrences = content.matches(old_string).count();
-
-        if occurrences == 0 {
-            return Err(anyhow::anyhow!(
-                "String not found in file: '{}'",
-                truncate_str(old_string, 50)
-            ));
-        }
-
-        if !replace_all && occurrences > 1 {
-            return Err(anyhow::anyhow!(
-                "String found {occurrences} times (must be unique). Use a more specific 'old_string' or set replace_all=true."
-            ));
-        }
-
-        // Apply the replacement
-        let modified_content = if replace_all {
-            content.replace(old_string, new_string)
-        } else {
-            content.replacen(old_string, new_string, 1)
-        };
+        let (modified_content, occurrences) =
+            apply_edit(&content, old_string, new_string, replace_all, &resolved)?;
 
         // Write modified content
         fs::write(&resolved, modified_content)
@@ -158,11 +127,91 @@ impl EditTool {
 
         Ok(serde_json::json!({
             "path": resolved.display().to_string(),
-            "replacements": [ReplacementResult { occurrences }],
-            "total_replacements": occurrences,
-            "success": true,
+            "replacements": occurrences,
         }))
     }
+}
+
+/// The text an `Edit` of `content`, the file at `path`, leaves, and how many
+/// replacements it makes, or why it changes nothing. Checks that judge an
+/// edit before it runs call this too, so they judge what will be written.
+pub(crate) fn apply_edit(
+    content: &str,
+    old_string: &str,
+    new_string: &str,
+    replace_all: bool,
+    path: &Path,
+) -> Result<(String, usize)> {
+    if old_string.is_empty() {
+        return Err(anyhow::anyhow!(
+            "`old_string` is empty; nothing changed. `Write` with `mode: \"append\"` adds to the \
+             end of a file."
+        ));
+    }
+    // Read shows no `\r`, so in a file with Windows line endings text
+    // without one means those endings. In a file that has both kinds, only
+    // text that is not there as given is tried with them.
+    let windows = content.matches("\r\n").count();
+    let throughout = windows > 0 && windows == content.matches('\n').count();
+    let (mut old, mut new) = (Cow::Borrowed(old_string), Cow::Borrowed(new_string));
+    if (throughout && !old_string.contains('\r')) || (windows > 0 && !content.contains(old_string))
+    {
+        old = with_crlf(old_string).into();
+        new = with_crlf(new_string).into();
+    }
+    match content.matches(&*old).count() {
+        0 => Err(not_found(content, old_string, path)),
+        1 => Ok((content.replacen(&*old, &new, 1), 1)),
+        times if replace_all => Ok((content.replace(&*old, &new), times)),
+        times => Err(anyhow::anyhow!(
+            "String found {times} times (must be unique). Use a more specific 'old_string' or set replace_all=true."
+        )),
+    }
+}
+
+fn with_crlf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
+/// Why `old_string` was not found: when one place in the file differs from
+/// it only in whitespace, that place as the file has it.
+fn not_found(content: &str, old_string: &str, path: &Path) -> anyhow::Error {
+    let path = path.display();
+    let words: Vec<String> = old_string.split_whitespace().map(regex::escape).collect();
+    let loose = (!words.is_empty())
+        .then(|| regex::Regex::new(&words.join(r"\s+")).ok())
+        .flatten();
+    let mut places = loose.iter().flat_map(|loose| loose.find_iter(content));
+    let (Some(place), None) = (places.next(), places.next()) else {
+        return anyhow::anyhow!(
+            "`old_string` '{}' is not in {path}; nothing changed. Read shows the file's exact text.",
+            truncate_str(old_string, 50)
+        );
+    };
+    // Whole lines, so a difference in indentation shows.
+    let start = content[..place.start()].rfind('\n').map_or(0, |i| i + 1);
+    let end = content[place.end()..]
+        .find('\n')
+        .map_or(content.len(), |i| place.end() + i);
+    let first = content[..start].matches('\n').count() + 1;
+    let last = first + content[start..end].matches('\n').count();
+    let lines = if first == last {
+        format!("line {first}")
+    } else {
+        format!("lines {first}-{last}")
+    };
+    let text = content[start..end]
+        .trim_end_matches('\r')
+        .replace("\r\n", "\n");
+    let quote = if text.len() <= MAX_QUOTED_BYTES {
+        format!(" The file has:\n{text}")
+    } else {
+        " Read shows the file's exact text.".to_string()
+    };
+    anyhow::anyhow!(
+        "`old_string` differs from {lines} of {path} only in spaces or line breaks; nothing \
+         changed.{quote}"
+    )
 }
 
 fn truncate_str(s: &str, max_len: usize) -> String {
@@ -186,7 +235,7 @@ impl Tool for EditTool {
     }
 
     fn description(&self) -> String {
-        r"Replace text in a file. `old_string` must match exactly, whitespace included, and appear exactly once unless `replace_all: true`; otherwise nothing changes. Read the file first and include enough surrounding text to make `old_string` unique. Use Write for new files."
+        "Replace text in a file. When `old_string` is missing, or there more than once without `replace_all`, nothing changes."
             .to_string()
     }
 
@@ -196,19 +245,19 @@ impl Tool for EditTool {
             "properties": {
                 "file_path": {
                     "type": "string",
-                    "description": "Path to the file to modify"
+                    "description": "Path to the file (relative to the workspace, or absolute)"
                 },
                 "old_string": {
                     "type": "string",
-                    "description": "The exact text to find (must be unique unless replace_all=true)"
+                    "description": "Text to find, exactly as in the file (whitespace included) and without Read's line numbers"
                 },
                 "new_string": {
                     "type": "string",
-                    "description": "The text to replace with"
+                    "description": "Text to put in its place"
                 },
                 "replace_all": {
                     "type": "boolean",
-                    "description": "Replace all occurrences instead of requiring a unique match",
+                    "description": "Replace every occurrence",
                     "default": false
                 }
             },
@@ -288,7 +337,7 @@ mod tests {
             .unwrap_err()
             .to_string();
 
-        assert!(error.contains("String not found"), "{error}");
+        assert!(error.contains("is not in"), "{error}");
         assert!(
             error.contains(&format!("'{}...'", "天".repeat(16))),
             "{error}"
@@ -312,17 +361,9 @@ mod tests {
         });
         let result = tool.execute(params).await.unwrap();
 
-        assert_eq!(result["total_replacements"], 1);
-        assert_eq!(result["success"], true);
-        assert_eq!(result["replacements"][0]["occurrences"], 1);
-
-        // Pin the slim shape: the model already knows old_string /
-        // new_string, so the response must NOT echo them back.
-        let entry = &result["replacements"][0];
-        assert!(entry.get("old").is_none(), "old echo should be removed");
-        assert!(entry.get("new").is_none(), "new echo should be removed");
-        assert!(entry.get("success").is_none(), "success field is unused");
-        assert!(entry.get("error").is_none(), "error field is unused");
+        assert_eq!(result["replacements"], 1);
+        // The model already knows old_string / new_string.
+        assert_eq!(result.as_object().unwrap().len(), 2, "{result}");
 
         let content = fs::read_to_string(temp_dir.path().join("test.txt"))
             .await
@@ -347,8 +388,7 @@ mod tests {
         });
         let result = tool.execute(params).await.unwrap();
 
-        assert_eq!(result["total_replacements"], 3);
-        assert_eq!(result["replacements"][0]["occurrences"], 3);
+        assert_eq!(result["replacements"], 3);
 
         let content = fs::read_to_string(temp_dir.path().join("test.txt"))
             .await
@@ -394,13 +434,91 @@ mod tests {
         let result = tool.execute(params).await;
 
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("String not found"));
+        assert!(result.unwrap_err().to_string().contains("is not in"));
 
         // Verify file was not modified
         let content = fs::read_to_string(temp_dir.path().join("test.txt"))
             .await
             .unwrap();
         assert_eq!(content, "Hello, World!");
+    }
+
+    /// Text that is there but wrapped or indented otherwise is shown as the
+    /// file has it; nothing is guessed when it could be more than one place.
+    #[tokio::test]
+    async fn text_that_differs_only_in_whitespace_is_shown_as_the_file_has_it() {
+        let temp_dir = TempDir::new().unwrap();
+        let tool = EditTool::new().with_workspace(temp_dir.path());
+        let file = temp_dir.path().join("index.md");
+        let error = |old: &'static str| {
+            let tool = &tool;
+            async move {
+                tool.execute(json!({"file_path": "index.md", "old_string": old, "new_string": "x"}))
+                    .await
+                    .unwrap_err()
+                    .to_string()
+            }
+        };
+
+        let body = "# Map\n\n  Areas at creation:\n  journal, people.\nEnd\n";
+        fs::write(&file, body).await.unwrap();
+        let wrapped = error("Areas at creation: journal, people.").await;
+        assert!(wrapped.contains("differs from lines 3-4 of"), "{wrapped}");
+        assert!(
+            wrapped.ends_with("The file has:\n  Areas at creation:\n  journal, people."),
+            "{wrapped}"
+        );
+        assert_eq!(fs::read_to_string(&file).await.unwrap(), body);
+
+        fs::write(&file, "a  b\na\tb\n").await.unwrap();
+        let twice = error("a b").await;
+        assert!(twice.contains("'a b' is not in"), "{twice}");
+
+        fs::write(&file, format!("{}\nend", "a  ".repeat(1000)))
+            .await
+            .unwrap();
+        let long = error("a end").await;
+        assert!(long.contains("differs from lines 1-2 of"), "{long}");
+        assert!(long.len() < 1000, "{long}");
+    }
+
+    /// Text copied from Read, which shows no `\r`, edits a file with
+    /// Windows line endings, and the file keeps them.
+    #[tokio::test]
+    async fn an_edit_across_lines_keeps_windows_line_endings() {
+        let temp_dir = TempDir::new().unwrap();
+        let tool = EditTool::new().with_workspace(temp_dir.path());
+        let file = temp_dir.path().join("win.txt");
+        fs::write(&file, "a\r\nb\r\nc\r\n").await.unwrap();
+        let edit = json!({"file_path": "win.txt", "old_string": "a\nb", "new_string": "x\ny\r\nz"});
+        let result = tool.execute(edit.clone()).await.unwrap();
+        assert_eq!(result["replacements"], 1);
+        assert_eq!(
+            fs::read_to_string(&file).await.unwrap(),
+            "x\r\ny\r\nz\r\nc\r\n"
+        );
+
+        fs::write(&file, "a\r\nb\r\na\r\nb\r\n").await.unwrap();
+        let error = tool.execute(edit).await.unwrap_err().to_string();
+        assert!(error.contains("2 times"), "{error}");
+    }
+
+    /// New lines take the file's endings however `old_string` is written; a
+    /// file with both kinds, and text that has `\r` itself, are taken as
+    /// they are.
+    #[test]
+    fn new_lines_take_the_files_line_endings() {
+        for (content, old, new, expected) in [
+            ("a\r\nb\r\nc\r\n", "b", "b1\nb2", "a\r\nb1\r\nb2\r\nc\r\n"),
+            ("a\r\nb\r\n", "\nb", "\nx\nb", "a\r\nx\r\nb\r\n"),
+            ("a\r\nb\nc\n", "b", "b1\nb2", "a\r\nb1\nb2\nc\n"),
+            ("a\r\nb\nc\n", "a\nb", "x\ny", "x\r\ny\nc\n"),
+            ("a\r\nb\r\n", "a\r\nb", "a\nb", "a\nb\r\n"),
+            ("a\nb\n", "b", "b1\nb2", "a\nb1\nb2\n"),
+        ] {
+            let edited = apply_edit(content, old, new, false, Path::new("f.txt"));
+            assert_eq!(edited.unwrap(), (expected.to_string(), 1), "{content:?}");
+        }
     }
 
     #[tokio::test]
@@ -446,7 +564,7 @@ mod tests {
         });
         let result = tool.execute(params).await.unwrap();
 
-        assert_eq!(result["total_replacements"], 1);
+        assert_eq!(result["replacements"], 1);
 
         let content = fs::read_to_string(temp_dir.path().join("test.txt"))
             .await
@@ -525,10 +643,8 @@ mod tests {
         let result = tool.execute(params).await;
 
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("Empty 'old_string'"));
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("`mode: \"append\"`"), "{error}");
 
         // Verify file was not modified
         let content = fs::read_to_string(temp_dir.path().join("test.txt"))
