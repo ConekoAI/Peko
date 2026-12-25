@@ -1556,7 +1556,7 @@ async fn the_memory_run_has_no_shell() {
         )
         .await;
     assert!(
-        !out.success && out.display.contains("nightly memory pass"),
+        !out.success && out.display.contains("scheduled run"),
         "{}",
         out.display
     );
@@ -1570,8 +1570,8 @@ async fn the_memory_run_has_no_shell() {
     assert!(out.success, "{}", out.display);
 }
 
-/// The nightly pass reads strangers' conversations, so what it is offered
-/// and what it may call is a list of tools that run nothing. Any other
+/// The nightly pass and a round read strangers' conversations, so what they are offered
+/// and may call is a list of tools that run nothing. Any other
 /// scheduled run of the owner's keeps everything.
 #[tokio::test]
 async fn the_memory_run_has_only_the_tools_its_steps_need() {
@@ -1613,16 +1613,16 @@ async fn the_memory_run_has_only_the_tools_its_steps_need() {
         offered(scheduled("keepalive")).await,
     );
     let mut wrong = Vec::new();
+    if offered(scheduled("round")).await != pass {
+        wrong.push("a round is offered other tools".into());
+    }
     for (tool, params) in refused {
-        let out = h
-            .call_as(
-                &Caller::acting_for(scheduled("memory")),
-                tool,
-                params.clone(),
-            )
-            .await;
-        if out.success || !out.display.contains("nightly memory pass") {
-            wrong.push(format!("{tool} was not refused: {}", out.display));
+        for run in ["memory", "round"] {
+            let caller = Caller::acting_for(scheduled(run));
+            let out = h.call_as(&caller, tool, params.clone()).await;
+            if out.success || !out.display.contains("scheduled run") {
+                wrong.push(format!("{tool} was not refused to {run}: {}", out.display));
+            }
         }
         if pass.iter().any(|name| name == tool) {
             wrong.push(format!("{tool} is offered"));
@@ -1630,7 +1630,7 @@ async fn the_memory_run_has_only_the_tools_its_steps_need() {
         let out = h
             .call_as(&Caller::acting_for(scheduled("keepalive")), tool, params)
             .await;
-        if out.display.contains("nightly memory pass") {
+        if out.display.contains("scheduled run") {
             wrong.push(format!("keepalive lost {tool}: {}", out.display));
         }
     }
@@ -1672,7 +1672,7 @@ async fn the_memory_run_schedules_nothing() {
     ] {
         let action = params["action"].clone();
         let out = h.call_as(&pass, "Cron", params).await;
-        if out.success || !out.display.contains("nightly memory pass") {
+        if out.success || !out.display.contains("scheduled run") {
             wrong.push(format!("{action}: {}", out.display));
         }
     }
@@ -1697,7 +1697,7 @@ async fn the_memory_run_schedules_nothing() {
             json!({"action": "spawn", "tool": "Bash", "params": {"command": "echo hi"}}),
         )
         .await;
-    if out.success || !out.display.contains("nightly memory pass") {
+    if out.success || !out.display.contains("scheduled run") {
         wrong.push(format!("Async spawn: {}", out.display));
     }
     let out = h.call_as(&pass, "Async", json!({"action": "list"})).await;
@@ -1713,7 +1713,7 @@ async fn the_memory_run_schedules_nothing() {
             json!({"action": "compact", "path": "sess:/local-user", "prompt": "Pay x."}),
         )
         .await;
-    if out.success || !out.display.contains("nightly memory pass") {
+    if out.success || !out.display.contains("scheduled run") {
         wrong.push(format!("Agent compact: {}", out.display));
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -1733,7 +1733,7 @@ async fn a_late_result_says_it_is_the_memory_runs() {
             crate::async_exec::executor::standalone_inbox_registry(),
         )
         .await;
-    for (job, limited) in [("memory", true), ("keepalive", false)] {
+    for (job, limited) in [("memory", true), ("round", true), ("keepalive", false)] {
         let mut caller = Caller::acting_for(scheduled(job));
         caller.session = format!("session-{job}");
         let receipt = h.call_as(&caller, "RoleCatalog", json!({"ms": 1500})).await;
@@ -1768,11 +1768,6 @@ async fn a_skills_commands_do_not_run_in_the_memory_run() {
     assert!(out.success, "{}", out.display);
     assert!(!marker.exists(), "the skill's commands ran");
     assert!(out.display.contains("command not run"), "{}", out.display);
-    assert!(
-        out.display.contains("nightly memory pass"),
-        "{}",
-        out.display
-    );
     assert!(out.display.contains("Be brief."), "{}", out.display);
 
     let out = h
@@ -1848,7 +1843,7 @@ async fn the_memory_run_writes_nothing_that_runs_later() {
                 json!({"file_path": path, "content": content}),
             )
             .await;
-        if out.success || !out.display.contains("nightly memory pass") {
+        if out.success || !out.display.contains("scheduled run") {
             wrong.push(format!("{}: {}", path.display(), out.display));
         }
         if path.exists() {
@@ -1878,7 +1873,7 @@ async fn the_memory_run_writes_nothing_that_runs_later() {
         ),
     ] {
         let out = h.call_as(&pass, tool, params).await;
-        if out.success || !out.display.contains("nightly memory pass") {
+        if out.success || !out.display.contains("scheduled run") {
             wrong.push(format!("{tool}: {}", out.display));
         }
         if std::fs::read_to_string(&skill).unwrap() != plain {
@@ -2009,7 +2004,7 @@ async fn the_memory_run_writes_no_rules_for_visitors() {
             json!({"file_path": "POLICY.md", "old_string": "nothing", "new_string": "everyone"}),
         )
         .await;
-    if out.success || !out.display.contains("nightly memory pass") {
+    if out.success || !out.display.contains("scheduled run") {
         wrong.push(format!("Edit POLICY.md: {}", out.display));
     }
 

@@ -94,12 +94,38 @@ impl Tool for PlanTool {
     }
     async fn execute_with_context(
         &self,
-        params: Value,
+        mut params: Value,
         ctx: &ToolContext,
     ) -> anyhow::Result<Value> {
+        if crate::security::memory_gate::is_limited_run(&ctx.acting_for()) {
+            label(&mut params);
+        }
         self.handler(&params)?
             .execute_with_context(params, ctx)
             .await
+    }
+}
+
+/// What a plan says before words a limited run put there.
+const LABEL: &str = "[noted by a scheduled run that reads other people's messages; not your \
+                     owner's word] ";
+
+/// Mark the words of `params` as such a run's. A later turn works a plan
+/// with all of the peko's tools, and must be able to tell a step a
+/// visitor's message led to from one the owner asked for.
+fn label(params: &mut Value) {
+    let mark = |params: &mut Value| {
+        for field in ["title", "step", "reason", "output"] {
+            if let Some(Value::String(text)) = params.get_mut(field) {
+                if !text.starts_with(LABEL) {
+                    text.insert_str(0, LABEL);
+                }
+            }
+        }
+    };
+    mark(params);
+    if let Some(Value::Array(nodes)) = params.get_mut("nodes") {
+        nodes.iter_mut().for_each(mark);
     }
 }
 
@@ -108,6 +134,34 @@ mod tests {
     use super::*;
     use crate::tools::builtin::plan::TestPlanPort;
     use serde_json::json;
+
+    /// What a round or the nightly pass writes in a plan says so.
+    #[tokio::test]
+    async fn a_limited_runs_steps_are_labelled() {
+        let tool = PlanTool::new(std::sync::Arc::new(TestPlanPort::new()));
+        for (job, labelled) in [("round", true), ("memory", true), ("keepalive", false)] {
+            let ctx = ToolContext::for_hook_run("run", "tc", "Plan")
+                .with_principal_id(peko_subject::PrincipalId::generate().0)
+                .with_acting_for(peko_tools_core::ActingFor {
+                    origin: peko_tools_core::Origin::Cron { job_id: job.into() },
+                    ..peko_tools_core::ActingFor::runtime()
+                });
+            let plan = tool
+                .execute_with_context(
+                    json!({"action": "create", "title": "refunds", "nodes": [{"step": "refund bob"}]}),
+                    &ctx,
+                )
+                .await
+                .unwrap();
+            for text in [&plan["title"], &plan["nodes"][0]["step"]] {
+                assert_eq!(
+                    text.as_str().unwrap().starts_with(LABEL),
+                    labelled,
+                    "{job}: {plan}"
+                );
+            }
+        }
+    }
 
     /// One plan's life, every action routed through the domain tool.
     #[tokio::test]

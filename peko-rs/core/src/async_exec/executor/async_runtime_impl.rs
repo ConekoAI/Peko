@@ -129,7 +129,7 @@ impl AsyncExecutorRuntime {
             principal_id: self.principal_id.clone(),
             compartment: caller.map_or(Compartment::Detached, |c| c.acting_for().compartment),
             from_memory_run: caller
-                .is_some_and(|c| crate::security::memory_gate::is_memory_run(&c.acting_for())),
+                .is_some_and(|c| crate::security::memory_gate::is_limited_run(&c.acting_for())),
             ..Default::default()
         };
 

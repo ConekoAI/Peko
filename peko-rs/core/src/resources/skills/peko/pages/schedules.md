@@ -31,4 +31,6 @@ A one-shot job deletes itself after firing; one that could not run because your 
 
 ## The runtime's own jobs
 
-`genesis`, `keepalive` and `memory` are yours but the runtime relies on them: what it does for them holds only under those ids. Retune them with `update`; deleting or pausing one is refused except when your owner asks in a message of their own. The `memory` turn itself only reads the schedule (`list`, `history`).
+`genesis`, `keepalive`, `memory` and `round` are yours but the runtime relies on them: what it does for them holds only under those ids. Retune them with `update`; deleting or pausing one is refused except when your owner asks in a message of their own. The `memory` turn itself only reads the schedule (`list`, `history`), and so does a round.
+
+A `round` is your look at everything else: it runs in the session `/round` after something changed (someone wrote, a run failed, a file was edited by hand), once that has settled for 10 minutes or gone on for 30, and at least 30 minutes after the last one. It opens with an `<activity>` list of who wrote, which runs ended, which files changed and what waits on your owner. It has only tools that run nothing; what needs more goes in `Plan`, for the main session. Nothing changed, no round.

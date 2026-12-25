@@ -220,7 +220,7 @@ async fn continue_run(
     // session's natural stamp — as a completion wake does. The nightly
     // pass goes on as the nightly pass, with its limits.
     let origin = if run.memory_run {
-        crate::security::memory_gate::memory_run_origin()
+        crate::security::memory_gate::limited_run_origin(session)
     } else {
         peko_tools_core::Origin::Wake
     };

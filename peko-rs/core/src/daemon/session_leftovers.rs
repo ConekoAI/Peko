@@ -259,7 +259,7 @@ pub(crate) async fn wake_turns(
         // What the nightly pass's agents found in other people's
         // conversations is taken in under the pass's limits.
         let origin = if inbox.memory_run_waiting().await {
-            crate::security::memory_gate::memory_run_origin()
+            crate::security::memory_gate::limited_run_origin(session)
         } else {
             peko_tools_core::Origin::Wake
         };

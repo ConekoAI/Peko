@@ -45,9 +45,14 @@ they keep fitting the model; the full history stays on disk.
 
 ## Working while you are away
 
-Every peko has two scheduled jobs. The **keepalive** checks every ten
+Every peko has three scheduled jobs. The **keepalive** checks every ten
 minutes whether anything waits on the peko: an unanswered message, a plan
-step that has come due, a failed job. If nothing does, it calls no model.
+step that has come due, a failed job. If nothing does, it calls no model,
+apart from one turn a day. The **round** is the peko looking around: after
+something changed (someone wrote, a run failed, a file was edited), it reads a
+list of what did and decides what happens next. It runs at most every half hour,
+in a session of its own, with only tools that run nothing, and not at all while
+nothing changes.
 The **memory** job runs once a day in a quiet stretch, turns the day's
 conversations into journal and memory, and has a second model check each
 claim against its source.

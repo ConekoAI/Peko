@@ -4,8 +4,8 @@
 //! saw parts of what they do: other pekos' posts, group posts, failed jobs.
 //! What a visitor wrote, a worker that failed, a file that was edited, a
 //! request nobody answered were all there to be read, if it thought to go
-//! and look. [`look`] puts them on one list, and the keepalive hands it to
-//! root's turn.
+//! and look. [`look`] puts them on one list, and a round hands it to
+//! root's turn; the keepalive does where rounds are switched off.
 //!
 //! The list states facts: who, how many, how long ago. It never quotes a
 //! message, a task or a board item, since those are other people's words and
@@ -35,6 +35,8 @@ use crate::session::last_runs::{self, RunState};
 const MAX_BYTES: usize = 4 * 1024;
 /// Most lines of one kind.
 const MAX_LINES: usize = 12;
+/// Most files remembered as edited outside any turn.
+const MAX_EDITED: usize = 500;
 /// The longest name or path shown.
 const MAX_NAME: usize = 80;
 /// How far back the first look goes.
@@ -55,6 +57,10 @@ struct Mark {
     /// end to date it by.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     running: BTreeSet<String>,
+    /// The files listed as changed outside any turn. One that is again (a
+    /// log some program keeps writing) is listed but is no news.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    edited: BTreeSet<String>,
 }
 
 fn mark_path(principal: &Principal) -> PathBuf {
@@ -66,6 +72,11 @@ fn mark_path(principal: &Principal) -> PathBuf {
 pub(crate) struct Look {
     /// The section for root's turn; `None` when there is nothing to tell.
     pub(crate) section: Option<String>,
+    /// When each thing worth a round happened: someone wrote, a run failed
+    /// or was cut short, a check-in on a board passed, a file was edited by
+    /// hand. What root's own turns did is not among them, or its rounds
+    /// would call for more rounds.
+    pub(crate) news: Vec<DateTime<Utc>>,
     path: PathBuf,
     mark: Mark,
 }
@@ -155,12 +166,13 @@ fn block(title: &str, lines: Vec<String>) -> Vec<String> {
 }
 
 /// What changed since root last looked. Reads only; [`Look::seen`] moves
-/// the mark. `requests` are the owner's open requests
-/// ([`crate::principal::policy_gate::pending_requests_for_owner`]).
+/// the mark. `reader` is the session the list is for. `requests` are the
+/// owner's open requests ([`crate::principal::policy_gate::pending_requests_for_owner`]).
 pub(crate) async fn look(
     port: Option<&Arc<dyn ChannelPort>>,
     principal: &Principal,
     requests: &[ApprovalRecord],
+    reader: &str,
     now: DateTime<Utc>,
 ) -> Look {
     let path = mark_path(principal);
@@ -191,9 +203,13 @@ pub(crate) async fn look(
         first: before.looked_at.is_none(),
         now,
         was_running: &before.running,
+        was_edited: &before.edited,
+        reader,
+        news: Vec::new(),
         mark: Mark {
             looked_at: Some(now),
             lines: BTreeMap::new(),
+            edited: BTreeSet::new(),
             running: metas
                 .iter()
                 .filter_map(|m| last_runs::of_session(&sessions_dir, &m.session_id.as_str()))
@@ -228,6 +244,7 @@ pub(crate) async fn look(
     lines.extend(block("Files in your workspace", files));
     Look {
         section: section(lines, since, now),
+        news: scene.news,
         path,
         mark: scene.mark,
     }
@@ -279,6 +296,10 @@ struct Scene<'a> {
     first: bool,
     now: DateTime<Utc>,
     was_running: &'a BTreeSet<String>,
+    was_edited: &'a BTreeSet<String>,
+    /// The session the list is for.
+    reader: &'a str,
+    news: Vec<DateTime<Utc>>,
     mark: Mark,
 }
 
@@ -353,7 +374,7 @@ impl Scene<'_> {
 
     /// The posts among `events` by others: how many, by how many of them,
     /// when the last was written, and whether it is the last word.
-    fn posts(&self, port: &Arc<dyn ChannelPort>, events: &[ChannelEvent]) -> Posts {
+    fn posts(&mut self, port: &Arc<dyn ChannelPort>, events: &[ChannelEvent]) -> Posts {
         let mut posts = Posts::default();
         for event in events.iter().filter(|event| event.is_message()) {
             let ChannelEvent::Posted { author, .. } = event else {
@@ -364,13 +385,16 @@ impl Scene<'_> {
                 posts.count += 1;
                 posts.authors.insert(author.clone());
                 posts.last = time_of(event).or(posts.last);
+                // Another computer's clock may be ahead.
+                self.news
+                    .push(time_of(event).unwrap_or(self.since).min(self.now));
             }
         }
         posts
     }
 
     async fn dm(
-        &self,
+        &mut self,
         port: &Arc<dyn ChannelPort>,
         channel: &ChannelId,
         events: &[ChannelEvent],
@@ -387,13 +411,23 @@ impl Scene<'_> {
             return;
         };
         if peko_channel::PortKeys(port.as_ref()).same_actor(&other.subject(), owner) {
+            let posts = self.posts(port, events);
+            if posts.count > 0 {
+                talk.owner.push(format!(
+                    "{} from them",
+                    count(posts.count, "new message", "new messages")
+                ));
+            }
             self.owner_dm(port, channel, talk).await;
             return;
         }
         let posts = self.posts(port, events);
-        let trouble = self
+        let session = self
             .session_of(channel)
-            .and_then(|m| self.trouble(&m.session_id.as_str()));
+            .map(|m| m.session_id.as_str().to_string());
+        let trouble = session.as_deref().and_then(|id| self.trouble(id));
+        self.news.extend(trouble.as_ref().and_then(|t| t.at));
+        let trouble = trouble.map(|t| t.what);
         if posts.count == 0 && trouble.is_none() {
             return;
         }
@@ -424,8 +458,8 @@ impl Scene<'_> {
             );
         }
         facts.extend(trouble);
-        if let Some(meta) = self.session_of(channel) {
-            facts.extend(self.open_tasks(&meta.session_id.as_str()).await);
+        if let Some(session) = &session {
+            facts.extend(self.open_tasks(session).await);
         }
         talk.people.push(format!(
             "{who} \"{}\" [{channel}]: {}",
@@ -508,7 +542,7 @@ impl Scene<'_> {
     }
 
     async fn group(
-        &self,
+        &mut self,
         port: &Arc<dyn ChannelPort>,
         channel: &ChannelId,
         events: &[ChannelEvent],
@@ -529,6 +563,11 @@ impl Scene<'_> {
             let mut unclaimed = Vec::new();
             for item in &board.items {
                 let late = item.check_at.is_some_and(|at| at <= self.now);
+                if let Some(at) = item.check_at.filter(|at| late && *at > self.since) {
+                    if item.is_active() {
+                        self.news.push(at);
+                    }
+                }
                 match item.state {
                     BoardState::Blocked => blocked.push(item.short_id()),
                     BoardState::Doing if late => overdue.push(item.short_id()),
@@ -550,10 +589,13 @@ impl Scene<'_> {
                 }
             }
         }
-        facts.extend(
-            self.session_of(channel)
-                .and_then(|m| self.trouble(&m.session_id.as_str())),
-        );
+        let trouble = self
+            .session_of(channel)
+            .and_then(|m| self.trouble(&m.session_id.as_str()));
+        if let Some(trouble) = trouble {
+            self.news.extend(trouble.at);
+            facts.push(trouble.what);
+        }
         if facts.is_empty() {
             return None;
         }
@@ -571,43 +613,55 @@ impl Scene<'_> {
 
     /// Why session `id` did not get through its last run, when it did not
     /// and root has not been told.
-    fn trouble(&self, id: &str) -> Option<String> {
+    fn trouble(&self, id: &str) -> Option<Trouble> {
         if let Some(parked) = self.principal.parking.get(id) {
-            return Some(format!(
-                "its turn waits since {} ({})",
-                ago(parked.since, self.now),
-                parked.kind
-            ));
+            return Some(Trouble {
+                at: Some(parked.since).filter(|at| *at > self.since),
+                what: format!(
+                    "its turn waits since {} ({})",
+                    ago(parked.since, self.now),
+                    parked.kind
+                ),
+            });
         }
         let run = last_runs::of_session(self.sessions_dir, id)?;
         let new = match run.ended_at {
             Some(at) => at > self.since,
             None => run.started_at > self.since || self.was_running.contains(&run.run_id),
         };
-        match run.state_now() {
-            RunState::Failed if new => Some(format!(
-                "its last turn failed {}",
-                ago(run.ended_at.unwrap_or(run.started_at), self.now)
-            )),
-            RunState::Stopped if new => Some(format!(
+        let at = run.ended_at.unwrap_or(run.started_at);
+        let what = match run.state_now() {
+            RunState::Failed if new => format!("its last turn failed {}", ago(at, self.now)),
+            RunState::Stopped if new => format!(
                 "its last turn was stopped partway (started {})",
                 ago(run.started_at, self.now)
-            )),
-            _ => None,
-        }
+            ),
+            _ => return None,
+        };
+        Some(Trouble { at: Some(at), what })
     }
 
     /// Sessions that hold no conversation (workers, jobs) and ran since.
-    fn sessions(&self) -> Vec<String> {
-        let trunk = crate::principal::routers::root::trunk_session_id();
+    fn sessions(&mut self) -> Vec<String> {
+        let round = crate::principal::routers::root::round_session_id();
+        let rounds = self
+            .metas
+            .iter()
+            .find(|m| m.session_id.as_str() == round)
+            .map(|m| peko_session::path::compute_path(self.metas, m.session_id));
         let mut found: Vec<(u8, String)> = Vec::new();
         for meta in self.metas {
             let id = meta.session_id.as_str();
-            if id == trunk || meta.channel_id.is_some() {
+            if id == self.reader || meta.channel_id.is_some() {
                 continue;
             }
+            let path = peko_session::path::compute_path(self.metas, meta.session_id);
             let (rank, what) = if let Some(trouble) = self.trouble(&id) {
-                (0, trouble)
+                // A round hears from its own agents.
+                if !rounds.as_ref().is_some_and(|round| path.starts_with(round)) {
+                    self.news.extend(trouble.at);
+                }
+                (0, trouble.what)
             } else {
                 match last_runs::of_session(self.sessions_dir, &id) {
                     Some(run) if run.state_now() == RunState::Running => (
@@ -623,7 +677,6 @@ impl Scene<'_> {
                     _ => continue,
                 }
             };
-            let path = peko_session::path::compute_path(self.metas, meta.session_id);
             found.push((rank, format!("{}: {what}", plain(&path))));
         }
         found.sort();
@@ -632,9 +685,8 @@ impl Scene<'_> {
 
     /// Workspace files that changed: by which session where a turn recorded
     /// it, and those no turn accounts for (an editor, a synced folder).
-    fn files(&self) -> Vec<String> {
+    fn files(&mut self) -> Vec<String> {
         let workspace = &self.principal.workspace_path;
-        let trunk = crate::principal::routers::root::trunk_session_id();
         let turns = crate::tools::changes::ChangeLog::recorded_since(
             &crate::tools::changes::dir_for_sessions(self.sessions_dir),
             self.since,
@@ -648,8 +700,8 @@ impl Scene<'_> {
                 let Ok(shown) = path.strip_prefix(workspace) else {
                     continue;
                 };
-                // Root knows what it changed itself.
-                if session != trunk {
+                // It knows what it changed itself.
+                if session != self.reader {
                     by.entry(format!(
                         "{} ({})",
                         plain(&shown.display().to_string()),
@@ -681,10 +733,18 @@ impl Scene<'_> {
                 .get(&path)
                 .is_some_and(|turn| at <= *turn + Duration::seconds(2));
             let shown = path.strip_prefix(workspace).unwrap_or(&path);
-            // Pinned conversations live in the workspace; the runtime
-            // writes them.
-            if known || shown.starts_with("channels") {
+            // The runtime writes these itself: pinned conversations, and
+            // what a send left in the other conversation's brief.
+            let runtimes = shown.starts_with("channels") || shown.ends_with("BRIEF.md");
+            if known || runtimes {
                 continue;
+            }
+            let name = shown.display().to_string();
+            if !self.was_edited.contains(&name) {
+                self.news.push(at.min(self.now));
+            }
+            if self.mark.edited.len() < MAX_EDITED {
+                self.mark.edited.insert(name);
             }
             lines.push(format!(
                 "{} (changed {} outside any turn)",
@@ -723,6 +783,13 @@ impl Scene<'_> {
         }
         lines
     }
+}
+
+/// A turn that did not get through.
+struct Trouble {
+    what: String,
+    /// When, if root has not looked since.
+    at: Option<DateTime<Utc>>,
 }
 
 #[derive(Default)]

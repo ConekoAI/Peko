@@ -85,6 +85,14 @@ pub fn trunk_session_id() -> String {
     peko_session::SessionId::from(peko_session::TRUNK_SESSION_LITERAL).to_string()
 }
 
+/// The session rounds run in, `/round`: the same id for every principal,
+/// as the trunk's is. What a round reads is other people's doing, so it is
+/// kept out of the trunk's own history.
+#[must_use]
+pub fn round_session_id() -> String {
+    peko_session::SessionId::from("root:round").to_string()
+}
+
 /// The session id the trunk router runs a turn in, adjusted for the
 /// channel.
 ///

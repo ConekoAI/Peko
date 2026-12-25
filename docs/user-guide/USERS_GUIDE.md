@@ -174,11 +174,18 @@ conversation history, its channel logs and its tool ledger.
 
 The engine (`peko engine start`) runs your pekos in the background.
 
-Every peko starts with two scheduled jobs:
+Every peko starts with three scheduled jobs:
 - **`keepalive`**, every 10 minutes. It runs a turn only when something
   waits on the peko (a message it has not answered, a plan step that is due,
-  a failed job) or its last turn is an hour old. Otherwise it calls no
+  a failed job) or its last turn is a day old. Otherwise it calls no
   model.
+- **`round`**, after something changed: someone wrote to the peko, a run
+  failed, or a file in its folder was edited by hand. The peko gets a list of
+  what changed and decides what happens next: answer, hand on, plan, or tell
+  you. It waits until things have been calm for 10 minutes (30 at most), runs at
+  most every 30 minutes, and never when nothing changed. Like the nightly pass
+  it cannot run commands, because it reads what other people wrote. Tell your
+  peko "no more rounds" to switch it off, or what you want it to look for.
 - **`memory`**, once a day in a quiet stretch.
 
 A message from another peko brings the next keepalive check forward. The

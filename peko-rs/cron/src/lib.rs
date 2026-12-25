@@ -37,9 +37,9 @@ pub use tools::{
     interval_catch_up_slot, next_hourly_try, normalize_cron_expr, render_job_list,
     resolve_schedule_kind, seeded_job_refusal, set_global_runtime, status_resets_failures, CronJob,
     CronJobAction, CronRuntime, CronTool, FireWhen, JobPatch, ScheduleKind, ATTENTION_MAX_QUIET_MS,
-    DEFAULT_MAX_RETRIES, DEFERRED_STATUS, INTERRUPTED_STATUS, MODEL_UNUSABLE_STATUS,
-    QUIET_MAX_WAIT_MS, QUIET_STATUS, QUIET_STRETCH_MS, SEEDED_JOB_IDS, SKIPPED_STATUS,
-    STOPPED_STATUS,
+    DEFAULT_MAX_RETRIES, DEFERRED_STATUS, INTERRUPTED_STATUS, KEEPALIVE_MAX_QUIET_MS,
+    MODEL_UNUSABLE_STATUS, QUIET_MAX_WAIT_MS, QUIET_STATUS, QUIET_STRETCH_MS, SEEDED_JOB_IDS,
+    SKIPPED_STATUS, STOPPED_STATUS,
 };
 
 pub use idle::IdleDetector;

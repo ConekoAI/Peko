@@ -1032,7 +1032,7 @@ impl ChannelSendTool {
         let stamp = ctx.acting_for();
         // The nightly pass acts for the owner too, but what it leaves comes
         // from what it read, strangers' text included.
-        let memory_run = crate::security::memory_gate::is_memory_run(&stamp);
+        let memory_run = crate::security::memory_gate::is_limited_run(&stamp);
         let owners_word = stamp.is_owner() && !stamp.owner_request && !memory_run;
         let brief = match params.get("brief").filter(|v| !v.is_null()) {
             None => None,
@@ -1138,6 +1138,8 @@ impl ChannelSendTool {
                             .join(&file);
                         let from = if owners_word {
                             "your conversation with them".to_string()
+                        } else if crate::security::memory_gate::is_round(&stamp) {
+                            "your own work (a round)".to_string()
                         } else if memory_run {
                             "your own work (the nightly memory pass)".to_string()
                         } else {
@@ -2095,7 +2097,7 @@ mod tests {
     /// owner's word. Another scheduled run of theirs still speaks for them.
     #[tokio::test]
     async fn what_the_memory_run_sends_is_not_the_owners_word() {
-        use crate::security::memory_gate::memory_run_origin;
+        use crate::security::memory_gate::limited_run_origin;
         let fx = Fixture::new();
         let ws = tempfile::tempdir().unwrap();
         let ines = peko_subject::ActorRef::Visitor("ines".into());
@@ -2108,7 +2110,7 @@ mod tests {
         let keepalive = peko_tools_core::Origin::Cron {
             job_id: "keepalive".into(),
         };
-        for (origin, theirs) in [(memory_run_origin(), false), (keepalive, true)] {
+        for (origin, theirs) in [(limited_run_origin("s"), false), (keepalive, true)] {
             let ctx = ToolContext::for_hook_run("run", "tc", CHANNEL_SEND_TOOL_NAME)
                 .with_principal_id(fx.alice.0.clone())
                 .with_workspace(ws.path().display().to_string())

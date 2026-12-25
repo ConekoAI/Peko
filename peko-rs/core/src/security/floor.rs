@@ -147,7 +147,7 @@ pub fn action_refusal(
     params: &serde_json::Value,
     ask_owner: bool,
 ) -> Option<String> {
-    if super::memory_gate::is_memory_run(stamp) {
+    if super::memory_gate::is_limited_run(stamp) {
         return memory_run_action_refusal(tool_name, params);
     }
     if !stamp.is_untrusted() {
@@ -406,8 +406,8 @@ pub fn tool_refusal(
         .or_else(|| unlisted_tool(stamp, tool_name, &resources, reach))
 }
 
-/// What the nightly memory pass, and an agent it starts, may call
-/// ([`super::memory_gate::is_memory_run`]): the tools its brief and
+/// What the nightly memory pass and a round, and an agent they start, may
+/// call ([`super::memory_gate::is_limited_run`]): the tools its brief and
 /// `kb/REFLECTION.md` name, and the ones needed to use those. It lists what
 /// the pass has, so a tool added later, or an MCP server the owner
 /// connects, stays out until it is judged. Nothing here may run a command:
@@ -445,20 +445,20 @@ fn memory_run_action_refusal(tool_name: &str, params: &serde_json::Value) -> Opt
     let action = params["action"].as_str().unwrap_or_default();
     match tool_name {
         "Cron" if !matches!(action, "list" | "history") => Some(
-            "The nightly memory pass only reads the schedule (`Cron` actions `list` and \
-             `history`): a job it made or started would run without the pass's limits. If a job \
+            "This scheduled run only reads the schedule (`Cron` actions `list` and \
+             `history`): a job it made or started would run without this run's limits. If a job \
              should change, tell your owner with `ChannelSend`."
                 .into(),
         ),
         "Async" if !matches!(action, "output" | "status" | "list" | "stop") => Some(
-            "The nightly memory pass starts no tool in the background. Call the tool itself, or \
+            "This scheduled run starts no tool in the background. Call the tool itself, or \
              hand the reading to an agent with `Agent`."
                 .into(),
         ),
         // It goes on from someone's conversation with a prompt, which the
         // session keeps as that person's own message.
         "Agent" if action == "compact" => Some(
-            "The nightly memory pass compacts no session: what it wrote there would read as the \
+            "This scheduled run compacts no session: what it wrote there would read as the \
              words of whoever the session is with. Sessions compact on their own; to look into \
              one, read it with `Session`, or start an agent of your own with `Agent` action `new`."
                 .into(),
@@ -514,19 +514,19 @@ pub(crate) fn memory_run_write_refusal(workspace: Option<&Path>, target: &Path) 
     let path = target.display();
     Some(if rules {
         format!(
-            "The nightly memory pass does not write {path}: it reads what other people wrote, \
+            "This scheduled run does not write {path}: it reads what other people wrote, \
              and that file decides how they are treated. What to remember for a conversation \
              goes in its `NOTES.md`; if a rule should change, tell your owner with `ChannelSend`."
         )
     } else if runs {
         format!(
-            "The nightly memory pass does not write {path}: files in `workflows/`, `hooks/` and \
-             `mcp/` run later, without the pass's limits. If one should change, note what and \
+            "This scheduled run does not write {path}: files in `workflows/`, `hooks/` and \
+             `mcp/` run later, without this run's limits. If one should change, note what and \
              why in `kb/dreams/` and tell your owner with `ChannelSend`."
         )
     } else {
         format!(
-            "The nightly memory pass writes only notes (`.md`, `.csv`, `.tsv`), not \
+            "This scheduled run writes only notes (`.md`, `.csv`, `.tsv`), not \
              {path}: another kind of file may run or change settings later. Write it as a `.md` \
              note, or tell your owner with `ChannelSend` what should change."
         )
@@ -547,9 +547,9 @@ pub fn floor_tool_refusal(stamp: &ActingFor, tool_name: &str) -> Option<String> 
     if stamp.compartment.is_community() {
         return Some("Public community turns can only write a text reply.".into());
     }
-    if super::memory_gate::is_memory_run(stamp) && !MEMORY_RUN_TOOLS.contains(&tool_name) {
+    if super::memory_gate::is_limited_run(stamp) && !MEMORY_RUN_TOOLS.contains(&tool_name) {
         return Some(format!(
-            "`{tool_name}` is not available in the nightly memory pass: the pass reads other \
+            "`{tool_name}` is not available in this scheduled run: it reads other \
              people's conversations, so it has only tools that run nothing. Keep what you \
              learned with `Write` and `Edit`; when something needs doing, tell your owner with \
              `ChannelSend`."

@@ -6,8 +6,14 @@ All notable changes to Peko.
 
 ### Added
 
-- **Your peko's own check-ins now see everything that moved.** When its
-  keepalive runs, it is told what changed since the last one: which visitors
+- **Your peko now makes rounds.** After something changed (someone wrote, a
+  run failed, a file was edited by hand), it looks at everything that moved and
+  decides what happens next: answer, hand on, plan, or tell you. Pekos you
+  already have get this too. A round waits for things to settle, comes at most
+  every 30 minutes, never when nothing changed, and cannot run commands. Say
+  "no more rounds" to switch it off.
+- **Your peko sees everything that moved.** Each round is told what changed
+  since the last one: which visitors
   and groups wrote and who is still waiting, which of its sessions finished,
   failed or were cut short, which files in its workspace changed and by whom,
   and which of its requests and questions you have not answered. The list has
@@ -18,6 +24,8 @@ All notable changes to Peko.
 - **A visitor's budget holds in groups too.** Someone over their budget was
   still answered there, and in turns their finished background work started. The
   group is told once, and everyone else is still answered.
+- **An idle peko costs less.** With nothing waiting, its keepalive now runs one
+  turn a day instead of one an hour.
 - **Visitors of a new peko reach no workflow until you open one.** A workflow
   is a script that runs as you, so a visitor could point one at a private
   file. Tell your peko "visitors may use the triage workflow" to open it.

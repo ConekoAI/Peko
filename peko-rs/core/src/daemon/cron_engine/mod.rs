@@ -623,7 +623,9 @@ impl CronEngine {
             return Ok(false);
         }
         let now = Utc::now();
-        if !crate::principal::quiet_tick::may_stay_quiet(job, now) {
+        // No activity, no round: it has no longest quiet stretch.
+        let round = job.id == crate::principal::genesis::ROUND_JOB_ID;
+        if !round && !crate::principal::quiet_tick::may_stay_quiet(job, now) {
             return Ok(false);
         }
         let Some(pm) = self.principal_manager.as_ref() else {
@@ -640,6 +642,25 @@ impl CronEngine {
             .any(|run| run.job_id == job.id)
         {
             return Ok(false);
+        }
+        if round {
+            // A new peko finishes its first turns before it looks around.
+            let organized = principal.config.read().await.boot_state()
+                == crate::principal::config::BootState::Organized;
+            if organized {
+                let look = self
+                    .look(
+                        pm,
+                        &principal,
+                        &crate::principal::routers::root::round_session_id(),
+                    )
+                    .await;
+                if crate::principal::quiet_tick::round_due(job, &look.news, now) {
+                    return Ok(false);
+                }
+            }
+            self.record_quiet(&scheduler, job, now).await?;
+            return Ok(true);
         }
         let trunk_key = crate::principal::routers::root::trunk_session_id();
         let session = self
@@ -691,6 +712,52 @@ impl CronEngine {
                 }
             }
         }
+        self.record_quiet(&scheduler, job, now).await?;
+        Ok(true)
+    }
+
+    /// Whether `principal`'s rounds are switched on.
+    async fn has_rounds(&self, principal: &PrincipalId) -> bool {
+        let Ok(scheduler) = self.scheduler_for(principal).await else {
+            return false;
+        };
+        scheduler
+            .get_job(crate::principal::genesis::ROUND_JOB_ID)
+            .ok()
+            .flatten()
+            .is_some_and(|job| job.enabled)
+    }
+
+    /// What changed since the list's `reader` last looked.
+    async fn look(
+        &self,
+        pm: &Arc<PrincipalManager>,
+        principal: &Arc<crate::principal::Principal>,
+        reader: &str,
+    ) -> crate::principal::activity::Look {
+        let channels = self
+            .tooling
+            .upgrade()
+            .and_then(|core| core.services().channel_port());
+        let requests =
+            crate::principal::policy_gate::pending_requests_for_owner(pm, principal, None).await;
+        crate::principal::activity::look(
+            channels.as_ref(),
+            principal,
+            &requests,
+            reader,
+            Utc::now(),
+        )
+        .await
+    }
+
+    /// A due fire of `job` with nothing to do: the schedule moves on.
+    async fn record_quiet(
+        &self,
+        scheduler: &CronScheduler,
+        job: &CronJob,
+        now: DateTime<Utc>,
+    ) -> Result<()> {
         let next_run = match &job.schedule {
             peko_cron::ScheduleKind::Every { every_ms } => {
                 peko_cron::calculate_next_interval_anchored(job.next_run, *every_ms, now)
@@ -713,7 +780,7 @@ impl CronEngine {
             )
             .await;
         debug!(job = %job.id, "quiet tick; next at {next_run}");
-        Ok(true)
+        Ok(())
     }
 
     /// ADR-089 D6: hold a due model fire while the principal's model lane
@@ -1525,8 +1592,24 @@ impl CronEngine {
                     ))
                 }
             }
+        } else if job.id == crate::principal::genesis::ROUND_JOB_ID {
+            // Never in the trunk: what a round reads stays out of its history.
+            match crate::principal::default_nodes::ensure_round_session(&principal).await {
+                Ok(session) => session,
+                Err(e) => {
+                    return Ok(SendRun::ended(
+                        "failed",
+                        format!("could not open the session for rounds: {e:#}"),
+                    ))
+                }
+            }
         } else {
             origin
+        };
+        let look = if job.id == crate::principal::genesis::ROUND_JOB_ID {
+            Some(self.look(pm, &principal, &origin).await)
+        } else {
+            None
         };
         // Someone may be talking with the peko there: the fire waits for
         // that turn to end, and what is written meanwhile waits for it.
@@ -1547,6 +1630,10 @@ impl CronEngine {
         } else {
             crate::principal::genesis::fire_message(job, &*principal.config.read().await)
         };
+        if let Some(section) = look.as_ref().and_then(|look| look.section.as_deref()) {
+            message.push_str("\n\n");
+            message.push_str(section);
+        }
         // A one-shot the peko made may have waited days for its model. One
         // refused only when it was fired by hand early keeps its time.
         if let (peko_cron::ScheduleKind::At { at }, true, Some(_)) =
@@ -1684,7 +1771,12 @@ impl CronEngine {
                     tokio::time::sleep(SESSION_BUSY_POLL).await;
                     claim = Some(claim_session(pm, &principal, &origin).await);
                 }
-                Ok(Ok(final_text)) => return Ok(SendRun::ended("success", final_text)),
+                Ok(Ok(final_text)) => {
+                    if let Some(look) = &look {
+                        look.seen();
+                    }
+                    return Ok(SendRun::ended("success", final_text));
+                }
                 Ok(Err(e)) => {
                     return Ok(SendRun::turn_failed_in(
                         &principal,
@@ -1695,7 +1787,10 @@ impl CronEngine {
                 }
                 // The trunk refuses a turn that belongs to a conversation,
                 // and its refusal would hide why this one could not start.
-                Err(e) if acting_for.compartment != peko_tools_core::Compartment::Internal => {
+                Err(e)
+                    if look.is_some()
+                        || acting_for.compartment != peko_tools_core::Compartment::Internal =>
+                {
                     return Ok(SendRun::turn_failed(
                         &e,
                         format!("origin-session turn error: {e}"),
@@ -1980,24 +2075,14 @@ impl CronEngine {
         } else {
             message
         };
-        // What changed since root last looked, for the turn that oversees
-        // it all. The mark moves only once a turn read it.
+        // What changed since root last looked, where no rounds look for it.
+        // The mark moves only once a turn read it.
         let look = if trunk_due
             && acting_for.is_owner()
             && job.id == crate::principal::genesis::KEEPALIVE_JOB_ID
+            && !self.has_rounds(&job.principal_id).await
         {
-            let requests =
-                crate::principal::policy_gate::pending_requests_for_owner(pm, principal, None)
-                    .await;
-            Some(
-                crate::principal::activity::look(
-                    channels.as_ref(),
-                    principal,
-                    &requests,
-                    Utc::now(),
-                )
-                .await,
-            )
+            Some(self.look(pm, principal, &trunk).await)
         } else {
             None
         };
@@ -4963,8 +5048,14 @@ pub(crate) mod tests {
         let after = scheduler.get_job(&tick.id).unwrap().unwrap();
         engine.execute_job(after.clone()).await.unwrap();
         assert_eq!(adapter.recorded_requests().len(), 1);
+        scheduler.delete_job(&failed.id).unwrap();
         let mut stale = scheduler.get_job(&tick.id).unwrap().unwrap();
         stale.last_run = Some(Utc::now() - Duration::minutes(61));
+        assert!(
+            engine.quiet_tick(&stale).await.unwrap(),
+            "an hour is not long"
+        );
+        stale.last_run = Some(Utc::now() - Duration::hours(25));
         assert!(!engine.quiet_tick(&stale).await.unwrap());
 
         // A plan step ready to start is standing work: the fire runs.
@@ -7060,7 +7151,7 @@ pub(crate) mod tests {
         ));
         let port = store as Arc<dyn ChannelPort>;
         let (engine, scheduler, principal) =
-            nudge_fixture(&tmp, Duration::minutes(61), Arc::clone(&port)).await;
+            nudge_fixture(&tmp, Duration::hours(25), Arc::clone(&port)).await;
         let sessions_dir = principal.memory.sessions_dir();
         let session = |id: &str, slug: Option<&str>| {
             let options = peko_session::manager::SessionCreateOptions {
@@ -7087,7 +7178,15 @@ pub(crate) mod tests {
         session(peko_session::TRUNK_SESSION_LITERAL, None).await;
         session("worker-failed", Some("report")).await;
         session("worker-fine", Some("tidy")).await;
-        look(Some(&port), &principal, &[], Utc::now()).await.seen();
+        look(
+            Some(&port),
+            &principal,
+            &[],
+            &crate::principal::routers::root::trunk_session_id(),
+            Utc::now(),
+        )
+        .await
+        .seen();
 
         let me = ActorRef::from(&principal.id);
         for (name, text) in [("ada", "SECRET-ADA"), ("bob", "SECRET-BOB")] {
@@ -7132,10 +7231,16 @@ pub(crate) mod tests {
         RunRecord::begin(Some(&sessions_dir), &id("worker-fine"), "r2").end(RunState::Finished);
         std::fs::write(principal.workspace_path.join("prices.md"), "SECRET-FILE").unwrap();
 
-        let section = look(Some(&port), &principal, &[], Utc::now())
-            .await
-            .section
-            .unwrap();
+        let section = look(
+            Some(&port),
+            &principal,
+            &[],
+            &crate::principal::routers::root::trunk_session_id(),
+            Utc::now(),
+        )
+        .await
+        .section
+        .unwrap();
         for expected in [
             "1 new message from them, last just now, nothing from you since",
             "1 new message from them, last just now, you wrote after it",
@@ -7163,11 +7268,123 @@ pub(crate) mod tests {
         );
 
         // Told once.
-        let again = look(Some(&port), &principal, &[], Utc::now()).await.section;
+        let again = look(
+            Some(&port),
+            &principal,
+            &[],
+            &crate::principal::routers::root::trunk_session_id(),
+            Utc::now(),
+        )
+        .await
+        .section;
         let again = again.unwrap_or_default();
         for told in ["Conversations", "Groups", "/report", "prices.md"] {
             assert!(!again.contains(told), "{told}: {again}");
         }
+    }
+
+    /// A round runs after someone wrote, in a session of its own and with
+    /// root's role, and not again until something else happens. The model is
+    /// not called before that.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_round_follows_activity_and_stays_out_of_the_trunk() {
+        use crate::principal::genesis::{round_job, ROUND_JOB_ID};
+        use peko_channel::{ChannelEvent, ChannelPort, PostMsg};
+        let tmp = TempDir::new().unwrap();
+        peko_identity::init_test_env();
+        std::env::set_var("PEKO_HOME", tmp.path());
+        let store = Arc::new(peko_channel::ChannelStore::new(
+            peko_channel::ChannelConfig {
+                runtime_dir: tmp.path().join("channels"),
+                shared_dir: None,
+            },
+        ));
+        let port = Arc::clone(&store) as Arc<dyn ChannelPort>;
+        let (engine, scheduler, principal) =
+            nudge_fixture(&tmp, Duration::minutes(5), Arc::clone(&port)).await;
+        let config = principal.config.read().await.clone();
+        scheduler
+            .add_job(&round_job(&config, Utc::now()).unwrap())
+            .unwrap();
+        let fire = || async {
+            let mut job = scheduler.get_job(ROUND_JOB_ID).unwrap().unwrap();
+            job.next_run = Utc::now() - Duration::seconds(1);
+            replace_job(&scheduler, &job);
+            engine.execute_job(job).await.unwrap();
+            scheduler.get_run_history(ROUND_JOB_ID, 10).unwrap()
+        };
+
+        let ada = ActorRef::User("ada".into());
+        let dm = port
+            .ensure_dm(&principal.id, &ada, "/user-ada")
+            .await
+            .unwrap();
+        port.post(&dm, &ada, PostMsg::root("SECRET-ADA"))
+            .await
+            .unwrap();
+        // The peko has not finished its first turns.
+        assert_eq!(fire().await.len(), 0);
+        engine
+            .principal_manager
+            .as_ref()
+            .unwrap()
+            .persist_boot_state("crony", crate::principal::config::BootState::Organized)
+            .await
+            .unwrap();
+        // She may still be writing.
+        assert_eq!(fire().await.len(), 0);
+
+        // Fifteen minutes ago, as a copy of the conversation carries it.
+        let mut post = port
+            .peek(&dm, &peko_channel::Checkpoint::default())
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+        let bob = ActorRef::User("bob".into());
+        let other = port
+            .ensure_dm(&principal.id, &bob, "/user-bob")
+            .await
+            .unwrap();
+        if let ChannelEvent::Posted {
+            channel,
+            author,
+            at,
+            msg_id,
+            ..
+        } = &mut post
+        {
+            *channel = other.clone();
+            *author = port.actor_info(&bob).await.address;
+            *at = (Utc::now() - Duration::minutes(31)).to_rfc3339();
+            *msg_id = Some("msg_bob".into());
+        }
+        store.append_remote_event(&other, &post).await.unwrap();
+        let runs = fire().await;
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert_eq!(runs[0].status, "success", "{runs:?}");
+
+        let sessions = principal.memory.sessions_dir();
+        let round = sessions.join(format!(
+            "{}.jsonl",
+            crate::principal::routers::root::round_session_id()
+        ));
+        let transcript = std::fs::read_to_string(round).unwrap();
+        assert!(transcript.contains("[round] A round for"), "{transcript}");
+        assert!(transcript.contains("<activity>"), "{transcript}");
+        assert!(!transcript.contains("SECRET"), "{transcript}");
+        let trunk = sessions.join(format!(
+            "{}.jsonl",
+            crate::principal::routers::root::trunk_session_id()
+        ));
+        assert!(!trunk.exists(), "a round never runs in the trunk");
+
+        // Nothing new: no second round, however long ago the first was.
+        let mut job = scheduler.get_job(ROUND_JOB_ID).unwrap().unwrap();
+        job.last_run = Some(Utc::now() - Duration::days(2));
+        replace_job(&scheduler, &job);
+        assert_eq!(fire().await.len(), 1);
     }
 
     /// End to end: another principal's DM post reaches the subscriber's

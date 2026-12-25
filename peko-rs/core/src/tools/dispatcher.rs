@@ -1278,7 +1278,7 @@ impl ToolDispatcher {
         // one that decides the call, or the owner's yes to this very call.
         // The nightly pass opens a skill to read it and runs none of it.
         base_ctx.skill_commands = tool_name == "Skill"
-            && !crate::security::memory_gate::is_memory_run(&stamp)
+            && !crate::security::memory_gate::is_limited_run(&stamp)
             && (stamp.is_owner()
                 || reach.as_ref().is_some_and(|reach| {
                     resources
@@ -1339,7 +1339,7 @@ impl ToolDispatcher {
         .with_workspace(call_workspace.clone().unwrap_or_else(|| ".".to_string()))
         .with_principal_id(caller_principal.map(str::to_string))
         .with_compartment(stamp.compartment.clone())
-        .with_memory_run(crate::security::memory_gate::is_memory_run(&stamp))
+        .with_memory_run(crate::security::memory_gate::is_limited_run(&stamp))
         .with_executor(principal_async.map(|bound| bound.executor))
         .with_cancel_signal(task_cancel);
 
@@ -1548,7 +1548,7 @@ impl ToolDispatcher {
             }
             // What the nightly pass writes is notes, never something that
             // runs later: text it read would run without its limits.
-            if write && crate::security::memory_gate::is_memory_run(&stamp) {
+            if write && crate::security::memory_gate::is_limited_run(&stamp) {
                 if let Some(reason) =
                     memory_run_write_refusal(workspace.as_deref(), &target, &tool_name, &params)
                         .await
@@ -2608,7 +2608,7 @@ async fn memory_run_write_refusal(
     let read = tokio::fs::read_to_string(target).await;
     let text = text_after(&read, target, tool_name, params)?.ok()?;
     crate::tools::builtin::skill::may_run_commands(&text).then(|| {
-        "The nightly memory pass writes no skill with command lines (an exclamation mark before \
+        "This scheduled run writes no skill with command lines (an exclamation mark before \
          a backtick, or a fence opened with one): they would run when the skill is opened. Write \
          the steps as plain instructions."
             .into()

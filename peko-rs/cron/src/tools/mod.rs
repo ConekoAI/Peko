@@ -249,6 +249,11 @@ impl FireWhen {
 /// hourly.
 pub const ATTENTION_MAX_QUIET_MS: i64 = 60 * 60 * 1000;
 
+/// The same for the seeded keepalive while it carries the runtime's own
+/// text: nothing is kept on it that wants an hourly turn, and rounds look
+/// at what changed.
+pub const KEEPALIVE_MAX_QUIET_MS: i64 = 24 * 60 * 60 * 1000;
+
 /// How long nobody must have talked to the principal before a due
 /// [`FireWhen::Quiet`] fire runs its turn: long enough that a gap in a
 /// working day rarely qualifies and a night usually does.
@@ -277,8 +282,9 @@ pub fn when_refusal(when: FireWhen, schedule: &ScheduleKind) -> Option<&'static 
 }
 
 /// The jobs the runtime seeds for every principal itself: genesis, the
-/// keepalive heartbeat (ADR-083) and the nightly memory pass (ADR-080).
-pub const SEEDED_JOB_IDS: &[&str] = &["genesis", "keepalive", "memory"];
+/// keepalive heartbeat (ADR-083), the nightly memory pass (ADR-080) and the
+/// round, which looks at what changed.
+pub const SEEDED_JOB_IDS: &[&str] = &["genesis", "keepalive", "memory", "round"];
 
 /// Why a run acting for `stamp` may not delete or pause the seeded job
 /// `job_id`, if it may not. Only a run the owner started in person (their
