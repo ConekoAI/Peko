@@ -5,6 +5,7 @@ into the daemon over IPC to execute tools with the calling peko's identity.
 """
 
 from . import tools
+from .agents import AgentError, agent, parallel
 from .client import (
     Client,
     DaemonError,
@@ -15,12 +16,15 @@ from .client import (
 )
 
 __all__ = [
+    "AgentError",
     "Client",
     "DaemonError",
     "ToolError",
     "acting_for",
     "acting_for_trust",
+    "agent",
     "default_socket_path",
+    "parallel",
     "tools",
 ]
-__version__ = "0.1.0"
+__version__ = "0.2.0"

@@ -1,23 +1,34 @@
-"""The `peko.tools.call(...)` facade over a lazily-connected module-level client."""
+"""The `peko.tools.call(...)` facade over a client connected on first use."""
 
 from __future__ import annotations
 
+import threading
+
 from .client import Client, ToolError
 
-_default_client: Client | None = None
+# A client answers one call at a time, so each thread has its own.
+_local = threading.local()
 
 
 def default_client() -> Client:
-    """The process-wide client, connected on first use from the environment.
+    """This thread's client, connected on first use from the environment.
 
     Reads `PEKO_DAEMON_SOCK` (or the default socket path), `PEKO_SESSION_KEY`,
     `PEKO_WORKSPACE`, and `PEKO_RUN_TOKEN` — the variables the daemon injects
     when it spawns a workflow process.
     """
-    global _default_client
-    if _default_client is None:
-        _default_client = Client().connect()
-    return _default_client
+    client = getattr(_local, "client", None)
+    if client is None:
+        client = _local.client = Client().connect()
+    return client
+
+
+def close_client() -> None:
+    """Close this thread's client, if it has one; the next call opens another."""
+    client = getattr(_local, "client", None)
+    if client is not None:
+        _local.client = None
+        client.close()
 
 
 def call(name: str, _client: Client | None = None, _timeout: float | None = None, **params):

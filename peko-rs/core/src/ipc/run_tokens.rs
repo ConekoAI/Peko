@@ -24,6 +24,7 @@ use std::time::Duration;
 use base64::Engine;
 use chrono::{DateTime, Utc};
 use rand::Rng;
+use tokio::sync::watch;
 
 /// What a minted run token stands for. Compared field-by-field against
 /// the `ExecuteTool` packet before the call is attributed.
@@ -67,11 +68,19 @@ pub struct RunTokenEntry {
     pub expires_at: DateTime<Utc>,
 }
 
+/// A live token: what it stands for, and the signal that stops the calls
+/// made with it.
+#[derive(Debug)]
+struct LiveToken {
+    entry: RunTokenEntry,
+    stop: watch::Sender<bool>,
+}
+
 /// In-memory run-token registry. Cheap to clone — every clone shares
 /// the same map.
 #[derive(Debug, Default)]
 pub struct RunTokenRegistry {
-    inner: Mutex<HashMap<String, RunTokenEntry>>,
+    inner: Mutex<HashMap<String, LiveToken>>,
     /// Every entry ever minted, so tests can inspect a token after its
     /// run revoked it.
     #[cfg(test)]
@@ -123,7 +132,13 @@ impl RunTokenRegistry {
         self.inner
             .lock()
             .expect("run-token registry poisoned")
-            .insert(token.clone(), entry);
+            .insert(
+                token.clone(),
+                LiveToken {
+                    entry,
+                    stop: watch::Sender::new(false),
+                },
+            );
         token
     }
 
@@ -136,7 +151,7 @@ impl RunTokenRegistry {
             .lock()
             .expect("run-token registry poisoned")
             .iter()
-            .filter(|(_, entry)| entry.expires_at > now)
+            .filter(|(_, live)| live.entry.expires_at > now)
             .map(|(token, _)| token.clone())
             .collect()
     }
@@ -144,9 +159,9 @@ impl RunTokenRegistry {
     /// Narrow `token` to a turn hook's `tools` (ADR-143 D4, D10).
     pub fn scope_to_hook(&self, token: &str, hook: &str, tools: Vec<String>) {
         let mut map = self.inner.lock().expect("run-token registry poisoned");
-        if let Some(entry) = map.get_mut(token) {
-            entry.tools = Some(tools.clone());
-            entry.hook = Some(hook.to_string());
+        if let Some(live) = map.get_mut(token) {
+            live.entry.tools = Some(tools.clone());
+            live.entry.hook = Some(hook.to_string());
         }
         #[cfg(test)]
         if let Some(entry) = self
@@ -160,12 +175,35 @@ impl RunTokenRegistry {
         }
     }
 
-    /// Invalidate `token` now (its run ended).
+    /// Invalidate `token` now (its run ended). Calls still running go on.
     pub fn revoke(&self, token: &str) {
         self.inner
             .lock()
             .expect("run-token registry poisoned")
             .remove(token);
+    }
+
+    /// Invalidate `token` and stop the calls made with it: its run was
+    /// stopped or timed out, so nothing is left to read their results.
+    pub fn stop(&self, token: &str) {
+        let live = self
+            .inner
+            .lock()
+            .expect("run-token registry poisoned")
+            .remove(token);
+        if let Some(live) = live {
+            live.stop.send_replace(true);
+        }
+    }
+
+    /// The abort signal for a call made with `token`; `None` when the
+    /// token is gone.
+    pub fn stop_signal(&self, token: &str) -> Option<watch::Receiver<bool>> {
+        self.inner
+            .lock()
+            .expect("run-token registry poisoned")
+            .get(token)
+            .map(|live| live.stop.subscribe())
     }
 
     /// The entry `token` was minted with, even after revocation.
@@ -183,8 +221,8 @@ impl RunTokenRegistry {
     pub fn verify(&self, token: &str) -> Option<RunTokenEntry> {
         let mut map = self.inner.lock().expect("run-token registry poisoned");
         let now = Utc::now();
-        map.retain(|_, e| e.expires_at > now);
-        map.get(token).cloned()
+        map.retain(|_, live| live.entry.expires_at > now);
+        map.get(token).map(|live| live.entry.clone())
     }
 
     /// Number of live entries (test support + diagnostics).

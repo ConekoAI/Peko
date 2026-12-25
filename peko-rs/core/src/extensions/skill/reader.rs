@@ -408,7 +408,14 @@ mod tests {
         let layered = WorkspaceSkillRuntime::with_bundled(tmp.path().to_path_buf());
         assert_eq!(
             layered.list_skills(),
-            vec!["coding-agents", "computer-use", "docker", "peko", "triage"]
+            vec![
+                "coding-agents",
+                "computer-use",
+                "cross-check",
+                "docker",
+                "peko",
+                "triage"
+            ]
         );
         let entry = layered.resolve_skill("coding-agents").unwrap();
         assert!(matches!(entry.source, SkillSource::Bundled(_)));
@@ -419,7 +426,13 @@ mod tests {
         let empty = WorkspaceSkillRuntime::with_bundled(PathBuf::from("/no/such/path/here"));
         assert_eq!(
             empty.list_skills(),
-            vec!["coding-agents", "computer-use", "peko", "triage"]
+            vec![
+                "coding-agents",
+                "computer-use",
+                "cross-check",
+                "peko",
+                "triage"
+            ]
         );
     }
 
@@ -430,7 +443,13 @@ mod tests {
         let rt = WorkspaceSkillRuntime::with_bundled(tmp.path().to_path_buf());
         assert_eq!(
             rt.list_skills(),
-            vec!["coding-agents", "computer-use", "peko", "triage"]
+            vec![
+                "coding-agents",
+                "computer-use",
+                "cross-check",
+                "peko",
+                "triage"
+            ]
         );
         let entry = rt.resolve_skill("coding-agents").unwrap();
         assert!(matches!(entry.source, SkillSource::File(_)));

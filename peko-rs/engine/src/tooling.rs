@@ -52,6 +52,10 @@ pub struct ToolCallSpec {
     /// What started this call when it is not an agent turn (ADR-079 D4):
     /// a background task, a workflow callback, or an approved replay.
     pub parent: Option<peko_tools_core::CallParent>,
+    /// A program waits for this call's own result (a workflow or a hook,
+    /// over `ExecuteTool`): it is never moved to the background, since a
+    /// receipt is of no use to a script.
+    pub awaited: bool,
 }
 
 impl ToolCallSpec {
@@ -73,6 +77,7 @@ impl ToolCallSpec {
             abort_signal: None,
             background_progress: None,
             parent: None,
+            awaited: false,
         }
     }
 

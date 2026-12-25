@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "peko-workflow"
-version = "0.1.0"
+version = "0.2.0"
 description = "Client SDK for Peko agent-authored workflows (ADR-061) — synchronous tool execution over the daemon IPC with the calling principal's identity"
 readme = "README.md"
 license = {text = "MIT OR Apache-2.0"}

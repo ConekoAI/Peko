@@ -167,6 +167,7 @@ impl ToolRuntime {
                 None,
                 Some(peko_tools_core::ActingFor::runtime()),
                 None,
+                None,
             )
             .await?;
 
@@ -199,7 +200,10 @@ impl ToolRuntime {
     /// the packet's `session_key` (the workflow's attribution anchor —
     /// e.g. `agent:<principal>:workflow:<uuid>`), not a session UUID.
     /// All three are `None` for unattributed standalone calls.
-    #[allow(clippy::too_many_arguments)]
+    ///
+    /// The caller gets the tool's own result however long it takes, never
+    /// a receipt. `abort` stops the call when the script that made it is
+    /// stopped.
     #[allow(clippy::too_many_arguments)]
     pub async fn execute_tool_full_with_workspace(
         &self,
@@ -211,6 +215,7 @@ impl ToolRuntime {
         principal_name: Option<String>,
         acting_for: Option<peko_tools_core::ActingFor>,
         parent: Option<peko_tools_core::CallParent>,
+        abort: Option<tokio::sync::watch::Receiver<bool>>,
     ) -> Result<(String, serde_json::Value, bool)> {
         let mut spec = peko_engine::ToolCallSpec::new(tool_name, params);
         spec.workspace = Some(workspace.to_string_lossy().to_string());
@@ -219,6 +224,8 @@ impl ToolRuntime {
         spec.principal_id = principal_id;
         spec.principal_name = principal_name;
         spec.parent = parent;
+        spec.abort_signal = abort;
+        spec.awaited = true;
         peko_engine::ToolFunnel::execute(&*self.tooling, spec).await
     }
 

@@ -6,6 +6,14 @@ All notable changes to Peko.
 
 ### Added
 
+- **Your peko can cross-check a large question.** Ask for "several agents" or
+  "a second opinion" on a piece of research, an audit or a big change: some
+  agents each look from one angle, others try to refute what they found, and a
+  judge writes up what holds. It says first how many runs it would take, since
+  each costs like one. macOS and Linux, with Python 3.
+- **A workflow can run many agents at once.** `agent` and `parallel` in
+  `peko_workflow` run them side by side and return their answers, as JSON that
+  fits a schema if you give one.
 - **Your peko now makes rounds.** After something changed (someone wrote, a
   run failed, a file was edited by hand), it looks at everything that moved and
   decides what happens next: answer, hand on, plan, or tell you. Pekos you
@@ -68,6 +76,11 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **A workflow gets the result of a tool it waits for.** When the tool took
+  over 10 minutes, or someone wrote in the conversation meanwhile, the script
+  got a note that the work goes on in the background in place of the result.
+- **Stopping a workflow stops the agents it started.** They ran on, at a cost,
+  with nothing left to read their answers. So with a workflow that times out.
 - **A new peko no longer says hello once you have written to it.** The hello
   landed after your first request, and `peko send --wait` printed it as the
   answer to your question. A peko with setup steps may still tell you how
