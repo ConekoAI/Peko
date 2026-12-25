@@ -73,6 +73,11 @@ pub struct AsyncToolConfig {
     /// a `Detached` task (the default) is reached by owner runs alone.
     #[serde(default = "no_compartment")]
     pub compartment: Compartment,
+    /// The nightly memory pass, or an agent of its, started the task: the
+    /// turn its result starts keeps the pass's limits
+    /// (`peko_session::CompletionEvent::from_memory_run`).
+    #[serde(default)]
+    pub from_memory_run: bool,
     /// Whether reaching a terminal state pushes a `CompletionEvent`
     /// into the parent session's inbox at all.
     ///
@@ -132,6 +137,7 @@ impl Default for AsyncToolConfig {
             principal_root_session_key: None,
             principal_id: system_owner(),
             compartment: no_compartment(),
+            from_memory_run: false,
             deliver_completion: default_deliver_completion(),
             progress: None,
         }

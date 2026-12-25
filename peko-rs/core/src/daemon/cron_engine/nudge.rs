@@ -41,7 +41,8 @@ pub enum NudgeOutcome {
     Pending,
     /// The keepalive already fires by then.
     AlreadySooner,
-    /// The principal has no enabled `when: attention` keepalive.
+    /// The principal has no enabled `when: attention` keepalive, or it
+    /// waits for a usable model.
     NotAttentionGated,
     /// This hour's nudges are spent; the normal cadence applies.
     OverBudget,
@@ -86,9 +87,13 @@ pub fn nudge_target(last_turn: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Dat
     last_turn.map_or(now, |last| (last + NUDGE_MIN_GAP).max(now))
 }
 
-/// Whether `job` is a keepalive the attention check gates (ADR-083).
+/// Whether a post may bring `job` forward: a keepalive the attention check
+/// gates (ADR-083). Not while it waits for a usable model, which it asks
+/// for once an hour however many posts arrive.
 fn attention_gated(job: &CronJob) -> bool {
-    job.enabled && crate::principal::genesis::fire_when(job) == FireWhen::Attention
+    job.enabled
+        && !job.waits_for_model()
+        && crate::principal::genesis::fire_when(job) == FireWhen::Attention
 }
 
 impl CronEngine {

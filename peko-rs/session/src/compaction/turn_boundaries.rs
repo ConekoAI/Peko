@@ -89,7 +89,7 @@ pub fn select_messages_respecting_boundaries(
     let mut keep_tokens = 0usize;
 
     for msg in messages.iter().rev() {
-        let msg_tokens = estimate_message_tokens(msg);
+        let msg_tokens = super::compaction_top::sent_tokens(std::slice::from_ref(msg));
 
         if keep_tokens + msg_tokens > keep_recent_tokens {
             break;
@@ -130,19 +130,6 @@ pub fn select_messages_respecting_boundaries(
             .any(|m| classify_message(m) == MessageKind::User);
 
     (to_compact, to_keep, is_split_turn)
-}
-
-/// Estimate tokens for a single message.
-pub fn estimate_message_tokens(msg: &LlmMessage) -> usize {
-    let content_len: usize = msg
-        .content
-        .iter()
-        .map(|b| match b {
-            ContentBlock::Text { text } => text.len(),
-            _ => 50, // Estimate for other blocks
-        })
-        .sum();
-    (content_len + 20) / 4 + 4 // CHARS_PER_TOKEN = 4, +4 overhead
 }
 
 /// Build turn prefix messages for split-turn handling.

@@ -69,6 +69,10 @@ pub struct ParkedRun {
     /// shown again, and the run waits for the period to start again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub declined: bool,
+    /// The nightly memory pass is what waits: it goes on under the limits
+    /// it started with (`security::memory_gate::is_memory_run`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub memory_run: bool,
 }
 
 impl ParkedRun {
@@ -200,6 +204,7 @@ impl Parking {
                 resets_at,
                 actor: prior.as_ref().and_then(|p| p.actor.clone()),
                 declined: prior.as_ref().is_some_and(|p| p.declined),
+                memory_run: prior.as_ref().is_some_and(|p| p.memory_run),
             };
             if disrupted.kind != PEKO_LIMIT && disrupted.kind != VISITOR_BUDGET {
                 for other in runs.values_mut() {
@@ -235,6 +240,7 @@ impl Parking {
                 session_id: session_id.to_string(),
                 conversation,
                 brought_forward_at: None,
+                memory_run: false,
                 ..waiting.clone()
             };
             runs.insert(session_id.to_string(), run.clone());
@@ -343,6 +349,17 @@ impl Parking {
             run.brought_forward_at = Some(now);
             (true, true)
         })
+    }
+
+    /// The nightly memory pass is what waits in `session_id`.
+    pub fn note_memory_run(&self, session_id: &str) {
+        self.with(|runs| match runs.get_mut(session_id) {
+            Some(run) if !run.memory_run => {
+                run.memory_run = true;
+                ((), true)
+            }
+            _ => ((), false),
+        });
     }
 
     /// Whom a visitor-budget park acts for (ADR-141 D8).

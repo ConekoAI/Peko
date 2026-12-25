@@ -100,8 +100,8 @@ pub trait CompactorBackend: Send + Sync + 'static {
     /// Hydrate the worker's quota state from the persisted per-session
     /// snapshot (compaction audit fix #4). The compaction driver calls
     /// this once per run, before the first [`Self::should_request`]
-    /// gate, so `max_compactions_per_session` / `cooldown_seconds` /
-    /// `max_consecutive_auto` apply per-session rather than per-run.
+    /// gate, so `cooldown_seconds` and the stop after useless summaries
+    /// apply per-session rather than per-run.
     ///
     /// Default: no-op — stateless/test backends compile unchanged.
     async fn hydrate_limits_state(&self, _state: CompactionLimitsState) {}

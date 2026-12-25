@@ -68,7 +68,8 @@ pub use rate_limit::{
 pub use retry_after::{extract_body_delay, parse_retry_after_header};
 pub use retry_config::ProviderRetryConfig;
 pub use retryable_error::{
-    BodyStringClassifier, Disruption, RetryClassification, RetryClassifier, RetryableError,
+    refusal, BodyStringClassifier, Disruption, Refusal, RetryClassification, RetryClassifier,
+    RetryableError,
 };
 pub use traits::{
     ChatOptions, ChatResponse, DeferredToolsMode, ProviderCompat, ServiceTier, StopReason,

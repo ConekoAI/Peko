@@ -99,6 +99,11 @@ pub const PROJECT_INSTRUCTIONS_MAX_BYTES: usize = 32 * 1024;
 /// ([`HotKb::restricted_to`]).
 pub const KB_SCOPE_RESTRICTED: &str = "restricted";
 
+/// The whole of a `kb_scope` prompt section that opens the hot set. It is
+/// said, never implied: a section that is missing or empty is a filter
+/// that did not answer.
+pub const KB_SCOPE_UNRESTRICTED: &str = "unrestricted";
+
 /// The principal's hot kb set for one run, loaded under
 /// [`HOT_KB_BUDGET_BYTES`]. Each member is `None` when its file is
 /// missing, blank, or unreadable (absence renders absent).
@@ -205,7 +210,8 @@ impl HotKb {
     }
 
     /// The hot set a run may see under `scope`, the `kb_scope` prompt
-    /// section (ADR-113 D6). Empty scope: all of it. Otherwise the first
+    /// section (ADR-113 D6). [`KB_SCOPE_UNRESTRICTED`]: all of it. An
+    /// empty scope: none of the files a scope can name. Otherwise the first
     /// line is [`KB_SCOPE_RESTRICTED`] and each further line is a
     /// workspace-relative path the run may read, or with a `!` before it
     /// may not; `.` is the whole workspace. `MEMORY.md`, `CONVENTIONS.md`,
@@ -216,7 +222,7 @@ impl HotKb {
     #[must_use]
     pub fn restricted_to(mut self, scope: &str) -> Self {
         let mut lines = scope.lines().map(str::trim).filter(|l| !l.is_empty());
-        if lines.next().is_none() {
+        if lines.next() == Some(KB_SCOPE_UNRESTRICTED) {
             return self;
         }
         let paths: Vec<&str> = lines.collect();
@@ -659,8 +665,11 @@ mod tests {
             role_note: Some("r".into()),
             memories: Vec::new(),
         };
-        assert_eq!(full().restricted_to(""), full());
-        assert_eq!(full().restricted_to("  \n"), full());
+        assert_eq!(full().restricted_to(KB_SCOPE_UNRESTRICTED), full());
+        for unanswered in ["", "  \n"] {
+            let closed = full().restricted_to(unanswered);
+            assert_eq!(closed, full().restricted_to(KB_SCOPE_RESTRICTED));
+        }
         let seeded = full().restricted_to("restricted\npublic\nkb/CONVENTIONS.md\n");
         assert_eq!(seeded.memory, None);
         assert_eq!(seeded.index, None);
@@ -896,8 +905,11 @@ mod tests {
             ("memory/shopping.md", &memory_file("Not under shop/", "s")),
         ]);
         let load = || HotKb::load(tmp.path(), "");
-        assert_eq!(load().restricted_to("").memories.len(), 4);
-        assert!(load().restricted_to("restricted").memories.is_empty());
+        let open = load().restricted_to(KB_SCOPE_UNRESTRICTED);
+        assert_eq!(open.memories.len(), 4);
+        for closed in ["", "restricted"] {
+            assert!(load().restricted_to(closed).memories.is_empty());
+        }
         assert!(load()
             .restricted_to("restricted\npublic")
             .memories

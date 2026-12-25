@@ -563,7 +563,7 @@ impl SessionRuntime for SessionManagerRuntime {
         let llm_messages: Vec<LlmMessage> = {
             let mut manager = self.session_manager.write().await;
             if let Ok(Some(handle)) = manager.open_session(session_key).await {
-                handle.load_history().await?
+                handle.load_record().await?
             } else {
                 // Fallback: try loading directly from storage
                 let sessions_dir = manager.sessions_dir().cloned();

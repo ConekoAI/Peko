@@ -218,7 +218,13 @@
     "replyWithheld": "Une réponse a été retenue : les règles du propriétaire ne l'autorisent pas.",
     "budgetSpent": "Ce peko a dépensé ce qu'il peut dépenser pour cette conversation. Il répondra de nouveau le {{when}}.",
     "pausedUntil": "Cette conversation est en pause jusqu'au {{when}}.",
-    "paused": "Cette conversation est en pause."
+    "paused": "Cette conversation est en pause.",
+    "modelKeyRefused": "{{peko}} ne peut pas utiliser son modèle : le fournisseur a refusé la clé. En attendant, ses tâches planifiées réessaient environ une fois par heure. Enregistrez une clé valide ou choisissez un autre modèle, et elles reprendront d'elles-mêmes.",
+    "modelNoKey": "{{peko}} ne peut pas utiliser son modèle : il n'y a pas de clé pour ce modèle. En attendant, ses tâches planifiées réessaient environ une fois par heure. Enregistrez une clé valide ou choisissez un autre modèle, et elles reprendront d'elles-mêmes.",
+    "modelNotSetUp": "{{peko}} ne peut pas utiliser son modèle : le modèle n'est pas configuré ici, ou son fournisseur ne le propose pas. En attendant, ses tâches planifiées réessaient environ une fois par heure. Enregistrez une clé valide ou choisissez un autre modèle, et elles reprendront d'elles-mêmes.",
+    "jobKeyRefused": "La tâche planifiée « {{job}} » de {{peko}} ne peut pas utiliser le modèle qui lui est attribué : le fournisseur a refusé la clé. En attendant, elle réessaie environ une fois par heure. Enregistrez une clé valide ou demandez à {{peko}} de donner un autre modèle à la tâche, et elle reprendra d'elle-même.",
+    "jobNoKey": "La tâche planifiée « {{job}} » de {{peko}} ne peut pas utiliser le modèle qui lui est attribué : il n'y a pas de clé pour ce modèle. En attendant, elle réessaie environ une fois par heure. Enregistrez une clé valide ou demandez à {{peko}} de donner un autre modèle à la tâche, et elle reprendra d'elle-même.",
+    "jobNotSetUp": "La tâche planifiée « {{job}} » de {{peko}} ne peut pas utiliser le modèle qui lui est attribué : le modèle n'est pas configuré ici, ou son fournisseur ne le propose pas. En attendant, elle réessaie environ une fois par heure. Enregistrez une clé valide ou demandez à {{peko}} de donner un autre modèle à la tâche, et elle reprendra d'elle-même."
   },
   "select": {
     "select": "Sélectionner",

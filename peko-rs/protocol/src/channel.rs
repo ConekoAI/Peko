@@ -487,6 +487,11 @@ pub const NOTICE_CONVERSATION_PAUSED: &str = "conversation_paused";
 pub const NOTICE_APPROVAL_NEEDED: &str = "approval_needed";
 /// The peko asks its owner for a secret (`id`, `peko`).
 pub const NOTICE_SECRET_REQUESTED: &str = "secret_requested";
+/// The peko's model cannot be used, so its scheduled jobs try once an hour
+/// (`peko`, `reason`: `key_refused`, `no_key` or `no_model`). With `job`, it
+/// is only the scheduled job of that name that cannot use a model, the one
+/// it is set to.
+pub const NOTICE_MODEL_UNUSABLE: &str = "model_unusable";
 
 impl Notice {
     /// A notice with no arguments.

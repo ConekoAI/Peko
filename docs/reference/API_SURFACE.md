@@ -650,7 +650,8 @@ it is answered.
 
 | Component | Module | Purpose |
 |-----------|--------|---------|
-| `HotKb` / `HotKb::load(workspace, role_name)` / `HotKb::total_bytes` | `peko_engine::prompt::memory` (re-exported from `peko_engine`) | Loads `kb/MEMORY.md`, `kb/CONVENTIONS.md`, `kb/index.md` and `kb/roles/<role>.md` under one shared budget; blank or missing files are `None`. `memories` holds every `kb/memory/` file with a description (ADR-129); `memory_list()` is that list under its cap, and `restricted_to` keeps only the memories a scope's paths name |
+| `HotKb` / `HotKb::load(workspace, role_name)` / `HotKb::total_bytes` | `peko_engine::prompt::memory` (re-exported from `peko_engine`) | Loads `kb/MEMORY.md`, `kb/CONVENTIONS.md`, `kb/index.md` and `kb/roles/<role>.md` under one shared budget; blank or missing files are `None`. `memories` holds every `kb/memory/` file with a description (ADR-129); `memory_list()` is that list under its cap, and `restricted_to` keeps only the memories a scope's paths name: all of them for `KB_SCOPE_UNRESTRICTED`, none for an empty scope |
+| `KB_SCOPE_SECTION` / `KB_SCOPE_RESTRICTED` / `KB_SCOPE_UNRESTRICTED` | `peko_engine::prompt::{renderer, memory}` | The section that says which hot kb files a run may see. `KbScopePromptHandler` answers for every run, owner runs included. When it does not (not registered, or past its time limit), the owner's run sees all of them with a warning in the log, and any other run, or one with no stamp, sees none |
 | `MemoryEntry` / `MemoryList` / `KB_MEMORY_DIR` / `MEMORY_LIST_MAX_BYTES` (8 KiB) / `MEMORY_DESCRIPTION_MAX_BYTES` (200) / `description_of` / `frontmatter_field` / `frontmatter_body` | `peko_engine::prompt::memory` | A memory file as listed, the capped list (`lines`, `hidden`), and the frontmatter readers the list and the memory gate share (ADR-129) |
 | `HOT_KB_BUDGET_BYTES` (32 KiB) / `HOT_KB_SECTION_MAX_BYTES` (4 KiB) / `HOT_KB_MEMORY_FLOOR_BYTES` (8 KiB) | `peko_engine::prompt::memory` | The shared budget, the per-file cap of the four small members, and memory's guaranteed share once those and a full memory list are counted |
 | `PROJECT_INSTRUCTIONS_MAX_BYTES` | `peko_engine::prompt::memory` | The cap, in UTF-8 bytes including the notice |
@@ -807,7 +808,13 @@ future slot. `cron.result` audit details include `scheduled_at`, `finished_at`,
 `peko_cron::INTERRUPTED_STATUS` (`"interrupted"`, a run cut short by a daemon
 restart), `peko_cron::SKIPPED_STATUS` (`"skipped"`, a fire coalesced with
 previous work still in flight), `DEFERRED_STATUS` and `STOPPED_STATUS` are run
-statuses that leave a job's `consecutive_failures` unchanged;
+statuses that leave a job's `consecutive_failures` unchanged.
+`MODEL_UNUSABLE_STATUS` (`"model_unusable"`, the model cannot be used with the
+present settings) counts as a failure, but slows the job down at its limit
+instead of disabling it (`CronJob::waits_for_model`), a one-shot from its first
+fire. `CronJob::own_model` is the model a job names itself, and
+`CronScheduler::resume_switched_off` turns on a job that earlier versions
+disabled for this;
 `peko_cron::status_resets_failures` is the one rule the scheduler and the attention heartbeat share. When an async task times
 out, `AsyncExecutor` signals the task body's abort channel and gives it two
 seconds before dropping it, so work the body started outside its own future (an
@@ -1311,7 +1318,7 @@ Pages are a pure read model over the stitched event log.
 | `compaction_summary_message(events, boundary_idx)` | `peko_session::message_conversion` | The summary message for a compaction boundary; takes the full event list so the footer can list the pages |
 | `COMPACTION_SUMMARY_PREFIX` | `peko_session::message_conversion` | Shared `"[Conversation Summary"` prefix for both summary construction sites + the driver's summary-message locator |
 | `SessionCore`/`SessionView::archived_pages_footer` (defaulted) | `peko_session::session_core` | Live-path footer source: the compaction driver calls it right after `record_compaction` and appends the result to the installed summary message |
-| `CompactionDriver::with_force_compact` / `force_compact_once` | `peko_engine::compaction_driver` | Run-scoped forced compaction: consumed on the first `check_and_compact`, fires with `CompactionPhase::StandaloneTurn`, bypassing the threshold / cooldown / consecutive-auto gates |
+| `CompactionDriver::with_force_compact` / `force_compact_once` | `peko_engine::compaction_driver` | Run-scoped forced compaction: consumed on the first `check_and_compact`, fires with `CompactionPhase::StandaloneTurn`, bypassing the threshold, the cooldown and the stop after useless summaries |
 | `AgenticLoop::with_force_compact` / `Agent::with_force_compact` / `ExecutionConfig.force_compact` | `peko_engine::agentic_loop`, `agents::agent`, `agents::subagent_executor` | Carrier chain for the compact action's force flag (config → run closure → child `Agent` → loop → driver) |
 | `ExecutionConfig.{conversation, conversation_channel}` / `AgentConfig.conversation_channel` / `Agent::with_conversation_channel` / `AgentView::conversation_channel` / `TurnPromptContext.conversation_channel` | `agents::subagent_executor`, `agents::agent_config`, `agents::agent`, `peko_engine::agent_view`, `peko_engine::prompt::context` | Conversation mode for peer-ingress turns: skips the subagent wrapper, loads prior session history, and renders the peer's DM channel into the `{{session_context}}` prompt section |
 | `SubagentExecutor::compact_and_execute` / `SubagentRuntime::compact_and_execute` | `agents::subagent_executor`, `tools::builtin::messaging` | `Agent` `action:"compact"` — starts a continuation run that force-compacts first, then processes the prompt; guard stack is `resume_preflight` with `AttachKind::Compact` (no spawned-only gate) |

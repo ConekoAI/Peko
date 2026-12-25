@@ -104,7 +104,9 @@ fn plan_work(
 }
 
 /// The names of the principal's other jobs whose last run failed after
-/// `job`'s last turn (any time, when it has had none).
+/// `job`'s last turn (any time, when it has had none). A job whose model
+/// cannot be used is news until it is slowed down; its hourly tries after
+/// that are not, and would wake the principal for each.
 fn failed_since(job: &CronJob, jobs: &[CronJob]) -> Vec<String> {
     jobs.iter()
         .filter(|other| other.id != job.id && other.principal_id == job.principal_id)
@@ -115,6 +117,9 @@ fn failed_since(job: &CronJob, jobs: &[CronJob]) -> Vec<String> {
                     && s != "running"
                     && peko_cron::status_resets_failures(s) == Some(false)
             })
+        })
+        .filter(|other| {
+            !(other.waits_for_model() && other.consecutive_failures > other.retry_budget())
         })
         .filter(|other| match (other.last_run, job.last_run) {
             (Some(failed_at), Some(last_turn)) => failed_at > last_turn,
@@ -216,6 +221,19 @@ mod tests {
             failed_since(&fresh, &jobs),
             vec!["old-fail", "new-fail", "slow"]
         );
+    }
+
+    #[test]
+    fn a_job_that_waits_for_a_model_is_news_until_it_is_slowed_down() {
+        let now = Utc::now();
+        let tick = job("keepalive", Some(now - Duration::minutes(10)), None);
+        let mut other = job("report", Some(now), Some(peko_cron::MODEL_UNUSABLE_STATUS));
+        for failures in 1..=peko_cron::DEFAULT_MAX_RETRIES {
+            other.consecutive_failures = failures;
+            assert_eq!(failed_since(&tick, &[other.clone()]), vec!["report"]);
+        }
+        other.consecutive_failures += 1;
+        assert!(failed_since(&tick, &[other]).is_empty(), "an hourly try");
     }
 
     /// ADR-084: a future check-in snoozes a ready step; a check-in wakes

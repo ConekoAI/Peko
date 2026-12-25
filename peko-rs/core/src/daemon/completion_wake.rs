@@ -217,3 +217,105 @@ async fn written_by_a_person(
     let channel = turns.session_channel(session).await;
     channel.is_some() && !turns.in_group(channel.as_ref().map(|c| c.0.as_str())).await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::async_exec::executor::wake::uninstall_completion_wake_handler;
+    use crate::daemon::cron_engine::tests::{done, Talking};
+    use peko_tools_core::{ActingFor, Origin, Tool as _};
+
+    /// An agent of the nightly pass starts one of its own and ends before
+    /// it. The late answer, taken from strangers' conversations, starts a
+    /// turn in the first agent's session: that turn keeps the pass's
+    /// limits. The same turn after any other scheduled run has everything.
+    #[tokio::test(flavor = "multi_thread")]
+    // Both the process's wake hook and `PEKO_HOME` (`Talking`) are set here.
+    #[serial_test::serial]
+    #[serial_test::serial(wake_hook)]
+    async fn an_agents_late_answer_to_the_memory_pass_keeps_its_limits() {
+        for (job, limited) in [("memory", true), ("keepalive", false)] {
+            let t = Talking::new().await;
+            let observability = Arc::new(peko_observability::Observability::new("test"));
+            install_completion_wake(
+                Arc::clone(&t.manager),
+                t.manager.shared_inbox_registry(),
+                Arc::clone(&observability),
+                t.manager.channel_port().unwrap(),
+            );
+            let agent = crate::tools::builtin::messaging::caller_aware::CallerAwareAgentTool::new(
+                Arc::downgrade(&t.manager),
+                observability,
+            );
+            assert_eq!(agent.name(), "Agent");
+            t.manager
+                .tooling()
+                .catalog()
+                .register(
+                    Arc::new(agent),
+                    crate::tools::metadata::ToolSource::BuiltIn,
+                    &t.principal.id,
+                )
+                .await;
+            std::fs::create_dir_all(t.principal.workspace_path.join("roles")).unwrap();
+            std::fs::write(
+                t.principal.workspace_path.join("roles/worker.md"),
+                "---\ndescription: d\n---\n\nYou read.\n",
+            )
+            .unwrap();
+
+            t.adapter.queue_tool_call(
+                "t1",
+                "Agent",
+                serde_json::json!({"action": "new", "path": "reader", "wait": true,
+                    "role": "worker", "prompt": "READ THE DAY"}),
+            );
+            t.adapter.queue_tool_call(
+                "t2",
+                "Agent",
+                serde_json::json!({"action": "new", "path": "/reader/part",
+                    "role": "worker", "prompt": "READ ONE PART"}),
+            );
+            // The reader's next call and its agent's come in either order.
+            t.adapter.queue_text("first");
+            let first = t.adapter.hold_last();
+            t.adapter.queue_text("second");
+            let second = t.adapter.hold_last();
+            t.adapter.queue_text("the pass is done");
+            t.adapter.queue_text("noted");
+            let stamp = ActingFor {
+                origin: Origin::Cron { job_id: job.into() },
+                ..ActingFor::runtime()
+            };
+            let (manager, id) = (Arc::clone(&t.manager), t.principal.id.clone());
+            let pass = tokio::spawn(async move {
+                manager
+                    .receive_trunk(id, "[pass] go".into(), None, stamp)
+                    .await
+                    .map(|r| r.content)
+                    .map_err(|e| e.to_string())
+            });
+            t.until_asked(4).await;
+            let (reader, part) = if t.asked(2).contains("READ THE DAY") {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            reader.notify_one();
+            done(pass).await.unwrap();
+            part.notify_one();
+            t.until_asked(6).await;
+            uninstall_completion_wake_handler();
+
+            assert!(t.asked(5).contains("Background work completed"), "{job}");
+            let offered = t.adapter.recorded_requests()[5].tools.clone();
+            assert!(offered.iter().any(|tool| tool.name == "Read"), "{job}");
+            assert_eq!(
+                offered.iter().any(|tool| tool.name == "Bash"),
+                !limited,
+                "{job}: the turn is offered {:?}",
+                offered.iter().map(|tool| &tool.name).collect::<Vec<_>>()
+            );
+        }
+    }
+}

@@ -336,7 +336,7 @@ impl AgenticLoop {
     /// `action = "compact"`): the compaction driver built for this run
     /// fires a `CompactionPhase::StandaloneTurn` compaction on
     /// iteration 1 regardless of the threshold / cooldown /
-    /// consecutive-auto gates, then continues with the run's prompt.
+    /// useless-summary gates, then continues with the run's prompt.
     #[must_use]
     pub fn with_force_compact(mut self, force: bool) -> Self {
         self.force_compact = force;
@@ -967,14 +967,16 @@ impl AgenticLoop {
         // smaller window is trimmed when the endpoint refuses it
         // (`stream_with_eviction`).
         // The driver pins the value once at run start.
-        let context_window = if self.agent.has_llm_resolver() {
-            provider
-                .context_window()
-                .map(|n| n as usize)
-                .unwrap_or(FALLBACK_CONTEXT_WINDOW_TOKENS)
-        } else {
-            FALLBACK_CONTEXT_WINDOW_TOKENS
-        };
+        let mut context_window = provider
+            .context_window()
+            .map_or(FALLBACK_CONTEXT_WINDOW_TOKENS, |n| n as usize);
+        // Conversations and other child runs are handed their model and
+        // carry no resolver. On a larger window they are still summarized
+        // at the assumed size: every turn sends the whole conversation, and
+        // letting it grow further would cost the owner more per message.
+        if !self.agent.has_llm_resolver() {
+            context_window = context_window.min(FALLBACK_CONTEXT_WINDOW_TOKENS);
+        }
         // A fresh compactor for this run, charged to the loop's meter.
         let compactor_backend = self.compactor_factory.build(Arc::clone(&self.quota_meter));
         // Compaction config comes from the loop's
@@ -2141,6 +2143,20 @@ impl AgenticLoop {
             session
                 .add_assistant(accumulated_text.clone(), None, Some(iteration_usage))
                 .await?;
+
+            // The answer is saved; a summary made beside it is too, for the
+            // next turn. A stop only ends the wait: the answer is complete.
+            compaction_driver
+                .finish_pending(&mut messages, session, async {
+                    match &self.cancel {
+                        Some(cancel) => cancel.cancelled().await,
+                        None => std::future::pending().await,
+                    }
+                })
+                .await;
+            if let Some(usage) = compaction_driver.last_compaction_usage() {
+                total_usage.accumulate(&usage);
+            }
 
             // Note: We don't emit AssistantText here because the content has already
             // been streamed via AssistantDelta events. Emitting AssistantText would

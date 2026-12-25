@@ -203,6 +203,7 @@ pub fn prompt(
         .collect();
     let listed: Vec<String> = memories
         .iter()
+        .filter(|(_, description)| !description.is_empty())
         .map(|(name, description)| format!("- {name}: {description}"))
         .collect();
     let words: Vec<String> = owner_words
@@ -633,7 +634,8 @@ pub struct Outcome {
     pub note: Option<String>,
 }
 
-/// Memory files that exist, by name, with their descriptions.
+/// Memory files that exist, by name, with their descriptions: empty for
+/// one that has none and so is on no list.
 fn list_memories(workspace: &Path) -> Vec<(String, String)> {
     let root = workspace.join(memory_gate::MEMORY_FILES_DIR);
     let mut out = Vec::new();
@@ -662,10 +664,9 @@ fn list_memories(workspace: &Path) -> Vec<(String, String)> {
                     .replace('\\', "/");
                 let description =
                     peko_engine::prompt::memory::frontmatter_field(&text, "description")
-                        .map(str::to_string);
-                if let Some(description) = description {
-                    out.push((name, description));
-                }
+                        .unwrap_or_default()
+                        .to_string();
+                out.push((name, description));
             }
         }
     }

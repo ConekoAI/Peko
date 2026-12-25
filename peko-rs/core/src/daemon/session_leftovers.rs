@@ -250,13 +250,19 @@ pub(crate) async fn wake_turns(
     session: &str,
 ) {
     for _ in 0..MAX_WAKE_CHAIN {
-        let pending = match inboxes.peek_inbox(inbox_key).await {
-            Some(inbox) => !inbox.is_empty().await,
-            None => false,
+        let Some(inbox) = inboxes.peek_inbox(inbox_key).await else {
+            return;
         };
-        if !pending {
+        if inbox.is_empty().await {
             return;
         }
+        // What the nightly pass's agents found in other people's
+        // conversations is taken in under the pass's limits.
+        let origin = if inbox.memory_run_waiting().await {
+            crate::security::memory_gate::memory_run_origin()
+        } else {
+            peko_tools_core::Origin::Wake
+        };
         // e.g. the session was deleted underneath us, or the trunk refused
         // a resume: the items stay queued for the session's next run.
         if let Err(e) = turn_and_post(
@@ -265,7 +271,7 @@ pub(crate) async fn wake_turns(
             principal,
             session,
             WAKE_TURN_MARKER,
-            peko_tools_core::Origin::Wake,
+            origin,
             None,
         )
         .await
@@ -498,6 +504,38 @@ mod tests {
         assert!(t.asked(1).contains("Any rain?"));
     }
 
+    /// A stop can come when the answer is complete and the turn only waits
+    /// for a summary. The answer stands, as the session already has it.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_stop_after_the_answer_does_not_take_it_back() {
+        let t = Talking::new().await;
+        let (session, _) = conversation(&t).await;
+        t.adapter.queue_text("It is cold out.");
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let stop = cancel.clone();
+        let turns = t.manager.peer_child_turns_for(&t.principal).await.unwrap();
+        let origin = peko_tools_core::Origin::Ingress { channel: None };
+        let answered = turns
+            .drive_turn_streaming(
+                &session,
+                "Is it cold out?",
+                // The loop tells what it used once the answer is saved.
+                Arc::new(move |event| {
+                    if matches!(event, peko_engine::AgenticEvent::Usage { .. }) {
+                        stop.cancel();
+                    }
+                }),
+                Some(cancel.clone()),
+                None,
+                turns.root_stamp(None, &session, origin).await,
+            )
+            .await
+            .unwrap();
+        assert!(cancel.is_cancelled());
+        assert_eq!(answered.final_text, "It is cold out.");
+    }
+
     /// The peko's `Agent` tool runs a turn in a person's conversation (the
     /// trunk tells its owner something). A message the person sends
     /// meanwhile is queued for that turn, and answered after it when the
@@ -605,6 +643,9 @@ mod tests {
         }
         async fn len(&self) -> usize {
             peko_session::AsyncInboxLike::len(&self.inbox).await
+        }
+        async fn memory_run_waiting(&self) -> bool {
+            peko_session::AsyncInboxLike::memory_run_waiting(&self.inbox).await
         }
         async fn peer_messages_waiting(&self) -> usize {
             peko_session::AsyncInboxLike::peer_messages_waiting(&self.inbox).await

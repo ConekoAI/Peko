@@ -5,6 +5,7 @@
 //! ahead of the principal's own identity.
 
 use async_trait::async_trait;
+use peko_engine::prompt::memory::KB_SCOPE_UNRESTRICTED;
 use peko_tools_core::{ActingFor, Origin, Trust};
 
 use crate::security::{access, path_rows, policy, proposals};
@@ -175,8 +176,10 @@ async fn owner_name_for(
 }
 
 /// Says which hot kb files a visitor's run may see (ADR-113 D6): the
-/// `kb_scope` section, which the renderer reads and never shows. Empty
-/// for the owner's runs, unless a row of their column keeps a path back.
+/// `kb_scope` section, which the renderer reads and never shows. The
+/// owner's runs are unrestricted unless a row of their column keeps a path
+/// back, and that is said too: the renderer takes silence for a failure
+/// and shows a visitor nothing.
 #[derive(Debug, Default)]
 pub struct KbScopePromptHandler;
 
@@ -195,7 +198,11 @@ impl crate::tools::prompt_sections::PromptSectionProvider for KbScopePromptHandl
             .clone()
             .unwrap_or_else(ActingFor::unattributed);
         if input.workspace.as_os_str().is_empty() {
-            return stamp.is_untrusted().then(|| kb_scope(&[]));
+            return Some(if stamp.is_untrusted() {
+                kb_scope(&[])
+            } else {
+                KB_SCOPE_UNRESTRICTED.to_string()
+            });
         }
         let ws = crate::security::floor::resolve(&input.workspace);
         let keys = crate::security::actor_keys(input.channel_port.as_deref());
@@ -224,10 +231,11 @@ impl crate::tools::prompt_sections::PromptSectionProvider for KbScopePromptHandl
         let marks = marks(&owner.rows, &|path| {
             owner.denial(&ws, path, false).is_none()
         });
-        marks
-            .iter()
-            .any(|(_, open)| !open)
-            .then(|| kb_scope(&marks))
+        Some(if marks.iter().any(|(_, open)| !open) {
+            kb_scope(&marks)
+        } else {
+            KB_SCOPE_UNRESTRICTED.to_string()
+        })
     }
 }
 
@@ -1496,7 +1504,7 @@ mod tests {
     }
 
     /// ADR-113 D6: the scope section names what a visitor may read, and
-    /// is empty for runs the file does not bind.
+    /// says so for runs the file does not bind.
     #[tokio::test]
     async fn the_kb_scope_follows_the_access_file() {
         use crate::tools::prompt_sections::PromptSectionProvider as _;
@@ -1516,11 +1524,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(alice, "restricted\ndrafts\nkb/MEMORY.md");
-        for trust in [Trust::Owner] {
-            assert!(KbScopePromptHandler
-                .render(&input(ws.path(), stamp(trust)))
-                .await
-                .is_none());
+        for workspace in [ws.path(), std::path::Path::new("")] {
+            let owner = KbScopePromptHandler
+                .render(&input(workspace, stamp(Trust::Owner)))
+                .await;
+            assert_eq!(owner.as_deref(), Some(KB_SCOPE_UNRESTRICTED));
         }
         let mut detached = stamp(Trust::Untrusted);
         detached.compartment = peko_tools_core::Compartment::Detached;
@@ -1696,7 +1704,7 @@ mod tests {
                 let scope = KbScopePromptHandler
                     .render(&input(ws.path(), stamp(trust)))
                     .await
-                    .unwrap_or_default();
+                    .unwrap();
                 let hot = HotKb::load(ws.path(), "").restricted_to(&scope);
                 assert_eq!(hot.memory.is_some(), shown, "{trust:?} {target} {row}");
                 assert!(hot.index.is_some(), "{trust:?} {target} {row}");

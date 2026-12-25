@@ -284,6 +284,7 @@ impl AsyncExecutor {
                 status,
                 completed_at: chrono::Utc::now(),
                 parent_session_key: parent_session_key.clone(),
+                from_memory_run: claimed.config.from_memory_run,
             };
             let inbox = self
                 .inbox_registry

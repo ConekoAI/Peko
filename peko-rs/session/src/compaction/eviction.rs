@@ -26,8 +26,7 @@ use peko_message::{ContentBlock, LlmMessage, MessageRole};
 
 /// Drop the oldest message and any paired counterpart.
 ///
-/// Returns the number of messages removed (0 if `messages` was
-/// empty).
+/// Returns the number of messages removed.
 ///
 /// Pairing rules:
 /// - If the dropped message is a `Tool` result, the
@@ -41,34 +40,35 @@ use peko_message::{ContentBlock, LlmMessage, MessageRole};
 ///   remaining (newer) messages are searched for a `Tool` result
 ///   with the same `id`, and it is removed too.
 ///
-/// Returns 0 when the list is empty (the eviction caller should not
-/// loop again).
+/// System messages stay: the peko's own instructions, and the summary that
+/// stands for what was said before. Returns 0, and removes nothing, when no
+/// other message would be left (the eviction caller should not loop again).
 pub fn drop_oldest_respecting_pairs(messages: &mut Vec<LlmMessage>) -> usize {
-    if messages.is_empty() {
+    let said = |m: &LlmMessage| m.role != MessageRole::System;
+    let Some(at) = messages.iter().position(said) else {
+        return 0;
+    };
+    let oldest = &messages[at];
+
+    // Case 1: oldest is a tool result — its call goes too.
+    // Case 2: oldest is an assistant with a tool call — so does the result.
+    let call = first_tool_result_call_id(oldest)
+        .and_then(|id| messages.iter().position(has_tool_call_with_id(&id)));
+    let result = first_tool_call_id(oldest)
+        .and_then(|id| messages.iter().position(has_tool_result_with_id(&id)));
+
+    let mut going = vec![at];
+    going.extend(call);
+    going.extend(result);
+    going.sort_unstable();
+    going.dedup();
+    if messages.iter().filter(|m| said(m)).count() <= going.len() {
         return 0;
     }
-    let oldest = messages.remove(0);
-    let mut removed = 1;
-
-    // Case 1: oldest is a tool result — drop the matching call above
-    // it.
-    if let Some(call_id) = first_tool_result_call_id(&oldest) {
-        if let Some(pos) = messages.iter().position(has_tool_call_with_id(&call_id)) {
-            messages.remove(pos);
-            removed += 1;
-        }
+    for &i in going.iter().rev() {
+        messages.remove(i);
     }
-
-    // Case 2: oldest is an assistant with a tool call — drop the
-    // matching result below.
-    if let Some(call_id) = first_tool_call_id(&oldest) {
-        if let Some(pos) = messages.iter().position(has_tool_result_with_id(&call_id)) {
-            messages.remove(pos);
-            removed += 1;
-        }
-    }
-
-    removed
+    going.len()
 }
 
 /// Returns the `tool_call_id` of the first
@@ -141,6 +141,36 @@ mod tests {
         let mut msgs: Vec<LlmMessage> = vec![];
         assert_eq!(drop_oldest_respecting_pairs(&mut msgs), 0);
         assert!(msgs.is_empty());
+    }
+
+    /// Without its prompt a peko answers as nobody in particular.
+    #[test]
+    fn the_prompt_the_summary_and_the_last_message_stay() {
+        let mut msgs = vec![
+            LlmMessage::system("You are Ada."),
+            LlmMessage::system("[Conversation Summary] They met."),
+            user_msg("first"),
+            assistant_with_tool_call("tc1", "Read"),
+            LlmMessage::tool_result("tc1", "Read", "file contents", false),
+            user_msg("last"),
+        ];
+        assert_eq!(drop_oldest_respecting_pairs(&mut msgs), 1);
+        assert_eq!(drop_oldest_respecting_pairs(&mut msgs), 2);
+        assert_eq!(drop_oldest_respecting_pairs(&mut msgs), 0);
+        let roles: Vec<_> = msgs.iter().map(|m| m.role).collect();
+        assert_eq!(
+            roles,
+            [MessageRole::System, MessageRole::System, MessageRole::User]
+        );
+
+        // A turn's own call and result are not taken apart either.
+        let mut msgs = vec![
+            LlmMessage::system("You are Ada."),
+            assistant_with_tool_call("tc1", "Read"),
+            LlmMessage::tool_result("tc1", "Read", "file contents", false),
+        ];
+        assert_eq!(drop_oldest_respecting_pairs(&mut msgs), 0);
+        assert_eq!(msgs.len(), 3);
     }
 
     #[test]

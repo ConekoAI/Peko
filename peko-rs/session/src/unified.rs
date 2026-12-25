@@ -720,7 +720,9 @@ impl Session {
     /// boundary — one System-role summary message (the same text the
     /// live compaction path produces, stamped with
     /// [`crate::message_conversion::COMPACTION_BOUNDARY_METADATA_KEY`])
-    /// followed only by the messages recorded after the boundary.
+    /// followed by the recent messages the compactor kept and those
+    /// recorded after the boundary
+    /// ([`crate::message_conversion::messages_beside_summary`]).
     /// Without this, the full pre-compaction transcript replays into
     /// the LLM context after every restart.
     async fn load_history_native(&self) -> Result<Vec<LlmMessage>> {
@@ -733,17 +735,38 @@ impl Session {
             {
                 messages.push(summary);
             }
-            messages.extend(
-                events[boundary_idx + 1..]
-                    .iter()
-                    .filter_map(event_to_llm_message),
-            );
+            messages.extend(crate::message_conversion::messages_beside_summary(
+                &events,
+                boundary_idx,
+            ));
             return Ok(messages);
         }
 
         let messages: Vec<LlmMessage> = events.iter().filter_map(event_to_llm_message).collect();
 
         Ok(messages)
+    }
+
+    /// The session's own record since its last compaction: the summary
+    /// and what was recorded after it, without the kept messages a run
+    /// also loads ([`Self::load_history`]). For showing a session.
+    pub async fn load_record(&self) -> Result<Vec<LlmMessage>> {
+        let events = self.storage.load_events(&self.id).await?;
+        let boundary = crate::message_conversion::latest_compaction_boundary(&events);
+        let summary = boundary
+            .and_then(|i| crate::message_conversion::compaction_summary_message(&events, i));
+        let after = events[boundary.map_or(0, |i| i + 1)..]
+            .iter()
+            .filter_map(event_to_llm_message);
+        Ok(summary.into_iter().chain(after).collect())
+    }
+
+    /// See [`crate::message_conversion::locate_messages`].
+    pub async fn locate_messages(&self, messages: &[LlmMessage]) -> Result<Vec<Option<String>>> {
+        let events = self.storage.load_events(&self.id).await?;
+        Ok(crate::message_conversion::locate_messages(
+            &events, messages,
+        ))
     }
 
     // ============================================================
@@ -772,6 +795,13 @@ impl Session {
                 details,
             )
             .await?;
+
+        // The last reply's total is what the conversation measured before.
+        // Left alone, it would have the next turn summarize it again.
+        self.last_total_tokens = tokens_after;
+        if let Err(e) = self.sync_index_message_count(false).await {
+            tracing::warn!("Failed to update index for session {}: {}", self.id, e);
+        }
 
         // Retention (page_limit): the boundary just closed a page —
         // rotate out the oldest pages when the session is over its
@@ -817,20 +847,27 @@ impl Session {
             return Ok(0);
         }
         // Drop the first `overflow` closed pages: everything up to and
-        // including the `overflow`-th boundary from the front.
-        let mut seen = 0usize;
-        let mut keep_from = events.len();
+        // including the `overflow`-th boundary from the front. A page
+        // holding messages the next run still loads stays until the
+        // compaction after it.
+        let first_kept = crate::message_conversion::latest_compaction_boundary(&events)
+            .map_or(0, |boundary| {
+                crate::message_conversion::first_kept_event(&events, boundary)
+            });
+        let mut pruned = 0usize;
+        let mut keep_from = 0usize;
         for (idx, event) in events.iter().enumerate() {
+            let still_loaded = idx >= first_kept && event.as_message().is_some();
+            if pruned == overflow || still_loaded {
+                break;
+            }
             if crate::pages::is_compaction_boundary(event) {
-                seen += 1;
-                if seen == overflow {
-                    keep_from = idx + 1;
-                    break;
-                }
+                pruned += 1;
+                keep_from = idx + 1;
             }
         }
         self.storage.prune_head(&self.id, keep_from).await?;
-        Ok(overflow)
+        Ok(pruned)
     }
 
     /// [`Self::prune_overflow`] + persist `pruned_pages` through this
@@ -920,9 +957,9 @@ impl Session {
     // ADR-022: Single-File Session + Derived Context Cache
     // ============================================================
 
-    /// ADR-053 D1: raw events from the newest compaction boundary
-    /// (inclusive) to the end of the stitched log — the session's
-    /// live cache window as **verbatim `SessionEvent`s**.
+    /// ADR-053 D1: the newest compaction boundary and the events a run
+    /// loads beside it — the session's live cache window as
+    /// `SessionEvent`s.
     ///
     /// This is the storage-level counterpart of
     /// [`Self::load_history_native`]'s LLM-level window: where the
@@ -930,10 +967,40 @@ impl Session {
     /// returns the raw events untouched so a caller can re-append them
     /// into another session byte-for-byte (Agent tool `action =
     /// "branch"`). A boundary-less session returns every event.
+    ///
+    /// The boundary comes first even though the messages kept beside it
+    /// are older: in the other session it must close off whatever was
+    /// there. So it no longer names how far it goes, and the kept replies
+    /// no longer say how long the conversation was before it.
     pub async fn events_since_last_boundary(&self) -> Result<Vec<SessionEvent>> {
         let events = self.storage.load_events(&self.id).await?;
-        let start = crate::message_conversion::latest_compaction_boundary(&events).unwrap_or(0);
-        Ok(events[start..].to_vec())
+        let Some(boundary) = crate::message_conversion::latest_compaction_boundary(&events) else {
+            return Ok(events);
+        };
+        let mut window = vec![events[boundary].clone()];
+        if let SessionEvent::System(sys) = &mut window[0] {
+            if let Some(details) = sys
+                .detail
+                .get_mut("details")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                details.remove("summarized_through");
+            }
+        }
+        let kept_from = crate::message_conversion::first_kept_event(&events, boundary);
+        for event in events[..boundary].iter().skip(kept_from) {
+            let Some(mut message) = event.as_message() else {
+                continue;
+            };
+            if let crate::message::RoleMetadata::Assistant { usage, .. } =
+                &mut message.role_metadata
+            {
+                *usage = peko_message::TokenUsage::default();
+            }
+            window.push(SessionEvent::MessageV2(message));
+        }
+        window.extend_from_slice(&events[boundary + 1..]);
+        Ok(window)
     }
 
     /// Append a generic event to the source-of-truth JSONL file.
@@ -1821,6 +1888,239 @@ mod tests {
             "copied boundary must render as the summary: {summary_text}"
         );
         assert_eq!(first_text(&dst_history[1]), "post-boundary question");
+    }
+
+    async fn kept_part_session(dir: &std::path::Path) -> Session {
+        crate::jsonl::SessionStorage::new(dir.to_path_buf())
+            .create_session("kept", None)
+            .await
+            .unwrap();
+        let peer = peko_subject::ActorRef::User("default".into());
+        Session::open_by_id("test-agent", "kept", dir, Some(&peer))
+            .await
+            .unwrap()
+    }
+
+    /// Summarize all but the last `keep` messages a run loads, as the
+    /// compaction driver does.
+    async fn summarize_all_but(session: &mut Session, keep: usize, number: usize) {
+        let mut sent = vec![LlmMessage::system("prompt")];
+        sent.extend(session.load_history().await.unwrap());
+        let ids = session.locate_messages(&sent).await.unwrap();
+        let covered = sent.len() - keep;
+        let through = ids[..covered].iter().rev().flatten().next().cloned();
+        assert!(through.is_some());
+        let details = crate::compaction::CompactionDetails {
+            summarized_through: through,
+            ..Default::default()
+        };
+        let summary = format!("summary {number}");
+        session
+            .record_compaction(&summary, covered - 1, 90_000, 500, number, Some(&details))
+            .await
+            .unwrap();
+    }
+
+    /// What a run loads, one short text a message.
+    fn outline(history: &[LlmMessage]) -> Vec<String> {
+        history
+            .iter()
+            .map(|m| match &m.content[0] {
+                peko_message::ContentBlock::ToolCall { id, .. } => format!("call {id}"),
+                peko_message::ContentBlock::ToolResult { tool_call_id, .. } => {
+                    format!("result {tool_call_id}")
+                }
+                _ => match first_text(m).split_once("messages]:\n") {
+                    Some((_, summary)) => summary.lines().next().unwrap().to_string(),
+                    None => first_text(m).to_string(),
+                },
+            })
+            .collect()
+    }
+
+    /// The messages a summary leaves out are loaded beside it, also when
+    /// the next summary comes before they are summarized.
+    #[tokio::test]
+    async fn a_run_loads_the_messages_a_summary_kept() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut session = kept_part_session(dir.path()).await;
+        let usage = || {
+            Some(peko_message::TokenUsage {
+                input: 90_000,
+                total: 90_000,
+                ..Default::default()
+            })
+        };
+        session.add_user("q1").await.unwrap();
+        session.add_assistant("a1", None, usage()).await.unwrap();
+        session.add_user("q2").await.unwrap();
+        session
+            .add_assistant_with_blocks(
+                vec![peko_message::ContentBlock::ToolCall {
+                    id: "c1".into(),
+                    name: "Read".into(),
+                    arguments: serde_json::json!({}),
+                }],
+                None,
+                None,
+                usage(),
+            )
+            .await
+            .unwrap();
+        session
+            .add_tool_result("c1", "Read", "file", false)
+            .await
+            .unwrap();
+        session.add_assistant("a2", None, usage()).await.unwrap();
+
+        summarize_all_but(&mut session, 3, 1).await;
+        assert_eq!(session.last_total_tokens, 500, "the size it has now");
+        let history = session.load_history().await.unwrap();
+        assert_eq!(
+            outline(&history),
+            ["summary 1", "call c1", "result c1", "a2"]
+        );
+        assert!(
+            history.iter().all(|m| m.usage.is_none()),
+            "what a reply used before the summary is not the size now"
+        );
+        // A person reading the session sees what follows the summary.
+        let record = session.load_record().await.unwrap();
+        assert_eq!(outline(&record), ["summary 1"]);
+
+        // The second summary reaches into what the first one kept.
+        session.add_user("q3").await.unwrap();
+        summarize_all_but(&mut session, 2, 2).await;
+        let history = session.load_history().await.unwrap();
+        assert_eq!(outline(&history), ["summary 2", "a2", "q3"]);
+
+        // One that covers no more than the one before keeps the same.
+        summarize_all_but(&mut session, 2, 3).await;
+        let history = session.load_history().await.unwrap();
+        assert_eq!(outline(&history), ["summary 3", "a2", "q3"]);
+    }
+
+    /// A boundary written before `summarized_through` existed closes off
+    /// all before it, for the summary after it too.
+    #[tokio::test]
+    async fn an_older_summary_covers_all_before_it() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut session = kept_part_session(dir.path()).await;
+        session.add_user("q1").await.unwrap();
+        session
+            .record_compaction("older", 1, 100, 10, 1, None)
+            .await
+            .unwrap();
+        session.add_user("q2").await.unwrap();
+        assert_eq!(
+            outline(&session.load_history().await.unwrap()),
+            ["older", "q2"]
+        );
+        summarize_all_but(&mut session, 1, 2).await;
+        assert_eq!(
+            outline(&session.load_history().await.unwrap()),
+            ["summary 2", "q2"]
+        );
+    }
+
+    /// What a run sends is not all saved, and loading merges messages of
+    /// one role. What is not found moves the place back, never forward.
+    #[tokio::test]
+    async fn messages_are_located_when_they_do_not_pair_up_with_events() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut session = kept_part_session(dir.path()).await;
+        for text in ["same", "one", "two"] {
+            session.add_user(text).await.unwrap();
+        }
+        session.add_assistant("same", None, None).await.unwrap();
+        session.add_user("same").await.unwrap();
+        let events = session.storage.load_events("kept").await.unwrap();
+        let id_of = |n: usize| {
+            let mut stored = events.iter().filter(|e| e.as_message().is_some());
+            Some(stored.nth(n).unwrap().envelope().id.clone())
+        };
+
+        let mut merged = LlmMessage::user("one");
+        merged.content.extend(LlmMessage::user("two").content);
+        let sent = [
+            LlmMessage::system("prompt"),
+            LlmMessage::user("same"),
+            merged,
+            LlmMessage::user("never saved"),
+            LlmMessage::assistant("same"),
+            LlmMessage::user("same"),
+        ];
+        assert_eq!(
+            session.locate_messages(&sent).await.unwrap(),
+            [
+                Some(String::new()),
+                id_of(0),
+                id_of(2),
+                None,
+                id_of(3),
+                id_of(4)
+            ]
+        );
+    }
+
+    /// A page limit does not delete messages the next run loads.
+    #[tokio::test]
+    async fn pruning_leaves_the_kept_messages() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut session = kept_part_session(dir.path()).await;
+        for text in ["q1", "q2", "q3"] {
+            session.add_user(text).await.unwrap();
+        }
+        summarize_all_but(&mut session, 2, 1).await;
+        summarize_all_but(&mut session, 1, 2).await;
+        assert_eq!(session.list_pages().await.unwrap().len(), 2);
+
+        // q3 is in the first page, over the limit of one closed page.
+        let mut meta = crate::metadata::SessionMetadata::new("kept", "test-agent", "kept.jsonl");
+        meta.page_limit = Some(1);
+        session.ensure_metadata_controller();
+        let controller = session.metadata_controller.as_mut().unwrap();
+        controller.create_metadata(meta).await.unwrap();
+        assert_eq!(session.enforce_page_limit().await.unwrap(), 0);
+        assert_eq!(
+            outline(&session.load_history().await.unwrap()),
+            ["summary 2", "q3"]
+        );
+
+        // Once a summary covers it, both pages go.
+        session.add_user("q4").await.unwrap();
+        summarize_all_but(&mut session, 1, 3).await;
+        assert_eq!(
+            outline(&session.load_history().await.unwrap()),
+            ["summary 3", "q4"]
+        );
+        assert_eq!(session.list_pages().await.unwrap().len(), 1);
+    }
+
+    /// A branch starts from what the source would load, behind a boundary
+    /// that closes off what the other session held before.
+    #[tokio::test]
+    async fn a_branch_gets_the_kept_messages() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut session = kept_part_session(dir.path()).await;
+        for text in ["q1", "q2", "q3"] {
+            session.add_user(text).await.unwrap();
+        }
+        summarize_all_but(&mut session, 1, 1).await;
+        session.add_user("q4").await.unwrap();
+        let window = session.events_since_last_boundary().await.unwrap();
+        assert!(crate::pages::is_compaction_boundary(&window[0]));
+
+        let other = tempfile::TempDir::new().unwrap();
+        let mut branch = kept_part_session(other.path()).await;
+        branch.add_user("before the overwrite").await.unwrap();
+        for event in &window {
+            branch.append_event(event).await.unwrap();
+        }
+        assert_eq!(
+            outline(&branch.load_history().await.unwrap()),
+            ["summary 1", "q3", "q4"]
+        );
     }
 
     /// ADR-053 D1: a boundary-less session's window is the whole log.

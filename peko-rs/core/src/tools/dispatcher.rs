@@ -1276,7 +1276,9 @@ impl ToolDispatcher {
         // command lines run on the owner's computer, so those need more: the
         // skill's own row (`Skill:standup`), in force here and now and the
         // one that decides the call, or the owner's yes to this very call.
+        // The nightly pass opens a skill to read it and runs none of it.
         base_ctx.skill_commands = tool_name == "Skill"
+            && !crate::security::memory_gate::is_memory_run(&stamp)
             && (stamp.is_owner()
                 || reach.as_ref().is_some_and(|reach| {
                     resources
@@ -1337,6 +1339,7 @@ impl ToolDispatcher {
         .with_workspace(call_workspace.clone().unwrap_or_else(|| ".".to_string()))
         .with_principal_id(caller_principal.map(str::to_string))
         .with_compartment(stamp.compartment.clone())
+        .with_memory_run(crate::security::memory_gate::is_memory_run(&stamp))
         .with_executor(principal_async.map(|bound| bound.executor))
         .with_cancel_signal(task_cancel);
 
@@ -1541,6 +1544,18 @@ impl ToolDispatcher {
                             Dispatched::refused(text, Outcome::Error)
                         }
                     });
+                }
+            }
+            // What the nightly pass writes is notes, never something that
+            // runs later: text it read would run without its limits.
+            if write && crate::security::memory_gate::is_memory_run(&stamp) {
+                if let Some(reason) =
+                    memory_run_write_refusal(workspace.as_deref(), &target, &tool_name, &params)
+                        .await
+                {
+                    self.emit_floor_denial(call, &stamp, &reason).await;
+                    let text = format!("Error: {reason}");
+                    return Ok(Dispatched::refused(text, Outcome::FloorDenied));
                 }
             }
             // ADR-080 D4: a scheduled owner run's write to hot memory that
@@ -1827,7 +1842,6 @@ impl ToolDispatcher {
         params: &Value,
     ) -> MemoryScreen {
         use crate::security::memory_gate::{self, SourceClass, HOT_CONVENTIONS};
-        use crate::tools::builtin::fs::{edit, write};
         let workspace = crate::security::floor::resolve(workspace);
         let target = crate::security::floor::resolve(target);
         let Some(hot) = crate::security::floor::protected_relative(&workspace, &target)
@@ -1840,56 +1854,35 @@ impl ToolDispatcher {
         let read = tokio::fs::read_to_string(&target).await;
         // The file as the call would leave it, so an entry is judged
         // whole even when an edit touches one of its lines.
-        let candidate = match (tool_name, &params["content"], &params["new_string"]) {
-            ("Write", Value::String(content), _) => {
-                let encoding = params["encoding"].as_str().unwrap_or_default();
-                let written = write::decode(content, encoding).map_or_else(
-                    |_| content.clone(),
-                    |bytes| String::from_utf8_lossy(&bytes).into_owned(),
-                );
-                match &read {
-                    Ok(existing) if params["mode"] == "append" => {
-                        let joins = !existing.is_empty()
-                            && !existing.ends_with('\n')
-                            && written.lines().next().is_some_and(|l| !l.trim().is_empty());
-                        if joins && !memory_file {
-                            let text = format!(
-                                "Nothing was written: `{hot}` does not end in a line break, so \
-                                 this would join its last entry. Start `content` with a line \
-                                 break."
-                            );
-                            return MemoryScreen::Done(Dispatched::refused(text, Outcome::Error));
-                        }
-                        format!("{existing}{written}")
-                    }
-                    _ => written,
-                }
+        let candidate = match text_after(&read, &target, tool_name, params) {
+            Some(Ok(text)) => text,
+            // Nothing to judge: the edit changes nothing.
+            Some(Err(e)) => {
+                let text = format!("Error: {e:#}");
+                return MemoryScreen::Done(Dispatched::refused(text, Outcome::Error));
             }
-            ("Edit", _, Value::String(new)) => {
-                let edited = match &read {
-                    Ok(existing) => edit::apply_edit(
-                        existing,
-                        params["old_string"].as_str().unwrap_or_default(),
-                        new,
-                        params["replace_all"].as_bool().unwrap_or(false),
-                        &target,
-                    ),
-                    Err(e) => Err(anyhow::anyhow!(
-                        "Failed to read file: {}: {e}",
-                        target.display()
-                    )),
-                };
-                match edited {
-                    Ok((text, _)) => text,
-                    // Nothing to judge: the edit changes nothing.
-                    Err(e) => {
-                        let text = format!("Error: {e:#}");
-                        return MemoryScreen::Done(Dispatched::refused(text, Outcome::Error));
-                    }
-                }
-            }
-            _ => return MemoryScreen::Pass,
+            None => return MemoryScreen::Pass,
         };
+        if let (Ok(existing), "Write", "append") = (
+            &read,
+            tool_name,
+            params["mode"].as_str().unwrap_or_default(),
+        ) {
+            let joins = !existing.is_empty()
+                && !existing.ends_with('\n')
+                && candidate[existing.len()..]
+                    .lines()
+                    .next()
+                    .is_some_and(|l| !l.trim().is_empty());
+            if joins && !memory_file {
+                let text = format!(
+                    "Nothing was written: `{hot}` does not end in a line break, so \
+                     this would join its last entry. Start `content` with a line \
+                     break."
+                );
+                return MemoryScreen::Done(Dispatched::refused(text, Outcome::Error));
+            }
+        }
         let existing = read.unwrap_or_default();
         // A memory file is one entry: what it says, sourced by its
         // frontmatter (ADR-129 D4).
@@ -2554,6 +2547,72 @@ fn awaiting_owner(filed: anyhow::Result<String>, reason: &str) -> Dispatched {
         success: false,
         outcome,
     }
+}
+
+/// The text `target` holds after a `Write` or `Edit` with `params`, from
+/// what it holds now (`read`): an error when the edit does not apply,
+/// `None` for any other call.
+fn text_after(
+    read: &std::io::Result<String>,
+    target: &std::path::Path,
+    tool_name: &str,
+    params: &Value,
+) -> Option<anyhow::Result<String>> {
+    use crate::tools::builtin::fs::{edit, write};
+    match (tool_name, &params["content"], &params["new_string"]) {
+        ("Write", Value::String(content), _) => {
+            let encoding = params["encoding"].as_str().unwrap_or_default();
+            let written = write::decode(content, encoding).map_or_else(
+                |_| content.clone(),
+                |bytes| String::from_utf8_lossy(&bytes).into_owned(),
+            );
+            Some(Ok(match read {
+                Ok(existing) if params["mode"] == "append" => format!("{existing}{written}"),
+                _ => written,
+            }))
+        }
+        ("Edit", _, Value::String(new)) => Some(match read {
+            Ok(existing) => edit::apply_edit(
+                existing,
+                params["old_string"].as_str().unwrap_or_default(),
+                new,
+                params["replace_all"].as_bool().unwrap_or(false),
+                target,
+            )
+            .map(|(text, _)| text),
+            Err(e) => Err(anyhow::anyhow!(
+                "Failed to read file: {}: {e}",
+                target.display()
+            )),
+        }),
+        _ => None,
+    }
+}
+
+/// Why the nightly pass may not make this write, if it may not: by the
+/// file's place and kind ([`crate::security::floor::memory_run_write_refusal`]),
+/// or because the skill it leaves would run commands when it is opened.
+async fn memory_run_write_refusal(
+    workspace: Option<&std::path::Path>,
+    target: &std::path::Path,
+    tool_name: &str,
+    params: &Value,
+) -> Option<String> {
+    use crate::security::floor;
+    if let Some(reason) = floor::memory_run_write_refusal(workspace, target) {
+        return Some(reason);
+    }
+    if !floor::is_skill_file(target) {
+        return None;
+    }
+    let read = tokio::fs::read_to_string(target).await;
+    let text = text_after(&read, target, tool_name, params)?.ok()?;
+    crate::tools::builtin::skill::may_run_commands(&text).then(|| {
+        "The nightly memory pass writes no skill with command lines (an exclamation mark before \
+         a backtick, or a fence opened with one): they would run when the skill is opened. Write \
+         the steps as plain instructions."
+            .into()
+    })
 }
 
 /// Why a scheduled owner run may not write `target`, when it is a role's

@@ -16,6 +16,7 @@
 
 use peko_message::{LlmMessage, TokenUsage};
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, UNIX_EPOCH};
 
 /// Identifies which point in the agentic loop fired a compaction.
 ///
@@ -47,7 +48,7 @@ pub enum CompactionPhase {
     /// the compact action starts a continuation run with a run-scoped
     /// force-compact flag; the driver consumes it on the first
     /// iteration and fires with this phase (bypassing the threshold /
-    /// cooldown / consecutive-auto gates — the request is explicit).
+    /// cooldown / useless-summary gates — the request is explicit).
     StandaloneTurn,
 }
 
@@ -90,9 +91,6 @@ pub struct CompactionConfig {
     /// Minimum recent conversation to preserve during compaction
     #[serde(default = "default_keep_recent_tokens")]
     pub keep_recent_tokens: usize,
-    /// Maximum compactions per session (quota)
-    #[serde(default = "default_max_compactions_per_session")]
-    pub max_compactions_per_session: usize,
     /// Cooldown between compactions in seconds
     #[serde(default = "default_cooldown_seconds")]
     pub cooldown_seconds: u64,
@@ -114,10 +112,6 @@ fn default_keep_recent_tokens() -> usize {
     20_000
 }
 
-fn default_max_compactions_per_session() -> usize {
-    100
-}
-
 fn default_cooldown_seconds() -> u64 {
     60
 }
@@ -129,7 +123,6 @@ impl Default for CompactionConfig {
             auto_threshold_percent: default_auto_threshold_percent(),
             reserve_tokens: default_reserve_tokens(),
             keep_recent_tokens: default_keep_recent_tokens(),
-            max_compactions_per_session: default_max_compactions_per_session(),
             cooldown_seconds: default_cooldown_seconds(),
         }
     }
@@ -146,9 +139,10 @@ pub struct CompactionEntry {
     pub first_kept_entry_id: String,
     /// Number of messages that were compacted
     pub messages_compacted: usize,
-    /// Approximate tokens before compaction
+    /// Roughly what the model was sent before, tool results included
     pub tokens_before: usize,
-    /// Approximate tokens after compaction
+    /// The same for the messages that replaced them: the system prompt,
+    /// the summary and the recent messages kept
     pub tokens_after: usize,
     /// Compaction number (1st, 2nd, etc.)
     pub compaction_number: usize,
@@ -226,9 +220,8 @@ pub struct CompactionResult {
 ///
 /// Lives on the session index entry (`SessionEntry`) so the per-run
 /// `BackgroundCompactor` hydrates from it at run start and syncs back
-/// on every mutation — making `max_compactions_per_session`,
-/// `cooldown_seconds`, and `max_consecutive_auto` genuinely
-/// per-session rather than per-run, and making the JSONL boundary
+/// on every mutation — making `cooldown_seconds` and the stop after
+/// useless summaries per-session rather than per-run, and making the JSONL boundary
 /// event's `compaction_number` a per-session sequence.
 ///
 /// All fields default to zero / `None`, so a session without
@@ -242,11 +235,32 @@ pub struct CompactionLimitsState {
     /// Last compaction attempt (success or failure) as epoch
     /// milliseconds; drives the cross-run cooldown / failure backoff.
     pub last_compaction_at_ms: Option<u64>,
-    /// Consecutive auto-compactions (gate for `max_consecutive_auto`).
-    pub consecutive_auto: u32,
+    /// Summaries in a row that did not make the conversation smaller.
+    pub consecutive_useless: u32,
     /// Consecutive failed attempts; drives the escalating failure
     /// backoff (`failure_backoff_seconds` in `background.rs`).
     pub consecutive_failures: u32,
+}
+
+/// Useless summaries in a row after which a session is left alone.
+const MAX_CONSECUTIVE_USELESS: u32 = 5;
+
+/// How long it is left alone. The chat may have grown since, so it is
+/// tried again after this.
+const USELESS_RETRY_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+
+impl CompactionLimitsState {
+    /// Whether summarizing this session is not worth a model call for
+    /// now: the last few tries did not make it smaller, and the latest
+    /// was less than a day ago.
+    #[must_use]
+    pub fn gave_up(&self) -> bool {
+        self.consecutive_useless >= MAX_CONSECUTIVE_USELESS
+            && self.last_compaction_at_ms.is_some_and(|ms| {
+                let last = UNIX_EPOCH + Duration::from_millis(ms);
+                last.elapsed().unwrap_or(Duration::ZERO) < USELESS_RETRY_AFTER
+            })
+    }
 }
 
 /// Request envelope passed to the [`super::CompactorBackend`].
@@ -273,6 +287,11 @@ pub struct CompactionRequest {
     /// match pre-PR-3 call sites that construct a request without
     /// specifying a phase.
     pub phase: CompactionPhase,
+    /// How much of the recent conversation to keep as it is, in tokens.
+    pub keep_recent_tokens: usize,
+    /// What the messages may take for the summary to have helped
+    /// ([`super::room_for_messages`]).
+    pub room: usize,
 }
 
 /// Completion outcome from the `BackgroundCompactor` worker.

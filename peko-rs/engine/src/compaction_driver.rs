@@ -17,10 +17,19 @@ use crate::SessionView;
 use anyhow::Result;
 use peko_message::LlmMessage;
 use peko_session::compaction::{
-    CompactionConfig, CompactionPhase, CompactionRequest, CompactionResponse, CompactionResult,
-    Compactor, CompactorBackend,
+    room_for_messages, CompactionConfig, CompactionPhase, CompactionRequest, CompactionResponse,
+    CompactionResult, Compactor, CompactorBackend,
 };
+use std::time::Duration;
 use tracing::{debug, info, warn};
+
+/// The least room for the messages, in tokens, that a summary and the recent
+/// messages beside it fit in; less on a very small window.
+const LEAST_ROOM: usize = 4_000;
+
+/// The longest a run waits for a summary: in the middle of a turn, and
+/// after its final answer.
+const SUMMARY_WAIT: Duration = Duration::from_secs(30);
 
 /// Drives one compaction cycle within the agentic loop.
 ///
@@ -38,6 +47,11 @@ pub struct CompactionDriver {
     context_window: usize,
     /// Receiver for pending background compaction result
     pending_compaction: Option<tokio::sync::oneshot::Receiver<CompactionResponse>>,
+    /// How many messages the pending request was sent
+    messages_sent: usize,
+    /// The last stored event each of those messages holds, to record how
+    /// far the summary goes
+    sent_events: Vec<Option<String>>,
     /// Whether compaction was performed this iteration
     compaction_performed: bool,
     /// Last completed result, used to detect an applied mid-turn summary.
@@ -91,6 +105,8 @@ impl CompactionDriver {
             config,
             context_window,
             pending_compaction: None,
+            messages_sent: 0,
+            sent_events: Vec::new(),
             compaction_performed: false,
             last_compaction_result: None,
             last_compaction_usage: None,
@@ -102,7 +118,7 @@ impl CompactionDriver {
     /// Arm the run-scoped forced compaction (Agent tool
     /// `action = "compact"`). The first `check_and_compact` of this run
     /// fires a `CompactionPhase::StandaloneTurn` compaction regardless
-    /// of the threshold / cooldown / consecutive-auto gates, then the
+    /// of the threshold / cooldown / useless-summary gates, then the
     /// flag is consumed — later iterations gate normally.
     #[must_use]
     pub fn with_force_compact(mut self, force: bool) -> Self {
@@ -154,7 +170,7 @@ impl CompactionDriver {
 
         // Compaction audit fix #4: hydrate the backend's quota state
         // from the session-persisted snapshot before the first gate
-        // check, so the count / cooldown / consecutive limits are
+        // check, so the cooldown and the stop after useless summaries are
         // per-session rather than per-run.
         self.ensure_limits_state_hydrated(session).await;
 
@@ -162,7 +178,7 @@ impl CompactionDriver {
         // "compact"`): the continuation run was launched with the
         // force flag armed. Consume it on first use so it fires
         // exactly once; the forced path bypasses the threshold /
-        // cooldown / consecutive-auto gates in `should_request`
+        // cooldown / useless-summary gates in `should_request`
         // (explicit intent) but still respects an already-pending
         // compaction (`pending_compaction.is_none()` below) and
         // records into the persisted limits state like any
@@ -172,10 +188,11 @@ impl CompactionDriver {
         // Start background compaction if needed and not already running
         if self.pending_compaction.is_none()
             && (forced
-                || self
-                    .backend
-                    .should_request(effective_tokens, self.context_window, &self.config)
-                    .await)
+                || (self.a_summary_can_help(messages)
+                    && self
+                        .backend
+                        .should_request(effective_tokens, self.context_window, &self.config)
+                        .await))
         {
             info!(
                 "Context window approaching limit ({} tokens, last_total={}), checking compaction...",
@@ -282,6 +299,26 @@ impl CompactionDriver {
         // pre-turn gate on a fresh run.
         self.ensure_limits_state_hydrated(session).await;
 
+        // The caller checked only the size. A chat that summaries do not
+        // make smaller would otherwise pay for one after every tool round.
+        // Neither is a provider that fails asked again after each of them.
+        let limits = self.backend.limits_state().await;
+        if !self.a_summary_can_help(messages)
+            || limits.gave_up()
+            || (limits.consecutive_failures > 0
+                && !self
+                    .backend
+                    .should_request(
+                        Compactor::estimate_context_tokens(messages).tokens,
+                        self.context_window,
+                        &self.config,
+                    )
+                    .await)
+        {
+            debug!("Mid-turn compaction skipped: a summary would not help, or recent ones failed");
+            return Ok(false);
+        }
+
         info!(
             "Mid-turn compaction fired ({} messages, runtime snapshot)",
             messages.len(),
@@ -307,7 +344,7 @@ impl CompactionDriver {
         // poll, but loop here until the receiver resolves. A
         // realistic summarization LLM call takes 1–3s; a few
         // hundred 100ms polls is fine.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + SUMMARY_WAIT;
         loop {
             self.poll_background_compaction(messages, session).await;
             if self.compaction_performed || self.pending_compaction.is_none() {
@@ -347,13 +384,16 @@ impl CompactionDriver {
                     );
                 }
                 None => {
-                    // No user message in the compacted list. Shouldn't
-                    // happen mid-turn (we just received tool results
-                    // for an LLM call responding to a user message),
-                    // but degrade gracefully: insert the snapshot at
-                    // the top instead.
-                    warn!("Mid-turn compaction: no user message found; inserting snapshot at top");
-                    messages.insert(0, snapshot_msg);
+                    // The kept tail holds no user message (one large
+                    // tool result can fill it). Below the system
+                    // prompt, not above: a model takes the first
+                    // system message as its prompt.
+                    let at = usize::from(
+                        messages
+                            .first()
+                            .is_some_and(|m| m.role == peko_message::MessageRole::System),
+                    );
+                    messages.insert(at, snapshot_msg);
                 }
             }
         }
@@ -361,6 +401,48 @@ impl CompactionDriver {
         self.compaction_performed = false;
 
         Ok(true)
+    }
+
+    /// Wait for a summary that is still being made, and record it.
+    ///
+    /// For the end of a turn: one that makes a single model call never
+    /// gets back to [`Self::check_and_compact`], and its summary, made
+    /// beside the answer, would be paid for and lost. `stopped` ends the
+    /// wait; recording a finished summary is not interrupted.
+    pub async fn finish_pending<S>(
+        &mut self,
+        messages: &mut Vec<LlmMessage>,
+        session: &S,
+        stopped: impl std::future::Future<Output = ()>,
+    ) where
+        S: SessionView + ?Sized,
+    {
+        let Some(receiver) = self.pending_compaction.take() else {
+            return;
+        };
+        let answer = tokio::select! {
+            biased;
+            () = stopped => return,
+            answer = tokio::time::timeout(SUMMARY_WAIT, receiver) => answer,
+        };
+        match answer {
+            Ok(Ok(response)) => self.apply_response(response, messages, session).await,
+            Ok(Err(_)) => warn!("Background compaction channel closed"),
+            Err(_) => {
+                warn!("Summary not ready {SUMMARY_WAIT:?} after the answer; dropped");
+                // Counted as a failed try and a useless one, or a slow
+                // model would be asked again and again for a summary
+                // nobody gets, each holding up an answer.
+                let mut state = self.backend.limits_state().await;
+                state.last_compaction_at_ms =
+                    u64::try_from(chrono::Utc::now().timestamp_millis()).ok();
+                state.consecutive_failures = state.consecutive_failures.saturating_add(1);
+                state.consecutive_useless = state.consecutive_useless.saturating_add(1);
+                if let Err(e) = session.store_compaction_limits_state(state).await {
+                    warn!("Failed to persist compaction state: {}", e);
+                }
+            }
+        }
     }
 
     /// Reset the driver state (e.g., when starting a new run).
@@ -399,10 +481,9 @@ impl CompactionDriver {
 
     /// Compaction audit fix #4: hydrate the backend's quota state
     /// from the session-persisted snapshot exactly once per run (the
-    /// driver is rebuilt per `run_inner`), so
-    /// `max_compactions_per_session` / `cooldown_seconds` /
-    /// `max_consecutive_auto` are per-session limits rather than
-    /// per-run.
+    /// driver is rebuilt per `run_inner`), so `cooldown_seconds` and
+    /// the stop after useless summaries are per-session limits rather
+    /// than per-run.
     async fn ensure_limits_state_hydrated<S>(&mut self, session: &S)
     where
         S: SessionView + ?Sized,
@@ -430,6 +511,15 @@ impl CompactionDriver {
         }
     }
 
+    /// Whether the messages are what makes the conversation too long. On a
+    /// model with a small window the prompt and the tools alone can be over
+    /// the limit, and no summary changes that. Nor does one help when they
+    /// leave less than it takes itself.
+    fn a_summary_can_help(&self, messages: &[LlmMessage]) -> bool {
+        room_for_messages(messages, self.context_window, &self.config)
+            >= LEAST_ROOM.min(self.context_window / 10)
+    }
+
     async fn start_compaction<S>(
         &mut self,
         messages: &[LlmMessage],
@@ -438,18 +528,44 @@ impl CompactionDriver {
     ) where
         S: SessionView + ?Sized,
     {
+        let room = room_for_messages(messages, self.context_window, &self.config);
         let previous_summary = session
             .load_previous_compaction_summary()
             .await
             .ok()
             .flatten();
+        // Asked now, while the session ends where these messages do. Without
+        // it the messages the compactor keeps would be lost to the next run.
+        self.sent_events = match session.locate_messages(messages).await {
+            Ok(events) => events,
+            Err(error) => {
+                warn!(%error, "No summary: the session could not be read");
+                return;
+            }
+        };
+        // The first place is the prompt's, which the compactor does not
+        // count. A list can go out before it has one.
+        if messages
+            .first()
+            .is_some_and(|m| m.role != peko_message::MessageRole::System)
+        {
+            self.sent_events.insert(0, None);
+        }
         let request = CompactionRequest {
             messages: messages.to_vec(),
             previous_summary,
             phase,
+            // The recent messages and the user's own words, which get as
+            // much again, leave a third of the room to the summary, so
+            // the conversation is under its limit afterwards.
+            keep_recent_tokens: self.config.keep_recent_tokens.min(room / 3),
+            room,
         };
         match self.backend.request(request).await {
-            Ok(receiver) => self.pending_compaction = Some(receiver),
+            Ok(receiver) => {
+                self.pending_compaction = Some(receiver);
+                self.messages_sent = messages.len();
+            }
             Err(error) => warn!(%error, "Failed to start background compaction"),
         }
     }
@@ -459,76 +575,9 @@ impl CompactionDriver {
         S: SessionView + ?Sized,
     {
         if let Some(ref mut receiver) = self.pending_compaction {
-            match tokio::time::timeout(tokio::time::Duration::from_millis(100), receiver).await {
+            match tokio::time::timeout(Duration::from_millis(100), receiver).await {
                 Ok(Ok(response)) => {
-                    match response {
-                        CompactionResponse::Completed(result) => {
-                            // ADR-051 D4: persist the boundary FIRST so
-                            // the page catalog enumerated below includes
-                            // the page this compaction just closed.
-                            // Record compaction entry in session
-                            if let Err(e) = session
-                                .record_compaction(
-                                    &result.entry.summary,
-                                    result.entry.messages_compacted,
-                                    result.entry.tokens_before,
-                                    result.entry.tokens_after,
-                                    result.entry.compaction_number,
-                                    result.entry.details.as_ref(),
-                                )
-                                .await
-                            {
-                                warn!("Failed to record compaction entry: {}", e);
-                            }
-                            // Audit fix #4: persist the worker's quota
-                            // state so the next run hydrates from it.
-                            self.sync_limits_state_to_session(session).await;
-
-                            // ADR-051 D4: append the derived
-                            // `<archived-pages>` catalog footer to the
-                            // summary message before installing it. The
-                            // footer is never stored — the resume path
-                            // (`peko_session::compaction_summary_message`)
-                            // regenerates the identical text from the
-                            // stored events.
-                            let mut result = result;
-                            if let Some(footer) = session.archived_pages_footer().await {
-                                append_archived_pages_footer(&mut result.messages, &footer);
-                            }
-
-                            *messages = result.messages.clone();
-                            self.compaction_performed = true;
-                            self.last_compaction_result = Some(result.clone());
-                            // Stash the summarization LLM call usage
-                            // so the engine loop can fold it into
-                            // `total_usage` after `check_and_compact`
-                            // returns. Previously this cost was
-                            // silently dropped because the compactor
-                            // returned only the summary text.
-                            self.last_compaction_usage = Some(result.usage);
-                            info!(
-                                "Background compaction #{} complete: {} messages → summary, saved {} tokens ({} → {})",
-                                result.entry.compaction_number,
-                                result.entry.messages_compacted,
-                                result.entry.tokens_before - result.entry.tokens_after,
-                                result.entry.tokens_before,
-                                result.entry.tokens_after
-                            );
-                        }
-                        CompactionResponse::NotNeeded => {
-                            debug!("Background compaction: not needed");
-                        }
-                        CompactionResponse::Skipped(reason) => {
-                            debug!("Background compaction skipped: {}", reason);
-                        }
-                        CompactionResponse::Failed(err) => {
-                            warn!("Background compaction failed: {}", err);
-                            // Audit fix #4: a failed attempt mutates
-                            // the cooldown stamp + consecutive-failure
-                            // counter — persist those too.
-                            self.sync_limits_state_to_session(session).await;
-                        }
-                    }
+                    self.apply_response(response, messages, session).await;
                     self.pending_compaction = None;
                 }
                 Ok(Err(_)) => {
@@ -538,6 +587,116 @@ impl CompactionDriver {
                 Err(_) => {
                     // Timeout - compaction still in progress, continue with LLM call
                 }
+            }
+        }
+    }
+
+    /// Record what the worker answered, and put a summary in the place of
+    /// the messages it covers.
+    async fn apply_response<S>(
+        &mut self,
+        response: CompactionResponse,
+        messages: &mut Vec<LlmMessage>,
+        session: &S,
+    ) where
+        S: SessionView + ?Sized,
+    {
+        match response {
+            CompactionResponse::Completed(mut result) => {
+                // What the compactor kept is saved nowhere else, so the
+                // boundary says where it begins.
+                let covered = 1 + result.entry.messages_compacted;
+                let through = self.sent_events.iter().take(covered).rev().flatten().next();
+                if let (Some(through), Some(details)) = (
+                    through,
+                    result
+                        .entry
+                        .details
+                        .as_mut()
+                        .and_then(|d| d.as_object_mut()),
+                ) {
+                    details.insert("summarized_through".to_string(), through.clone().into());
+                }
+                // ADR-051 D4: persist the boundary FIRST so
+                // the page catalog enumerated below includes
+                // the page this compaction just closed.
+                // Record compaction entry in session
+                if let Err(e) = session
+                    .record_compaction(
+                        &result.entry.summary,
+                        result.entry.messages_compacted,
+                        result.entry.tokens_before,
+                        result.entry.tokens_after,
+                        result.entry.compaction_number,
+                        result.entry.details.as_ref(),
+                    )
+                    .await
+                {
+                    warn!("Failed to record compaction entry: {}", e);
+                }
+                // Audit fix #4: persist the worker's quota
+                // state so the next run hydrates from it.
+                self.sync_limits_state_to_session(session).await;
+
+                // ADR-051 D4: append the derived
+                // `<archived-pages>` catalog footer to the
+                // summary message before installing it. The
+                // footer is never stored — the resume path
+                // (`peko_session::compaction_summary_message`)
+                // regenerates the identical text from the
+                // stored events.
+                if let Some(footer) = session.archived_pages_footer().await {
+                    append_archived_pages_footer(&mut result.messages, &footer);
+                }
+
+                // The loop may have gone on while the summary
+                // was made: keep what it added since, and the
+                // system prompt as it is now (a run's first
+                // request goes out before the prompt is rendered).
+                let mut installed = result.messages.clone();
+                if let (Some(now), Some(first)) = (messages.first(), installed.first_mut()) {
+                    if now.role == peko_message::MessageRole::System {
+                        *first = now.clone();
+                    }
+                }
+                let sent = self.messages_sent.min(messages.len());
+                installed.extend(messages.drain(sent..));
+                // What the replies so far used measures the conversation
+                // before the summary.
+                for message in &mut installed {
+                    message.usage = None;
+                }
+                *messages = installed;
+                self.compaction_performed = true;
+                self.last_compaction_result = Some(result.clone());
+                // Stash the summarization LLM call usage
+                // so the engine loop can fold it into
+                // `total_usage` after `check_and_compact`
+                // returns. Previously this cost was
+                // silently dropped because the compactor
+                // returned only the summary text.
+                self.last_compaction_usage = Some(result.usage);
+                info!(
+                    "Background compaction #{} complete: {} messages → summary, saved {} tokens ({} → {})",
+                    result.entry.compaction_number,
+                    result.entry.messages_compacted,
+                    result.entry.tokens_before.saturating_sub(result.entry.tokens_after),
+                    result.entry.tokens_before,
+                    result.entry.tokens_after
+                );
+            }
+            CompactionResponse::NotNeeded => {
+                debug!("Background compaction: not needed");
+            }
+            CompactionResponse::Skipped(reason) => {
+                debug!("Background compaction skipped: {}", reason);
+            }
+            CompactionResponse::Failed(err) => {
+                warn!("Background compaction failed: {}", err);
+                // Audit fix #4: a failed attempt mutates
+                // the cooldown stamp + consecutive-failure
+                // counter — persist those too.
+                self.sync_limits_state_to_session(session).await;
             }
         }
     }
@@ -596,6 +755,8 @@ mod tests {
         /// ADR-051 D4: the archived-pages catalog footer this session
         /// would render from its stored events (`None` = boundary-less).
         footer: Mutex<Option<String>>,
+        /// `summarized_through` of each summary recorded.
+        recorded: Mutex<Vec<Option<String>>>,
     }
 
     impl StubSession {
@@ -605,6 +766,7 @@ mod tests {
                 limits: Mutex::new(peko_session::compaction::CompactionLimitsState::default()),
                 stored_states: Mutex::new(vec![]),
                 footer: Mutex::new(None),
+                recorded: Mutex::default(),
             }
         }
     }
@@ -627,8 +789,12 @@ mod tests {
             _tokens_before: usize,
             _tokens_after: usize,
             _compaction_number: usize,
-            _details: Option<&serde_json::Value>,
+            details: Option<&serde_json::Value>,
         ) -> Result<()> {
+            let through = details
+                .and_then(|d| d["summarized_through"].as_str())
+                .map(String::from);
+            self.recorded.lock().unwrap().push(through);
             Ok(())
         }
         async fn load_previous_compaction_summary(&self) -> Result<Option<String>> {
@@ -690,6 +856,9 @@ mod tests {
         }
         async fn archived_pages_footer(&self) -> Option<String> {
             self.footer.lock().expect("footer mutex poisoned").clone()
+        }
+        async fn locate_messages(&self, messages: &[LlmMessage]) -> Result<Vec<Option<String>>> {
+            Ok((0..messages.len()).map(|i| Some(format!("e{i}"))).collect())
         }
     }
 
@@ -1143,7 +1312,7 @@ mod tests {
                 tokens_after: 100,
                 compaction_number: 1,
                 phase: CompactionPhase::MidTurn,
-                details: None,
+                details: Some(serde_json::json!({})),
             },
             state: peko_session::compaction::CompactionState::default(),
             usage: peko_message::TokenUsage::default(),
@@ -1183,6 +1352,123 @@ mod tests {
                 .unwrap(),
             "report the replacement once"
         );
+    }
+
+    async fn with_a_pending_summary(messages: &mut Vec<LlmMessage>) -> Fixture {
+        let mut f = fixture(true, false);
+        let on_event = event_sink(&f.events);
+        f.driver
+            .check_and_compact(messages, &f.session, &on_event, "run-1")
+            .await
+            .unwrap();
+        drop(on_event);
+        f
+    }
+
+    fn answer_with_a_summary(f: &Fixture, compacted: usize) {
+        let tx = f.backend.senders.lock().unwrap().pop().unwrap();
+        let summary = LlmMessage::system("[Conversation Summary]: summary");
+        assert!(tx
+            .send(completed_response(vec![summary], compacted))
+            .is_ok());
+    }
+
+    /// The summary says how far it goes, whether or not the list had its
+    /// prompt when it was sent: a public community's gets one afterwards.
+    #[tokio::test]
+    async fn a_summary_finished_after_the_answer_is_recorded() {
+        for (prompt, through) in [(true, "e2"), (false, "e1")] {
+            let mut messages = small_messages();
+            if prompt {
+                messages.insert(0, LlmMessage::system("prompt"));
+            }
+            let mut f = with_a_pending_summary(&mut messages).await;
+            if !prompt {
+                messages.insert(0, LlmMessage::system("prompt"));
+            }
+            messages.push(LlmMessage::assistant("the answer"));
+            answer_with_a_summary(&f, 2);
+            f.driver
+                .finish_pending(&mut messages, &f.session, std::future::pending())
+                .await;
+            assert_eq!(
+                *f.session.recorded.lock().unwrap(),
+                [Some(through.to_string())]
+            );
+            assert_eq!(f.session.stored_states.lock().unwrap().len(), 1);
+            assert!(f.driver.last_compaction_usage().is_some(), "counted");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stop_ends_the_wait_for_a_summary() {
+        let mut messages = small_messages();
+        let mut f = with_a_pending_summary(&mut messages).await;
+        answer_with_a_summary(&f, 1);
+        f.driver
+            .finish_pending(&mut messages, &f.session, std::future::ready(()))
+            .await;
+        assert!(f.session.recorded.lock().unwrap().is_empty());
+        assert!(f.session.stored_states.lock().unwrap().is_empty());
+    }
+
+    /// A model too slow for the wait is not asked again on every turn.
+    #[tokio::test(start_paused = true)]
+    async fn a_summary_that_takes_too_long_counts_as_a_failed_try() {
+        let mut messages = small_messages();
+        let mut f = with_a_pending_summary(&mut messages).await;
+        let started = tokio::time::Instant::now();
+        f.driver
+            .finish_pending(&mut messages, &f.session, std::future::pending())
+            .await;
+        assert_eq!(started.elapsed().as_secs(), 30);
+        assert!(f.session.recorded.lock().unwrap().is_empty());
+        let stored = f.session.stored_states.lock().unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].consecutive_failures, 1);
+        assert!(stored[0].last_compaction_at_ms.is_some());
+    }
+
+    /// The loop goes on while a summary is made. What it added since, and
+    /// the prompt it rendered since, are not in the list that was sent.
+    #[tokio::test]
+    async fn a_late_summary_keeps_what_the_loop_added_since() {
+        let mut f = fixture(true, false);
+        let on_event = event_sink(&f.events);
+        let mut messages = vec![
+            LlmMessage::system("placeholder"),
+            LlmMessage::user("old"),
+            LlmMessage::user("question"),
+        ];
+        assert!(!f
+            .driver
+            .check_and_compact(&mut messages, &f.session, &on_event, "run-1")
+            .await
+            .unwrap());
+
+        messages[0] = LlmMessage::system("the real prompt");
+        messages.push(LlmMessage::assistant("calling a tool"));
+        messages.push(tool_result_message());
+        let tx = f.backend.senders.lock().unwrap().pop().unwrap();
+        tx.send(completed_response(
+            vec![
+                LlmMessage::system("placeholder"),
+                LlmMessage::system("[Conversation Summary - 1 messages]:\nsummary"),
+                LlmMessage::user("question"),
+            ],
+            1,
+        ))
+        .unwrap();
+        assert!(f
+            .driver
+            .check_and_compact(&mut messages, &f.session, &on_event, "run-1")
+            .await
+            .unwrap());
+
+        assert_eq!(messages.len(), 5, "{messages:?}");
+        assert_eq!(text_contains(&messages[..1], "the real prompt"), 1);
+        assert_eq!(text_contains(&messages[3..4], "calling a tool"), 1);
+        assert_eq!(messages[4].role, peko_message::MessageRole::Tool);
     }
 
     fn tool_result_message() -> LlmMessage {
@@ -1312,10 +1598,11 @@ mod tests {
         );
     }
 
-    /// Fix 2 fallback: no user message in the compacted list — the
-    /// snapshot goes to the top and the summary still appears once.
+    /// Fix 2 fallback: no user message in the compacted list. The
+    /// snapshot goes right below the system prompt, which must stay first,
+    /// and the summary still appears once.
     #[tokio::test]
-    async fn mid_turn_compaction_without_user_message_inserts_snapshot_at_top() {
+    async fn mid_turn_compaction_without_user_message_keeps_the_prompt_first() {
         let mut f = fixture(false, false);
         let mut messages = vec![
             LlmMessage::system("system prompt"),
@@ -1336,10 +1623,10 @@ mod tests {
         assert_eq!(text_contains(&messages, "[Conversation Summary"), 1);
         assert_eq!(text_contains(&messages, "## Environment Snapshot"), 1);
         assert!(
-            messages[0].content.iter().any(|b| {
+            messages[1].content.iter().any(|b| {
                 matches!(b, peko_message::ContentBlock::Text { text } if text.contains("## Environment Snapshot"))
             }),
-            "snapshot must lead the list when there is no user message"
+            "snapshot must follow the prompt when there is no user message: {messages:?}"
         );
     }
 
@@ -1352,7 +1639,7 @@ mod tests {
         let persisted = peko_session::compaction::CompactionLimitsState {
             compaction_count: 7,
             last_compaction_at_ms: Some(123),
-            consecutive_auto: 2,
+            consecutive_useless: 2,
             consecutive_failures: 1,
         };
         *f.session.limits.lock().expect("limits mutex poisoned") = persisted;
@@ -1382,7 +1669,7 @@ mod tests {
         let worker_state = peko_session::compaction::CompactionLimitsState {
             compaction_count: 3,
             last_compaction_at_ms: Some(42),
-            consecutive_auto: 3,
+            consecutive_useless: 3,
             consecutive_failures: 0,
         };
         *f.backend
@@ -1525,15 +1812,98 @@ mod tests {
         );
     }
 
+    /// A chat that summaries do not make smaller is left alone after a
+    /// tool round too, not only at the start of one.
+    #[tokio::test]
+    async fn mid_turn_stops_after_useless_summaries() {
+        let mut f = fixture(false, false);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        *f.backend
+            .worker_state
+            .lock()
+            .expect("worker_state mutex poisoned") =
+            peko_session::compaction::CompactionLimitsState {
+                compaction_count: 5,
+                last_compaction_at_ms: Some(u64::try_from(now.as_millis()).unwrap()),
+                consecutive_useless: 5,
+                consecutive_failures: 0,
+            };
+        let on_event = event_sink(&f.events);
+        let mut messages = small_messages();
+        let snapshot = peko_session::EnvironmentSnapshot {
+            runtime_environment: "test-os".to_string(),
+        };
+        assert!(!f
+            .driver
+            .compact_mid_turn(&mut messages, &f.session, &on_event, "run-1", snapshot)
+            .await
+            .unwrap());
+        assert_eq!(f.backend.request_calls.load(Ordering::SeqCst), 0);
+    }
+
+    /// Nor is a provider that just failed asked again after every tool
+    /// round. The stub's gate stands for the back-off.
+    #[tokio::test]
+    async fn mid_turn_waits_out_the_back_off_after_a_failure() {
+        for (gate, failures, asked) in [(false, 1, 0), (true, 1, 1), (false, 0, 1)] {
+            let mut f = fixture(false, gate);
+            f.backend.worker_state.lock().unwrap().consecutive_failures = failures;
+            let on_event = event_sink(&f.events);
+            let mut messages = small_messages();
+            let snapshot = peko_session::EnvironmentSnapshot {
+                runtime_environment: "test-os".to_string(),
+            };
+            let turn =
+                f.driver
+                    .compact_mid_turn(&mut messages, &f.session, &on_event, "run-1", snapshot);
+            // The stub never answers one that was asked for.
+            let _ = tokio::time::timeout(Duration::from_millis(300), turn).await;
+            assert_eq!(f.backend.request_calls.load(Ordering::SeqCst), asked);
+        }
+    }
+
+    /// The prompt and the tools take what the provider counted beyond the
+    /// messages. When that alone is over the limit nothing is asked for,
+    /// and nothing is said, unless the peko asked for the summary.
+    #[tokio::test]
+    async fn no_summary_when_the_messages_are_not_what_is_too_long() {
+        for (window, percent, counted, forced, asked) in [
+            (48_000, 80, 34_000, false, 0),
+            (48_000, 80, 34_000, true, 1),
+            (32_000, 80, 15_000, false, 0),
+            (64_000, 80, 34_000, false, 1),
+            // An owner who wants summaries early still gets them.
+            (200_000, 25, 34_000, false, 1),
+        ] {
+            let mut f = fixture(forced, true);
+            f.driver.config.auto_threshold_percent = percent;
+            f.driver.context_window = window;
+            let on_event = event_sink(&f.events);
+            let mut messages = small_messages();
+            messages[1].usage = Some(peko_message::TokenUsage {
+                input: counted,
+                ..Default::default()
+            });
+            f.driver
+                .check_and_compact(&mut messages, &f.session, &on_event, "run-1")
+                .await
+                .unwrap();
+            assert_eq!(f.backend.request_calls.load(Ordering::SeqCst), asked);
+            assert_eq!(f.events.lock().unwrap().len(), asked);
+        }
+    }
+
     /// Fix #4: a Failed response also syncs the worker state (the
     /// failure stamps the cooldown + bumps consecutive failures).
     #[tokio::test]
     async fn driver_persists_worker_state_after_failed_compaction() {
-        let mut f = fixture(false, false);
+        let mut f = fixture(false, true);
         let worker_state = peko_session::compaction::CompactionLimitsState {
             compaction_count: 1,
             last_compaction_at_ms: Some(42),
-            consecutive_auto: 1,
+            consecutive_useless: 1,
             consecutive_failures: 2,
         };
         *f.backend

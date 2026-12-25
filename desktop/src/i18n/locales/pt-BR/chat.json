@@ -218,7 +218,13 @@
     "replyWithheld": "Uma resposta foi retida: as regras do dono não a permitem.",
     "budgetSpent": "Este peko já gastou o que pode gastar nesta conversa. Ele volta a responder em {{when}}.",
     "pausedUntil": "Esta conversa está em pausa até {{when}}.",
-    "paused": "Esta conversa está em pausa."
+    "paused": "Esta conversa está em pausa.",
+    "modelKeyRefused": "{{peko}} não consegue usar o modelo: o provedor recusou a chave. Até isso ser resolvido, as tarefas agendadas tentam cerca de uma vez por hora. Salve uma chave válida ou escolha outro modelo, e elas voltam a funcionar sozinhas.",
+    "modelNoKey": "{{peko}} não consegue usar o modelo: não há chave para ele. Até isso ser resolvido, as tarefas agendadas tentam cerca de uma vez por hora. Salve uma chave válida ou escolha outro modelo, e elas voltam a funcionar sozinhas.",
+    "modelNotSetUp": "{{peko}} não consegue usar o modelo: o modelo não está configurado aqui ou o provedor não o oferece. Até isso ser resolvido, as tarefas agendadas tentam cerca de uma vez por hora. Salve uma chave válida ou escolha outro modelo, e elas voltam a funcionar sozinhas.",
+    "jobKeyRefused": "A tarefa agendada \"{{job}}\" de {{peko}} não consegue usar o modelo definido para ela: o provedor recusou a chave. Até isso ser resolvido, ela tenta cerca de uma vez por hora. Salve uma chave válida ou peça a {{peko}} para dar outro modelo à tarefa, e ela volta a funcionar sozinha.",
+    "jobNoKey": "A tarefa agendada \"{{job}}\" de {{peko}} não consegue usar o modelo definido para ela: não há chave para ele. Até isso ser resolvido, ela tenta cerca de uma vez por hora. Salve uma chave válida ou peça a {{peko}} para dar outro modelo à tarefa, e ela volta a funcionar sozinha.",
+    "jobNotSetUp": "A tarefa agendada \"{{job}}\" de {{peko}} não consegue usar o modelo definido para ela: o modelo não está configurado aqui ou o provedor não o oferece. Até isso ser resolvido, ela tenta cerca de uma vez por hora. Salve uma chave válida ou peça a {{peko}} para dar outro modelo à tarefa, e ela volta a funcionar sozinha."
   },
   "select": {
     "select": "Selecionar",

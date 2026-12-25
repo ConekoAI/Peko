@@ -99,9 +99,10 @@ pub(crate) async fn msg_id_of(
 }
 
 /// Whom the calling run's posts are marked as written for (ADR-134 D9):
-/// `owner` only when it acts for the owner and no visitor started it.
+/// `owner` only when it acts for the owner, no visitor started it, and it is
+/// not the nightly memory pass.
 pub(crate) fn acted_for(ctx: &peko_tools_core::ToolContext) -> Option<String> {
-    let owner = ctx.acting_for.as_ref()?.writes_for_owner();
+    let owner = crate::security::memory_gate::writes_for_owner(ctx.acting_for.as_ref()?);
     Some(if owner { "owner" } else { "visitor" }.to_string())
 }
 

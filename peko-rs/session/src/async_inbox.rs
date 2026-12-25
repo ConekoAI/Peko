@@ -31,6 +31,8 @@ pub struct CompletionEnvelope {
     pub status: AsyncTaskStatus,
     pub completed_at: DateTime<Utc>,
     pub parent_session_key: String,
+    /// See `CompletionEvent::from_memory_run`.
+    pub from_memory_run: bool,
 }
 
 /// Envelope form of a `host::SteeringMessage`.
@@ -100,6 +102,13 @@ pub trait AsyncInboxLike: Send + Sync + 'static {
     /// call to the background while one waits. Default 0 (test stubs).
     async fn peer_messages_waiting(&self) -> usize {
         0
+    }
+
+    /// Whether a queued completion answers the nightly memory pass
+    /// (`CompletionEnvelope::from_memory_run`). Default `false` (test
+    /// stubs).
+    async fn memory_run_waiting(&self) -> bool {
+        false
     }
 
     /// Convenience: `self.len() == 0`. Mirrors `Vec::is_empty`.

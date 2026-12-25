@@ -977,6 +977,7 @@ async fn test_executor_cancel() {
                 wake_on_completion: true,
                 principal_root_session_key: None,
                 compartment: peko_tools_core::Compartment::Internal,
+                from_memory_run: false,
                 principal_id: peko_subject::PrincipalId::system().clone(),
                 deliver_completion: true,
                 progress: None,

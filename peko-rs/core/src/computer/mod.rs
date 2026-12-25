@@ -1208,6 +1208,7 @@ impl ComputerDesk {
             },
             completed_at: Utc::now(),
             parent_session_key: session.to_string(),
+            from_memory_run: false,
         };
         let inbox = inbox
             .get_or_create(&peko_session::inbox_key(principal_id, session))

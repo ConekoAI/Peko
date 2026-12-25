@@ -258,6 +258,11 @@ impl SessionHandle {
         base.load_history().await
     }
 
+    /// See [`Session::load_record`].
+    pub async fn load_record(&self) -> Result<Vec<peko_message::LlmMessage>> {
+        self.base.read().await.load_record().await
+    }
+
     /// Get session metadata (via shared controller)
     pub async fn get_metadata(&self) -> Result<SessionMetadata> {
         let mut controller = self.metadata.write().await;
@@ -1282,13 +1287,14 @@ impl SessionManager {
         // Carry the compaction limits state: the branch's transcript
         // contains the parent's compaction boundary events, so the
         // per-session sequence (`compaction_number`) and the
-        // per-session gates (count / cooldown / consecutive limits)
+        // per-session gates (cooldown / useless summaries)
         // must continue from the parent's values — resetting them
         // would renumber the next boundary from 1 and collide with the
         // copied history (ADR-051 D2).
         new_metadata.compaction_count = parent_metadata.compaction_count;
         new_metadata.last_compaction_at = parent_metadata.last_compaction_at;
-        new_metadata.consecutive_auto_compactions = parent_metadata.consecutive_auto_compactions;
+        new_metadata.consecutive_useless_compactions =
+            parent_metadata.consecutive_useless_compactions;
         new_metadata.consecutive_compaction_failures =
             parent_metadata.consecutive_compaction_failures;
 
@@ -1367,8 +1373,8 @@ impl SessionManager {
     /// Carry the source session's compaction counters onto the target
     /// session (ADR-053 D1). The branch child's transcript contains the
     /// source's compaction boundary events, so the per-session
-    /// `compaction_number` sequence and the per-session gates (count /
-    /// cooldown / consecutive limits) must continue from the source's
+    /// `compaction_number` sequence and the per-session gates (cooldown /
+    /// useless summaries) must continue from the source's
     /// values — resetting them would renumber the child's next boundary
     /// from 1 and collide with the copied history (the same rule
     /// `branch_session_by_id` applies). Errors when either session does
@@ -1385,7 +1391,7 @@ impl SessionManager {
             .ok_or_else(|| anyhow::anyhow!("Session {to_session} not found"))?;
         to.compaction_count = from.compaction_count;
         to.last_compaction_at = from.last_compaction_at;
-        to.consecutive_auto_compactions = from.consecutive_auto_compactions;
+        to.consecutive_useless_compactions = from.consecutive_useless_compactions;
         to.consecutive_compaction_failures = from.consecutive_compaction_failures;
         controller.update_metadata(to).await
     }
@@ -2879,7 +2885,7 @@ mod tests {
         let parent_state = crate::compaction::CompactionLimitsState {
             compaction_count: 3,
             last_compaction_at_ms: Some(1_700_000_000_000),
-            consecutive_auto: 2,
+            consecutive_useless: 2,
             consecutive_failures: 1,
         };
         let mut manager = SessionManager::new()

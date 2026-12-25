@@ -88,6 +88,88 @@ pub(crate) fn stated_status(msg: &str) -> Option<u16> {
     })
 }
 
+/// Why a provider will not serve a model with the settings it was asked
+/// with. Sending the request again cannot help; a person has to change
+/// the key or the model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The key was refused (HTTP 401, or a 403 that is not about what the
+    /// request says).
+    Key,
+    /// The provider does not offer the model.
+    Model,
+}
+
+/// The [`Refusal`] a provider's error states, or `None` for any other
+/// error. Goes by the stated status alone, never by digits elsewhere in
+/// the text, and a 403 about a quota or a bill is a disruption, not a
+/// refused key; one about blocked or flagged content says nothing about
+/// the key, which the next request may use. A missing model is a 404 about
+/// a model or the code `model_not_found`: a bare 400 or 404 says too
+/// little, so a 400 counts only in the words of a provider that answers a
+/// wrong key or an unknown model with one.
+#[must_use]
+pub fn refusal(err: &anyhow::Error) -> Option<Refusal> {
+    let msg = err.to_string();
+    let status = stated_status(&msg)?;
+    if BodyStringClassifier.classify(err).disruption().is_some() {
+        return None;
+    }
+    match status {
+        403 if is_about_content(&msg) => None,
+        401 | 403 => Some(Refusal::Key),
+        // Google ("Please pass a valid API key") and xAI.
+        400 if contains_any(&msg, &["valid API key", "Incorrect API key"]) => Some(Refusal::Key),
+        // OpenRouter, DeepSeek and Mistral.
+        400 if contains_any(
+            &msg,
+            &[
+                "is not a valid model ID",
+                "Model Not Exist",
+                "invalid_model",
+            ],
+        ) =>
+        {
+            Some(Refusal::Model)
+        }
+        404 if msg.to_ascii_lowercase().contains("model") => Some(Refusal::Model),
+        400..=499 if msg.contains("model_not_found") => Some(Refusal::Model),
+        _ => None,
+    }
+}
+
+/// Whether an error says the provider would not take what the request
+/// says. "Flagged" and "blocked" are also said of accounts and keys, so
+/// they count only next to a word for the content.
+fn is_about_content(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    if contains_any(
+        &lower,
+        &[
+            "moderat",
+            "content policy",
+            "content_policy",
+            "content filter",
+            "content_filter",
+            "content violates",
+            "safety filter",
+            "flagged_input",
+        ],
+    ) {
+        return true;
+    }
+    ["content", "input", "message", "output", "prompt", "request"]
+        .iter()
+        .any(|what| {
+            ["blocked", "flagged"].iter().any(|done| {
+                lower.contains(&format!("{done} {what}"))
+                    || ["", " is", " was", " has been", "s were"]
+                        .iter()
+                        .any(|be| lower.contains(&format!("{what}{be} {done}")))
+            })
+        })
+}
+
 /// The first of `codes` the message reports: the status it states, or,
 /// when it states none, one of them written as a word of its own.
 fn reported_status(msg: &str, codes: &[u16]) -> Option<u16> {
@@ -523,6 +605,82 @@ mod classification_tests {
     fn terminal_insufficient_quota() {
         let c = classify("HTTP error 429: insufficient_quota");
         assert_eq!(c, RetryClassification::QuotaExceeded);
+    }
+
+    /// A provider that will not answer this text has not refused the key.
+    #[test]
+    fn a_403_about_the_content_is_not_a_refused_key() {
+        for body in [
+            r#"{"error":{"message":"openai/gpt-5 requires moderation on OpenAI. Your input was flagged for \"violence\".","code":403,"metadata":{"reasons":["violence"],"flagged_input":"..."}}}"#,
+            r#"{"code":"permission_denied","error":"Content violates usage guidelines. Team: t, API key ID: k, Failed check: SAFETY_CHECK_TYPE_CYBER"}"#,
+            r#"{"error":{"code":"content_filter","message":"The response was filtered"}}"#,
+            "Your request was blocked.",
+            "This prompt has been blocked by our Content Policy",
+            "Blocked content",
+            "Some of your messages were flagged",
+            "The text you sent was moderated",
+        ] {
+            let error = anyhow::anyhow!("HTTP error 403: {body}");
+            assert_eq!(refusal(&error), None, "{body}");
+        }
+        // The account or the key is what is refused here.
+        for body in [
+            "Your account has been flagged for unusual activity",
+            "This API key has been blocked",
+            "Your account is blocked. Write to us to request a review.",
+            "Your account is blocked. Request a review.",
+            "Requests to this API method are blocked.",
+            r#"{"error":{"message":"Your authentication token does not have access","type":"permission_error"}}"#,
+        ] {
+            let error = anyhow::anyhow!("HTTP error 403: {body}");
+            assert_eq!(refusal(&error), Some(Refusal::Key), "{body}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_is_read_from_the_stated_status() {
+        let said = |s: &str| refusal(&anyhow::anyhow!("{s}"));
+        for (msg, want) in [
+            ("HTTP error 401: bad key", Some(Refusal::Key)),
+            ("HTTP error 403: not allowed", Some(Refusal::Key)),
+            (
+                "HTTP error 404: {\"type\":\"not_found_error\",\"message\":\"model: x\"}",
+                Some(Refusal::Model),
+            ),
+            (
+                "HTTP error 400: {\"code\":\"model_not_found\"}",
+                Some(Refusal::Model),
+            ),
+            // Google, then xAI: a wrong key is a 400 there.
+            (
+                "HTTP error 400: [{\"error\":{\"code\":400,\"message\":\"Please pass a valid \
+                 API key\",\"status\":\"INVALID_ARGUMENT\"}}]",
+                Some(Refusal::Key),
+            ),
+            (
+                "HTTP error 400: {\"code\":\"invalid-argument\",\"error\":\"Incorrect API key \
+                 provided. You can obtain an API key from https://console.x.ai.\"}",
+                Some(Refusal::Key),
+            ),
+            (
+                "HTTP error 400: {\"error\":{\"message\":\"x/y is not a valid model ID\",\"code\":400}}",
+                Some(Refusal::Model),
+            ),
+            (
+                "HTTP error 400: {\"error\":{\"message\":\"Model Not Exist\"}}",
+                Some(Refusal::Model),
+            ),
+            // Quota and outages are waited out.
+            ("HTTP error 403: monthly quota exhausted", None),
+            ("HTTP error 503: 401 from upstream", None),
+            // Too little to go by.
+            ("HTTP error 404: <html>Not Found</html>", None),
+            ("HTTP error 400: the model rejects this schema", None),
+            ("request 40123 failed", None),
+            ("exit status 1: 401 Unauthorized", None),
+        ] {
+            assert_eq!(said(msg), want, "{msg}");
+        }
     }
 
     /// ADR-089 D1: what each kind of error is.

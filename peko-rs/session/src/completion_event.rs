@@ -14,6 +14,10 @@ pub struct CompletionEvent {
     pub status: peko_tools_core::AsyncTaskStatus,
     pub completed_at: DateTime<Utc>,
     pub parent_session_key: String,
+    /// The nightly memory pass, or an agent of its, started the task. What
+    /// it answers was taken from other people's conversations, so a turn
+    /// that starts to take it in keeps the pass's limits.
+    pub from_memory_run: bool,
 }
 
 /// User-supplied message queued for delivery to a session at the
@@ -82,6 +86,7 @@ impl From<CompletionEvent> for crate::CompletionEnvelope {
             status: e.status,
             completed_at: e.completed_at,
             parent_session_key: e.parent_session_key,
+            from_memory_run: e.from_memory_run,
         }
     }
 }

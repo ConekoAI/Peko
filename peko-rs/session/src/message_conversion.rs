@@ -68,6 +68,132 @@ pub fn latest_compaction_boundary(events: &[SessionEvent]) -> Option<usize> {
         .rposition(|e| matches!(e, SessionEvent::System(sys) if sys.event == "compaction"))
 }
 
+/// The last event the summary at `boundary_idx` covers, when it says so
+/// (`details.summarized_through`).
+fn summarized_through(events: &[SessionEvent], boundary_idx: usize) -> Option<&str> {
+    let SessionEvent::System(sys) = &events[boundary_idx] else {
+        return None;
+    };
+    sys.detail
+        .get("details")?
+        .get("summarized_through")?
+        .as_str()
+}
+
+/// Where the messages a run loads beside the summary at `boundary_idx`
+/// begin: right after what the summary covers, which is before the
+/// boundary, since the compactor keeps the recent messages as they were.
+/// A boundary that does not say how far it goes covers all before it.
+///
+/// An id that is no longer in the file was pruned with the pages before
+/// it, and everything left comes after it.
+#[must_use]
+pub fn first_kept_event(events: &[SessionEvent], boundary_idx: usize) -> usize {
+    match summarized_through(events, boundary_idx) {
+        Some(id) => events[..boundary_idx]
+            .iter()
+            .rposition(|e| e.envelope().id == id)
+            .map_or(0, |i| i + 1),
+        None => boundary_idx + 1,
+    }
+}
+
+/// The messages kept beside the summary at `boundary_idx`, then those
+/// recorded after it.
+#[must_use]
+pub fn messages_beside_summary(events: &[SessionEvent], boundary_idx: usize) -> Vec<LlmMessage> {
+    events
+        .iter()
+        .enumerate()
+        .skip(first_kept_event(events, boundary_idx))
+        .filter_map(|(i, event)| {
+            let mut message = event_to_llm_message(event)?;
+            // What a reply before the summary used says how long the
+            // conversation was then. Read as its size now, it would have
+            // the next turn summarize it again.
+            if i < boundary_idx {
+                message.usage = None;
+            }
+            Some(message)
+        })
+        .collect()
+}
+
+/// For each message a run sends, the id of the last of `events` it holds,
+/// or `None` when it is not among them. A summary stands for what it
+/// covers.
+///
+/// Messages and events do not pair up one to one: loading merges messages
+/// of one role and drops results without a call, and some of what a run
+/// sends is never saved. So both are walked from the newest back, and a
+/// message that is not found leaves the place unchanged. The first message
+/// always gets an id, so that "everything before this is summarized" can
+/// be told even when nothing was found.
+#[must_use]
+pub fn locate_messages(events: &[SessionEvent], messages: &[LlmMessage]) -> Vec<Option<String>> {
+    let (start, covered) = match latest_compaction_boundary(events) {
+        Some(boundary) => (
+            first_kept_event(events, boundary),
+            summarized_through(events, boundary)
+                .unwrap_or(&events[boundary].envelope().id)
+                .to_string(),
+        ),
+        None => (0, String::new()),
+    };
+    let stored: Vec<Option<LlmMessage>> =
+        events[start..].iter().map(event_to_llm_message).collect();
+
+    let mut ids = vec![None; messages.len()];
+    // Events from here on belong to newer messages.
+    let mut end = stored.len();
+    for (id, message) in ids.iter_mut().zip(messages).rev() {
+        if crate::compaction::turn_boundaries::classify_message(message)
+            == crate::compaction::turn_boundaries::MessageKind::Summary
+        {
+            *id = Some(covered.clone());
+            break;
+        }
+        let mut last_hit = None;
+        for block in message.content.iter().rev() {
+            // One event may hold several blocks of the message.
+            let below = last_hit.map_or(end, |hit| hit + 1);
+            let Some(hit) = stored[..below].iter().rposition(|event| {
+                event.as_ref().is_some_and(|event| {
+                    event.role == message.role
+                        && event.content.iter().any(|other| same_block(other, block))
+                })
+            }) else {
+                continue;
+            };
+            id.get_or_insert_with(|| events[start + hit].envelope().id.clone());
+            last_hit = Some(hit);
+        }
+        end = last_hit.unwrap_or(end);
+    }
+    if let Some(first) = ids.first_mut() {
+        first.get_or_insert(covered);
+    }
+    ids
+}
+
+/// Whether a stored block and a sent one are the same. A result is known
+/// by its call: what is sent may have a picture added.
+fn same_block(stored: &ContentBlock, sent: &ContentBlock) -> bool {
+    match (stored, sent) {
+        (ContentBlock::Text { text: a }, ContentBlock::Text { text: b }) => a == b,
+        (ContentBlock::ToolCall { id: a, .. }, ContentBlock::ToolCall { id: b, .. })
+        | (
+            ContentBlock::ToolResult {
+                tool_call_id: a, ..
+            },
+            ContentBlock::ToolResult {
+                tool_call_id: b, ..
+            },
+        ) => a == b,
+        _ => false,
+    }
+}
+
 /// Shared prefix of the compaction summary message text
 /// (`"[Conversation Summary - {N} messages]:\n…"`). Both construction
 /// sites use it — the live path (`compaction::compaction_top`) and the

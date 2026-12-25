@@ -267,7 +267,6 @@ max_attempts = 8
 # auto_threshold_percent = 85       # trigger at 85% of model context limit
 # reserve_tokens = 16384            # tokens reserved for the LLM response
 # keep_recent_tokens = 20000        # minimum recent conversation preserved
-# max_compactions_per_session = 100
 # cooldown_seconds = 60
 #
 # Context windows come from the model catalog, not this file:

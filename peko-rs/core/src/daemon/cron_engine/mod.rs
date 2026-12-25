@@ -6,6 +6,7 @@
 
 use crate::async_exec::executor::{AsyncTaskStatus, AsyncToolConfig};
 use crate::common::authority::{RuntimeAuthority, TierPath};
+use crate::common::disruption::ModelUnusable;
 use crate::common::paths::PathResolver;
 use crate::principal::manager::PrincipalManager;
 #[cfg(test)]
@@ -15,9 +16,7 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures::FutureExt;
 use peko_auth::caller::CallerContext;
-use peko_cron::{
-    CronJob, CronJobAction, CronRun, CronScheduler, IdleDetector, DEFAULT_MAX_RETRIES,
-};
+use peko_cron::{CronJob, CronJobAction, CronRun, CronScheduler, IdleDetector};
 use peko_observability::Observability;
 use peko_subject::PrincipalId;
 use std::collections::{HashMap, HashSet};
@@ -66,6 +65,97 @@ pub struct CronEngine {
     tooling: Weak<ToolingRuntime>,
     /// ADR-086 nudges per principal (budget and in-flight pending flags).
     nudges: Arc<Mutex<nudge::NudgeBook>>,
+    /// What each job whose model could not be used was called with
+    /// (`LlmResolver::settings_print`), by its peko and id. In
+    /// memory: after a restart nobody knows what changed meanwhile, so
+    /// such a job tries once.
+    refused_with: Arc<Mutex<HashMap<(PrincipalId, String), u64>>>,
+}
+
+/// How a message job's fire ended.
+struct SendRun {
+    status: String,
+    output: Option<String>,
+    /// Why its model could not be used, when that is what failed it.
+    model: Option<ModelUnusable>,
+    /// Its turn is parked and goes on by itself (ADR-089 D2).
+    parked: bool,
+}
+
+impl SendRun {
+    fn ended(status: &str, output: String) -> Self {
+        Self {
+            status: status.to_string(),
+            output: Some(output),
+            model: None,
+            parked: false,
+        }
+    }
+
+    /// Its turn ended in `error`, which the run records as `output`.
+    fn turn_failed(error: &str, output: String) -> Self {
+        let failure = TurnFailure::of(error);
+        Self {
+            model: failure.model(),
+            ..Self::ended(failure.status(), output)
+        }
+    }
+
+    /// The same, for a turn that ran in `session`.
+    fn turn_failed_in(
+        principal: &crate::principal::Principal,
+        session: &str,
+        error: &str,
+        output: String,
+    ) -> Self {
+        Self {
+            parked: principal.parking.get(session).is_some(),
+            ..Self::turn_failed(error, output)
+        }
+    }
+}
+
+/// What the error of a job's turn asks for.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum TurnFailure {
+    /// Waiting fixes it (ADR-089 D6).
+    Deferred,
+    Failed,
+    /// The owner has to change the key or the model.
+    Model(ModelUnusable),
+}
+
+impl TurnFailure {
+    fn of(error: &str) -> Self {
+        // A busy session names itself; its id is no status code.
+        if crate::session::ownership::is_run_active_message(error) {
+            return Self::Failed;
+        }
+        if let Some(why) = crate::common::disruption::model_unusable(error) {
+            return Self::Model(why);
+        }
+        let kind = crate::common::disruption::failure_kind(&anyhow::anyhow!(error.to_string()));
+        if kind == crate::common::disruption::FAILED {
+            Self::Failed
+        } else {
+            Self::Deferred
+        }
+    }
+
+    fn status(self) -> &'static str {
+        match self {
+            Self::Deferred => peko_cron::DEFERRED_STATUS,
+            Self::Failed => "failed",
+            Self::Model(_) => peko_cron::MODEL_UNUSABLE_STATUS,
+        }
+    }
+
+    fn model(self) -> Option<ModelUnusable> {
+        match self {
+            Self::Model(why) => Some(why),
+            Self::Deferred | Self::Failed => None,
+        }
+    }
 }
 
 /// What a seed's bootstrap commands (issue #818) leave for the first
@@ -109,6 +199,7 @@ impl CronEngine {
             principal_manager,
             tooling,
             nudges: Arc::new(Mutex::new(nudge::NudgeBook::default())),
+            refused_with: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -297,12 +388,58 @@ impl CronEngine {
         let pairs = self.all_schedulers().await;
         let mut due_jobs: Vec<CronJob> = Vec::new();
         for (name, scheduler) in &pairs {
+            self.retry_changed_models(scheduler, now).await;
             match scheduler.due_jobs(now) {
                 Ok(mut j) => due_jobs.append(&mut j),
                 Err(e) => warn!("cron due_jobs for {name} failed: {e}"),
             }
         }
         due_jobs
+    }
+
+    /// What `job`'s model calls are made with now: the model it runs on,
+    /// that model's catalog entry and its key. Read on the poll, so it
+    /// catches a change however it was made: in the app, on the command
+    /// line, or by hand in `peko.toml`. `None` for a job that calls none.
+    async fn model_settings(&self, job: &CronJob) -> Option<u64> {
+        if matches!(&job.action, CronJobAction::SpawnTool { tool_name, .. } if tool_name != "Agent")
+        {
+            return None;
+        }
+        let pm = self.principal_manager.as_ref()?;
+        let resolver = pm.llm_resolver()?;
+        let principal = resolve_principal(pm, &job.principal_id).await?;
+        principal.reload_config_if_changed().await;
+        let model = match job.own_model() {
+            Some(model) => Some(model.to_string()),
+            None => principal.config.read().await.preferred_model_id.clone(),
+        };
+        Some(resolver.settings_print(model.as_deref()).await)
+    }
+
+    /// Bring the jobs that wait for a usable model forward when the key or
+    /// the model changed since they last tried. The hourly try stays
+    /// for what this does not see, a plan paid at the provider say.
+    async fn retry_changed_models(&self, scheduler: &CronScheduler, now: DateTime<Utc>) {
+        let waiting = match scheduler.list_jobs(false) {
+            Ok(jobs) => jobs.into_iter().filter(CronJob::waits_for_model),
+            // `due_jobs` reads the same file next, and says so.
+            Err(_) => return,
+        };
+        for job in waiting {
+            let Some(settings) = self.model_settings(&job).await else {
+                continue;
+            };
+            let key = (job.principal_id.clone(), job.id.clone());
+            if self.refused_with.lock().await.insert(key, settings) == Some(settings) {
+                continue;
+            }
+            match scheduler.retry_model_now(&job.id, now) {
+                Ok(true) => info!(job = %job.id, "its model's settings changed; it fires sooner"),
+                Ok(false) => {}
+                Err(e) => warn!(job = %job.id, "could not bring the job forward: {e:#}"),
+            }
+        }
     }
 
     /// Check for idle-triggered jobs and execute if conditions are met.
@@ -341,6 +478,9 @@ impl CronEngine {
 
         let mut due = Vec::new();
         for job in idle_jobs {
+            if peko_cron::idle_try_is_too_soon(&job, now) {
+                continue;
+            }
             if let ScheduleKind::Idle { minutes } = &job.schedule {
                 // Activity is keyed by the principal's runtime id; a job
                 // may carry the DID instead (pre-id configs), so resolve
@@ -476,6 +616,11 @@ impl CronEngine {
             peko_cron::FireWhen::Always => return Ok(false),
             peko_cron::FireWhen::Quiet => return self.hold_for_quiet(job).await,
             peko_cron::FireWhen::Attention => {}
+        }
+        // Its hourly try is how a job that waits for a usable model finds
+        // out that it has one.
+        if job.waits_for_model() {
+            return Ok(false);
         }
         let now = Utc::now();
         if !crate::principal::quiet_tick::may_stay_quiet(job, now) {
@@ -917,6 +1062,8 @@ impl CronEngine {
         let started_at = run.started_at;
 
         let scheduler = self.scheduler_for(&job.principal_id).await?;
+        // Taken before the run: a key saved while it ran is a change.
+        let settings = self.model_settings(&job).await;
 
         let _ = self
             .observability
@@ -937,6 +1084,8 @@ impl CronEngine {
         // Issue #818: the first stage of genesis is the seed's bootstrap
         // commands. A failure ends the run here, before any model call;
         // `then = "finish"` ends genesis here too, with none.
+        let mut model_unusable = None;
+        let mut parked = false;
         let work = async {
             let bootstrap = self.run_bootstrap(&job).await;
             let result = match (&bootstrap, &job.action) {
@@ -946,10 +1095,11 @@ impl CronEngine {
                 (BootstrapGate::Finished(report), _) => {
                     Ok(("success".to_string(), Some(report.clone()), None))
                 }
-                (_, CronJobAction::Send { .. }) => self
-                    .run_send_job(&job)
-                    .await
-                    .map(|(status, output)| (status, output, None)),
+                (_, CronJobAction::Send { .. }) => self.run_send_job(&job).await.map(|run| {
+                    model_unusable = run.model;
+                    parked = run.parked;
+                    (run.status, run.output, None)
+                }),
                 (_, CronJobAction::SpawnTool { .. }) => self.run_spawn_tool_job(&job).await,
             };
             (bootstrap, result)
@@ -1001,6 +1151,20 @@ impl CronEngine {
             })
         {
             status = peko_cron::DEFERRED_STATUS.to_string();
+        }
+
+        // An `Agent` job calls the peko's model too. Any other tool's error
+        // is its own, whatever it says, and so is a bootstrap command's.
+        if status == "failed"
+            && !bootstrap_failed
+            && matches!(&job.action, CronJobAction::SpawnTool { tool_name, .. } if tool_name == "Agent")
+        {
+            model_unusable = error
+                .as_deref()
+                .and_then(crate::common::disruption::model_unusable);
+            if model_unusable.is_some() {
+                status = peko_cron::MODEL_UNUSABLE_STATUS.to_string();
+            }
         }
 
         // Surface failures loudly — the run row and the `cron.result`
@@ -1068,6 +1232,31 @@ impl CronEngine {
             }
             _ => peko_cron::calculate_next_run(&job.schedule, finished_at)?,
         };
+        // A model that cannot be used is asked at most once an hour from
+        // the point where the job would have been switched off.
+        let hourly = || peko_cron::next_hourly_try(&job, next_run, started_at, finished_at);
+        let tell_owner = match model_unusable {
+            Some(_) => {
+                if let Some(settings) = settings {
+                    let key = (job.principal_id.clone(), job.id.clone());
+                    self.refused_with.lock().await.insert(key, settings);
+                }
+                scheduler.record_model_unusable(&job.id, next_run, hourly()?)?
+            }
+            None => {
+                // A fire an outage or a stop ended leaves the job waiting
+                // for its model, and so on its hourly tries.
+                let waits =
+                    job.waits_for_model() && peko_cron::status_resets_failures(&status).is_none();
+                let next_run = if waits { hourly()? } else { next_run };
+                scheduler.update_job_after_run(&job.id, &status, next_run)?;
+                false
+            }
+        };
+        let next_run = match scheduler.get_job(&job.id)? {
+            Some(updated) => updated.next_run,
+            None => next_run,
+        };
         // Count omitted interval slots, including execution overruns and late
         // admission; a caught-up slot is not omitted. This is not a count of
         // failed turns or missed observations.
@@ -1101,16 +1290,19 @@ impl CronEngine {
             )
             .await;
 
-        scheduler.update_job_after_run(&job.id, &status, next_run)?;
-
-        // Retry budget enforcement. `update_job_after_run` just bumped
+        // Retry budget enforcement. `update_job_after_run` above bumped
         // `consecutive_failures` (or reset it on success); re-read the
         // job to inspect the updated counter and disable the job when
         // the budget is exhausted. `max_retries: None` means
         // `DEFAULT_MAX_RETRIES`.
-        if peko_cron::status_resets_failures(&status) == Some(false) {
+        // A job whose model cannot be used is slowed down instead (above),
+        // and a one-shot is deleted (below).
+        if model_unusable.is_none()
+            && !job.delete_after_run
+            && peko_cron::status_resets_failures(&status) == Some(false)
+        {
             if let Ok(Some(updated)) = scheduler.get_job(&job.id) {
-                let budget = updated.max_retries.unwrap_or(DEFAULT_MAX_RETRIES);
+                let budget = updated.retry_budget();
                 if updated.consecutive_failures >= budget {
                     warn!(
                         "🚫 Disabling job '{}' after {} consecutive failures (max_retries={})",
@@ -1136,6 +1328,10 @@ impl CronEngine {
             }
         }
 
+        if let (true, Some(why)) = (tell_owner, model_unusable) {
+            self.tell_model_unusable(&job, why).await;
+        }
+
         // Sprint 7 Commit B: `DeliveryMode::Announce` side-effect retired.
         // The engine previously branched on `job.delivery` here, calling
         // `handle_delivery` → `send_announcement`, which only wrote an
@@ -1150,7 +1346,21 @@ impl CronEngine {
         // `status == "success"` left SpawnTool one-shots (which then
         // returned "running" immediately) parked on the 100-year
         // sentinel forever (2026-08-07 field test, F3).
-        if job.delete_after_run {
+        //
+        // A fire whose model could not be used has not happened yet: the
+        // job stays for its next try. So does a job that waited like that
+        // and then met an outage, unless the parked turn goes on by itself.
+        // Not once its turn got as far as sending a message, which another
+        // try would send again. Genesis goes: boot arms it again.
+        let unfinished = model_unusable.is_some()
+            || (status == peko_cron::DEFERRED_STATUS
+                && job.last_status.as_deref() == Some(peko_cron::MODEL_UNUSABLE_STATUS)
+                && !parked);
+        if job.delete_after_run
+            && (!unfinished
+                || job.id == crate::principal::genesis::GENESIS_JOB_ID
+                || self.fire_sent_a_message(&job, started_at).await)
+        {
             info!(
                 "🗑️  Deleting one-shot job '{}' after run (status: {})",
                 job.name, status
@@ -1256,11 +1466,11 @@ impl CronEngine {
     /// and the trunk session JSONL (engine context). A cron turn is not
     /// activity for `Idle` schedules: those count only people talking
     /// to the principal (`peko_cron::idle`).
-    async fn run_send_job(&self, job: &CronJob) -> Result<(String, Option<String>)> {
+    async fn run_send_job(&self, job: &CronJob) -> Result<SendRun> {
         let Some(pm) = self.principal_manager.as_ref() else {
-            return Ok((
-                "failed".to_string(),
-                Some("PrincipalManager not available".to_string()),
+            return Ok(SendRun::ended(
+                "failed",
+                "PrincipalManager not available".to_string(),
             ));
         };
 
@@ -1277,12 +1487,12 @@ impl CronEngine {
             CronJobAction::Send { target, .. } => match target.as_deref() {
                 None | Some(peko_cron::tools::SEND_TARGET_TRUNK) => {}
                 Some(other) => {
-                    return Ok((
-                        "failed".to_string(),
-                        Some(format!(
+                    return Ok(SendRun::ended(
+                        "failed",
+                        format!(
                             "invalid cron Send target '{other}': only \"{}\" is supported",
                             peko_cron::tools::SEND_TARGET_TRUNK
-                        )),
+                        ),
                     ));
                 }
             },
@@ -1307,12 +1517,11 @@ impl CronEngine {
             let owner = principal.config.read().await.owner.clone();
             match pm.ensure_peer_child_ingress(&principal, &owner).await {
                 Ok(ingress) => ingress.child_id,
+                // It opens only with a model that resolves.
                 Err(e) => {
-                    return Ok((
-                        "failed".to_string(),
-                        Some(format!(
-                            "could not open the conversation with the owner: {e}"
-                        )),
+                    return Ok(SendRun::turn_failed(
+                        &e.to_string(),
+                        format!("could not open the conversation with the owner: {e}"),
                     ))
                 }
             }
@@ -1338,6 +1547,17 @@ impl CronEngine {
         } else {
             crate::principal::genesis::fire_message(job, &*principal.config.read().await)
         };
+        // A one-shot the peko made may have waited days for its model. One
+        // refused only when it was fired by hand early keeps its time.
+        if let (peko_cron::ScheduleKind::At { at }, true, Some(_)) =
+            (&job.schedule, job.waits_for_model(), &job.origin_session)
+        {
+            if DateTime::parse_from_rfc3339(at).is_ok_and(|due| job.next_run > due) {
+                message.push_str(&format!(
+                    "\n\n(This was due at {at}. Your model could not be used until now.)"
+                ));
+            }
+        }
         // ADR-078 D5: the job fires as its creator, re-entered into the
         // session it lands in.
         let channels = self
@@ -1376,7 +1596,7 @@ impl CronEngine {
                     )
                     .await;
                 }
-                return Ok(("success".to_string(), Some(NO_WELCOME.to_string())));
+                return Ok(SendRun::ended("success", NO_WELCOME.to_string()));
             }
             if talking {
                 // A failed setup step may still be news to them.
@@ -1433,7 +1653,7 @@ impl CronEngine {
             match crate::principal::trust::cron_job_stamp(&principal, channels, job, &origin).await
             {
                 Ok(stamp) => stamp,
-                Err(reason) => return Ok(("failed".to_string(), Some(reason))),
+                Err(reason) => return Ok(SendRun::ended("failed", reason)),
             };
         if origin == trunk_key && job.id == crate::principal::genesis::KEEPALIVE_JOB_ID {
             return Ok(self
@@ -1464,11 +1684,21 @@ impl CronEngine {
                     tokio::time::sleep(SESSION_BUSY_POLL).await;
                     claim = Some(claim_session(pm, &principal, &origin).await);
                 }
-                Ok(Ok(final_text)) => return Ok(("success".to_string(), Some(final_text))),
+                Ok(Ok(final_text)) => return Ok(SendRun::ended("success", final_text)),
                 Ok(Err(e)) => {
-                    return Ok((
-                        "failed".to_string(),
-                        Some(format!("origin-session turn error: {e}")),
+                    return Ok(SendRun::turn_failed_in(
+                        &principal,
+                        &origin,
+                        &e,
+                        format!("origin-session turn error: {e}"),
+                    ))
+                }
+                // The trunk refuses a turn that belongs to a conversation,
+                // and its refusal would hide why this one could not start.
+                Err(e) if acting_for.compartment != peko_tools_core::Compartment::Internal => {
+                    return Ok(SendRun::turn_failed(
+                        &e,
+                        format!("origin-session turn error: {e}"),
                     ))
                 }
                 Err(e) => {
@@ -1486,9 +1716,9 @@ impl CronEngine {
         // ADR-104 D5: the owner stopped this turn. Whatever the loop
         // returned on its way out, the fire is recorded as stopped.
         if principal.main_run.take_stopped() {
-            return Ok((
-                peko_cron::STOPPED_STATUS.to_string(),
-                Some("Stopped by the owner.".to_string()),
+            return Ok(SendRun::ended(
+                peko_cron::STOPPED_STATUS,
+                "Stopped by the owner.".to_string(),
             ));
         }
         match result {
@@ -1521,11 +1751,13 @@ impl CronEngine {
                         }
                     }
                 }
-                Ok(("success".to_string(), Some(response.content)))
+                Ok(SendRun::ended("success", response.content))
             }
-            Err(e) => Ok((
-                "failed".to_string(),
-                Some(format!("Scheduled turn failed: {e}")),
+            Err(e) => Ok(SendRun::turn_failed_in(
+                &principal,
+                &trunk_key,
+                &e.to_string(),
+                format!("Scheduled turn failed: {e}"),
             )),
         }
     }
@@ -1601,7 +1833,7 @@ impl CronEngine {
         let id = channel.as_deref().and_then(peko_channel::ChannelId::parse);
         let watched = port.as_ref().zip(id.as_ref());
         let sink: crate::agents::subagent_executor::AgenticEventSink = Arc::new(|_| {});
-        let reply_owner = acting_for.writes_for_owner();
+        let reply_owner = crate::security::memory_gate::writes_for_owner(&acting_for);
         let mut outcome = turns
             .drive_conversation_turn(
                 watched,
@@ -1672,7 +1904,7 @@ impl CronEngine {
         message: String,
         model: Option<String>,
         acting_for: peko_tools_core::ActingFor,
-    ) -> (String, Option<String>) {
+    ) -> SendRun {
         let trunk = crate::principal::routers::root::trunk_session_id();
         let channels = self
             .tooling
@@ -1686,7 +1918,9 @@ impl CronEngine {
         };
         let mut lines = Vec::new();
         let mut succeeded = 0usize;
-        let mut failed = 0usize;
+        // What the fire's failures ask for: the model's settings first,
+        // since nothing else can go well before they are fixed.
+        let mut failed: Option<TurnFailure> = None;
         for conversation in conversations.iter().take(MAX_CONVERSATIONS_PER_FIRE) {
             let channel = &conversation.channel;
             let outcome = self
@@ -1698,7 +1932,7 @@ impl CronEngine {
                     lines.push(format!("#{channel}: answered in its conversation"));
                 }
                 Err(e) => {
-                    failed += 1;
+                    failed = failed.max(Some(TurnFailure::of(&e)));
                     warn!(job = %job.id, "keepalive turn in #{channel} failed: {e}");
                     lines.push(format!("#{channel}: {e}"));
                 }
@@ -1756,17 +1990,136 @@ impl CronEngine {
                     lines.push(response.content);
                 }
                 Err(e) => {
-                    failed += 1;
+                    failed = failed.max(Some(TurnFailure::of(&e.to_string())));
                     lines.push(format!("Scheduled turn failed: {e}"));
                 }
             }
         }
-        let status = if succeeded > 0 || failed == 0 {
-            "success"
-        } else {
-            "failed"
+        let failure = failed.filter(|_| succeeded == 0);
+        SendRun {
+            model: failure.and_then(TurnFailure::model),
+            ..SendRun::ended(
+                failure.map_or("success", TurnFailure::status),
+                lines.join("\n"),
+            )
+        }
+    }
+
+    /// Whether a turn of the fire of `job` that started at `since` sent a
+    /// message itself; a reaction is none. The final text of a turn that
+    /// failed is not posted.
+    async fn fire_sent_a_message(&self, job: &CronJob, since: DateTime<Utc>) -> bool {
+        let Some(pm) = self.principal_manager.as_ref() else {
+            return false;
         };
-        (status.to_string(), Some(lines.join("\n")))
+        let Some(principal) = resolve_principal(pm, &job.principal_id).await else {
+            return false;
+        };
+        let ledger = crate::security::ledger::dir_for_sessions(&principal.memory.sessions_dir());
+        let calls = tokio::task::spawn_blocking(move || {
+            crate::security::ledger::read::load_calls(&ledger, Some(since.date_naive()))
+        })
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|calls| calls);
+        match calls {
+            Ok(calls) => calls.iter().any(|call| {
+                call.tool() == Some("ChannelSend")
+                    && call.outcome() == Some("ok")
+                    && call
+                        .start
+                        .as_ref()
+                        .is_some_and(|start| start["params"]["react"].is_null())
+                    && call.started_at().is_some_and(|at| at >= since)
+                    && call.stamp().is_some_and(|stamp| {
+                        matches!(stamp.origin,
+                            peko_tools_core::Origin::Cron { job_id } if job_id == job.id)
+                    })
+            }),
+            Err(e) => {
+                warn!(job = %job.id, "could not read what the fire sent: {e:#}");
+                false
+            }
+        }
+    }
+
+    /// Tell the peko's owner, in their own conversation with it, that its
+    /// model cannot be used and its jobs are slowed down, or that one job
+    /// cannot use the model it is set to. Once per spell
+    /// (`CronScheduler::record_model_unusable`). The conversation is opened
+    /// if they have not written yet: a new peko may start with a bad key.
+    async fn tell_model_unusable(&self, job: &CronJob, why: ModelUnusable) {
+        use crate::principal::messenger::PeerMessenger as _;
+        let Some(pm) = self.principal_manager.as_ref() else {
+            return;
+        };
+        let Some(principal) = resolve_principal(pm, &job.principal_id).await else {
+            return;
+        };
+        let peko = principal.name().await;
+        let reason = match why {
+            ModelUnusable::KeyRefused => "the provider refused the key",
+            ModelUnusable::NoKey => "there is no key for it",
+            ModelUnusable::NoModel => {
+                "the model isn't set up here, or its provider doesn't have it"
+            }
+        };
+        let mark =
+            peko_protocol::channel::Notice::new(peko_protocol::channel::NOTICE_MODEL_UNUSABLE)
+                .with("reason", why.as_str());
+        // A job with a model of its own says nothing about the peko's.
+        let (note, mark) = if job.own_model().is_some() {
+            let name = shown_job_name(job);
+            let note = format!(
+                "{peko}'s scheduled job \"{name}\" can't use the model it is set to: {reason}. \
+                 Until that is fixed, it tries about once an hour. Save a working key or ask \
+                 {peko} to give the job another model, and it starts again on its own."
+            );
+            (note, mark.with("job", name))
+        } else {
+            let note = format!(
+                "{peko} can't use its model: {reason}. Until that is fixed, its scheduled jobs \
+                 try about once an hour. Save a working key or choose another model, and they \
+                 start again on their own."
+            );
+            (note, mark)
+        };
+        let mark = mark.with("peko", peko);
+        let owner = principal.config.read().await.owner.clone();
+        let messenger = crate::principal::messenger::PrincipalPeerMessenger::new(Arc::clone(pm));
+        let tell = || {
+            messenger.deliver_note(
+                &principal.id.0,
+                &owner,
+                &note,
+                None,
+                peko_session::events::MessageSource::Agent,
+                Some("scheduled jobs"),
+            )
+        };
+        let told = async {
+            if tell().await? {
+                return Ok(true);
+            }
+            // Opening a conversation needs a model that resolves, so a
+            // peko that never had one cannot, and only the log says it.
+            pm.ensure_peer_child_ingress(&principal, &owner)
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            tell().await
+        };
+        match crate::principal::peer_dm::RUNTIME_NOTICE
+            .scope(Some(mark), told)
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => {
+                warn!(job = %job.id, "no owner conversation to say the model is unusable in");
+            }
+            Err(e) => {
+                warn!(job = %job.id, "could not tell the owner the model is unusable: {e:#}");
+            }
+        }
     }
 
     /// One conversation's keepalive turn (ADR-096 D1): in the channel's
@@ -2490,6 +2843,24 @@ fn conversation_fire_message(job: &peko_cron::CronJob, message: &str) -> String 
          Unless your role says otherwise, reply with only what the people here should read: \
          for a reminder, the reminder itself.\n\n{message}"
     )
+}
+
+/// `job`'s name as a notice quotes it. Whoever had the peko make the job
+/// may have chosen it, so it stays one short line.
+fn shown_job_name(job: &peko_cron::CronJob) -> String {
+    const LONGEST: usize = 80;
+    let name = if job.name.trim().is_empty() {
+        &job.id
+    } else {
+        &job.name
+    };
+    let line = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = peko_tools_core::neutralize_runtime_tags(&line);
+    let mut short: String = line.chars().take(LONGEST).collect();
+    if short.len() < line.len() {
+        short.push('…');
+    }
+    short
 }
 
 /// What a welcome that says no hello records.
@@ -3217,7 +3588,7 @@ pub(crate) mod tests {
             (
                 "retry",
                 "missing-model",
-                "failed",
+                peko_cron::MODEL_UNUSABLE_STATUS,
                 crate::principal::config::BootState::GenesisPending,
             ),
         ] {
@@ -3271,7 +3642,7 @@ pub(crate) mod tests {
                 .unwrap();
             assert_eq!(
                 report.genesis_seeded.contains(&name.to_string()),
-                expected_status == "failed"
+                expected_status != "success"
             );
         }
     }
@@ -7418,5 +7789,695 @@ pub(crate) mod tests {
             2,
             "and the turn is not asked again"
         );
+    }
+
+    // ─── A model that cannot be used slows jobs down ───
+
+    /// A tool whose own output names a refused key.
+    struct RefusingStubTool;
+
+    #[async_trait::async_trait]
+    impl peko_tools_core::Tool for RefusingStubTool {
+        fn name(&self) -> &'static str {
+            "RefusingStub"
+        }
+        fn description(&self) -> String {
+            "Fails the way a script calling some service does".into()
+        }
+        async fn execute(&self, _params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+            anyhow::bail!("HTTP error 401: Unauthorized")
+        }
+    }
+
+    /// What a provider says to a wrong key.
+    const REFUSED_KEY: &str =
+        "HTTP error 401: {\"error\":{\"message\":\"Incorrect API key provided: sk-bad-1234\"}}";
+
+    impl Talking {
+        /// Another peko writes to this one, whose keepalive is there to
+        /// answer it.
+        async fn bo_writes(&self, text: &str) -> peko_channel::ChannelId {
+            use peko_channel::ChannelPort as _;
+            let bo = ActorRef::Principal("prin_bo".into());
+            let dm = self
+                .store
+                .ensure_dm(&self.principal.id, &bo, "/principal-bo")
+                .await
+                .unwrap();
+            self.store
+                .post(&dm, &bo, peko_channel::PostMsg::root(text))
+                .await
+                .unwrap();
+            dm
+        }
+
+        async fn keepalive(&self) {
+            let config = self.principal.config.read().await.clone();
+            let mut job = crate::principal::genesis::keepalive_job(&config, Utc::now()).unwrap();
+            job.last_run = Some(Utc::now() - Duration::minutes(5));
+            self.scheduler.add_job(&job).unwrap();
+        }
+
+        /// A message job in the trunk, due now.
+        fn report(&self, id: &str) {
+            let mut job = recovery_job(self.principal.id.clone());
+            job.id = id.into();
+            job.name = id.into();
+            job.schedule = peko_cron::ScheduleKind::Every { every_ms: 600_000 };
+            job.action = CronJobAction::Send {
+                message: "write the report".into(),
+                target: None,
+                model: None,
+                when: None,
+            };
+            job.next_run = Utc::now() - Duration::seconds(1);
+            self.scheduler.add_job(&job).unwrap();
+        }
+
+        fn job(&self, id: &str) -> CronJob {
+            self.scheduler.get_job(id).unwrap().unwrap()
+        }
+
+        /// The time of `id`'s next fire comes, and the engine polls.
+        async fn fire_next(&self, id: &str) {
+            self.scheduler.bring_forward(id, Utc::now()).unwrap();
+            run_due_jobs(&self.engine).await;
+        }
+
+        /// What the owner's conversation was told about the peko's model.
+        async fn told(&self) -> Vec<String> {
+            let notices = self.notices().await;
+            notices.into_iter().map(|(text, _)| text).collect()
+        }
+
+        /// The same, with what each notice carries for clients.
+        async fn notices(&self) -> Vec<(String, std::collections::BTreeMap<String, String>)> {
+            use peko_channel::ChannelPort as _;
+            let me = self
+                .store
+                .actor_info(&ActorRef::from(&self.principal.id))
+                .await;
+            let them = self.store.actor_info(&self.owner).await;
+            let dm = peko_channel::dm_channel_id(&me.dm_key(), &them.dm_key());
+            self.store
+                .peek_with_ids(&dm, &peko_channel::Checkpoint::default())
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|(_, event)| match event {
+                    peko_channel::ChannelEvent::Posted {
+                        text,
+                        notice: Some(notice),
+                        ..
+                    } if notice.code == "model_unusable" => Some((text, notice.args)),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// The owner saves the model again with its new key.
+        async fn model_changes(&self) {
+            let resolver = self.manager.llm_resolver().unwrap();
+            let entry = resolver.catalog().get("mock").await.unwrap();
+            resolver.catalog().upsert(entry).await.unwrap();
+        }
+    }
+
+    /// A refused key used to switch the keepalive off for good after three
+    /// fires, with only an audit entry to show for it. The job slows down
+    /// to an hourly try, the owner is told once, and once the key is fixed
+    /// the waiting message is answered with nobody touching the job.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_refused_key_slows_the_keepalive_and_a_new_one_answers_what_waited() {
+        use crate::principal::genesis::KEEPALIVE_JOB_ID;
+        let t = Talking::new().await;
+        let dm = t.bo_writes("is the draft ready?").await;
+        t.keepalive().await;
+        for fire in 1..=5 {
+            let asked = t.adapter.recorded_requests().len();
+            t.adapter.queue_error(REFUSED_KEY);
+            t.fire_next(KEEPALIVE_JOB_ID).await;
+            let job = t.job(KEEPALIVE_JOB_ID);
+            assert!(job.enabled, "fire {fire} switched it off: {job:?}");
+            assert_eq!(
+                t.adapter.recorded_requests().len(),
+                asked + 1,
+                "fire {fire} asked the model: {job:?}"
+            );
+            assert_eq!(t.told().await.len(), usize::from(fire >= 3), "fire {fire}");
+        }
+        let slowed = t.job(KEEPALIVE_JOB_ID);
+        assert!(
+            slowed.next_run > Utc::now() + Duration::minutes(58),
+            "an hour away: {slowed:?}"
+        );
+        assert_eq!(run_due_jobs(&t.engine).await, 0, "it waits");
+        let told = t.told().await.remove(0);
+        assert!(told.contains("ada"), "{told}");
+        assert!(!told.contains("sk-bad"), "no provider text: {told}");
+
+        t.model_changes().await;
+        t.adapter.queue_text("The draft is ready.");
+        assert_eq!(run_due_jobs(&t.engine).await, 1, "it does not wait it out");
+        let posts = {
+            use peko_channel::ChannelPort as _;
+            t.store
+                .peek_with_ids(&dm, &peko_channel::Checkpoint::default())
+                .await
+                .unwrap()
+        };
+        assert!(
+            posts.iter().any(|(_, ev)| matches!(ev,
+                peko_channel::ChannelEvent::Posted { text, .. } if text == "The draft is ready.")),
+            "{posts:?}"
+        );
+        let job = t.job(KEEPALIVE_JOB_ID);
+        assert_eq!(job.last_status.as_deref(), Some("success"));
+        assert_eq!(job.consecutive_failures, 0);
+        assert!(job.next_run < Utc::now() + Duration::minutes(11), "{job:?}");
+        assert_eq!(t.told().await.len(), 1);
+    }
+
+    /// Two jobs, a restart, and two ways the settings are wrong: one
+    /// notice. A job the owner paused stays paused when they are fixed.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn the_owner_hears_of_an_unusable_model_once_for_all_jobs_and_restarts() {
+        use crate::principal::genesis::KEEPALIVE_JOB_ID;
+        let mut t = Talking::new().await;
+        t.manager
+            .ensure_peer_child_ingress(&t.principal, &t.owner)
+            .await
+            .unwrap();
+        // The model it was created with is gone.
+        t.manager
+            .update_config("ada", |config| {
+                config.preferred_model_id = Some("gone".into())
+            })
+            .await
+            .unwrap();
+        for id in ["report", "digest", "paused"] {
+            t.report(id);
+        }
+        t.bo_writes("is the draft ready?").await;
+        t.keepalive().await;
+        for _ in 0..3 {
+            for id in ["report", "digest", "paused", KEEPALIVE_JOB_ID] {
+                t.fire_next(id).await;
+            }
+        }
+        for id in ["report", "digest", KEEPALIVE_JOB_ID] {
+            let job = t.job(id);
+            let runs = t.scheduler.get_run_history(id, 5).unwrap();
+            assert!(job.waits_for_model(), "{runs:?}");
+        }
+        let told = t.told().await;
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains("isn't set up here"), "{told:?}");
+        t.scheduler.set_job_enabled("paused", false).unwrap();
+
+        // A restart: the schedule is all that is left. Each job tries once.
+        t.engine = CronEngine::new(
+            t.engine.path_resolver.clone(),
+            Arc::new(IdleDetector::new()),
+            Arc::new(Observability::new("daemon")),
+            Some(Arc::clone(&t.manager)),
+            Arc::downgrade(&t.manager.tooling()),
+        );
+        assert_eq!(run_due_jobs(&t.engine).await, 3);
+        assert_eq!(run_due_jobs(&t.engine).await, 0);
+        assert_eq!(t.told().await.len(), 1);
+        assert!(t.adapter.recorded_requests().is_empty(), "no model to ask");
+
+        // Another model, chosen in the app or in `peko.toml`.
+        t.manager
+            .update_config("ada", |config| {
+                config.preferred_model_id = Some("mock".into())
+            })
+            .await
+            .unwrap();
+        for text in ["one", "two", "three"] {
+            t.adapter.queue_text(text);
+        }
+        assert_eq!(run_due_jobs(&t.engine).await, 3);
+        for id in ["report", "digest", KEEPALIVE_JOB_ID] {
+            let job = t.job(id);
+            assert_eq!(job.last_status.as_deref(), Some("success"), "{job:?}");
+        }
+        assert!(!t.job("paused").enabled);
+
+        // A new bad spell is news again.
+        for _ in 0..3 {
+            t.adapter.queue_error(REFUSED_KEY);
+            t.fire_next("report").await;
+        }
+        let told = t.told().await;
+        assert_eq!(told.len(), 2, "{told:?}");
+        assert!(told[1].contains("refused the key"), "{told:?}");
+    }
+
+    /// Only a model call's refusal slows a job down. A command that prints
+    /// the same words, and a turn that fails for another reason, are
+    /// switched off at the limit as before.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn other_failures_still_switch_a_job_off() {
+        let t = Talking::new().await;
+        t.manager
+            .tooling()
+            .dispatcher()
+            .catalog()
+            .register(
+                Arc::new(RefusingStubTool),
+                crate::tools::metadata::ToolSource::BuiltIn,
+                &t.principal.id,
+            )
+            .await;
+        t.report("report");
+        t.report("tool");
+        let mut tool = t.job("tool");
+        tool.action = CronJobAction::SpawnTool {
+            tool_name: "RefusingStub".into(),
+            tool_params: serde_json::json!({}),
+            wake_on_completion: None,
+            timeout_secs: None,
+        };
+        replace_job(&t.scheduler, &tool);
+        for _ in 0..3 {
+            t.adapter
+                .queue_error("HTTP error 400: invalid_request_error");
+            t.fire_next("report").await;
+            t.fire_next("tool").await;
+        }
+        for id in ["report", "tool"] {
+            let job = t.job(id);
+            assert_eq!(job.last_status.as_deref(), Some("failed"), "{job:?}");
+            assert!(!job.enabled, "{job:?}");
+        }
+        assert!(t.told().await.is_empty());
+    }
+
+    /// An `Agent` job calls the peko's model as a message job does.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_refused_key_slows_an_agent_job_too() {
+        let t = Talking::new().await;
+        t.report("agent");
+        let mut job = t.job("agent");
+        job.action = CronJobAction::SpawnTool {
+            tool_name: "Agent".into(),
+            tool_params: serde_json::json!({
+                "prompt": "write the digest",
+                "role": "worker",
+                "path": "digest",
+            }),
+            wake_on_completion: None,
+            timeout_secs: Some(60),
+        };
+        job.max_retries = Some(1);
+        replace_job(&t.scheduler, &job);
+        t.adapter.queue_error(REFUSED_KEY);
+        t.fire_next("agent").await;
+        let runs = t.scheduler.get_run_history("agent", 5).unwrap();
+        assert!(t.job("agent").waits_for_model(), "{runs:?}");
+        assert_eq!(t.told().await.len(), 1);
+    }
+
+    /// A post brings a slowed keepalive forward no more than its own
+    /// schedule does.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_post_does_not_hurry_a_keepalive_that_waits_for_a_model() {
+        use crate::principal::genesis::KEEPALIVE_JOB_ID;
+        let tmp = TempDir::new().unwrap();
+        let (engine, scheduler, principal) =
+            nudge_fixture(&tmp, Duration::minutes(5), empty_port(&tmp)).await;
+        let mut job = scheduler.get_job(KEEPALIVE_JOB_ID).unwrap().unwrap();
+        job.last_status = Some(peko_cron::MODEL_UNUSABLE_STATUS.into());
+        job.consecutive_failures = 3;
+        replace_job(&scheduler, &job);
+        assert_eq!(
+            engine
+                .nudge_attention(&principal.id, "chan_a")
+                .await
+                .unwrap(),
+            nudge::NudgeOutcome::NotAttentionGated
+        );
+    }
+
+    /// A reminder in the owner's conversation cannot even open it without a
+    /// model. Handing it to the trunk, which refuses a conversation's
+    /// turn, used to hide why.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_reminder_in_a_conversation_waits_for_its_model_too() {
+        let t = Talking::new().await;
+        let reminder = t.reminder().await;
+        t.manager
+            .update_config("ada", |config| {
+                config.preferred_model_id = Some("gone".into())
+            })
+            .await
+            .unwrap();
+        for _ in 0..3 {
+            t.fire_next(&reminder.id).await;
+        }
+        let runs = t.scheduler.get_run_history(&reminder.id, 5).unwrap();
+        assert!(t.job(&reminder.id).waits_for_model(), "{runs:?}");
+        assert_eq!(t.told().await.len(), 1);
+    }
+
+    impl Talking {
+        /// The owner's conversation and the last post there.
+        async fn last_post(&self) -> (peko_channel::ChannelId, String) {
+            use peko_channel::ChannelPort as _;
+            let me = self
+                .store
+                .actor_info(&ActorRef::from(&self.principal.id))
+                .await;
+            let them = self.store.actor_info(&self.owner).await;
+            let dm = peko_channel::dm_channel_id(&me.dm_key(), &them.dm_key());
+            let events = self
+                .store
+                .peek_with_ids(&dm, &peko_channel::Checkpoint::default())
+                .await
+                .unwrap();
+            let last = events.iter().rev().find_map(|(_, event)| match event {
+                peko_channel::ChannelEvent::Posted { msg_id, .. } => Some(msg_id.clone()),
+                _ => None,
+            });
+            (dm, last.unwrap().unwrap())
+        }
+
+        /// A reminder made in the owner's conversation, due now, once.
+        async fn one_shot(&self) -> CronJob {
+            let mut job = self.reminder().await;
+            self.scheduler.delete_job(&job.id).unwrap();
+            job.schedule = peko_cron::ScheduleKind::At {
+                at: (Utc::now() + Duration::hours(1)).to_rfc3339(),
+            };
+            job.delete_after_run = true;
+            self.scheduler.add_job(&job).unwrap();
+            self.falls_due();
+            self.job(&job.id)
+        }
+
+        /// The time of the only job there is, a one-shot, comes.
+        fn falls_due(&self) {
+            self.falls_due_at(Utc::now() - Duration::seconds(1));
+        }
+
+        fn falls_due_at(&self, at: DateTime<Utc>) {
+            // `add_job` takes no time that has passed.
+            let path = self.engine.path_resolver.cron_schedule("ada");
+            let mut db: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            db["jobs"][0]["schedule"]["at"] = at.to_rfc3339().into();
+            std::fs::write(&path, db.to_string()).unwrap();
+        }
+    }
+
+    /// A reminder that falls due while the key is refused used to be
+    /// deleted after its one try, with nothing said. It is kept, however
+    /// long that lasts, and is posted once when the key works.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_one_shot_is_kept_until_its_model_can_be_used() {
+        let t = Talking::new().await;
+        let id = t.one_shot().await.id;
+        for fire in 1..=5 {
+            t.adapter.queue_error(REFUSED_KEY);
+            t.fire_next(&id).await;
+            let job = t.job(&id);
+            assert!(job.waits_for_model(), "fire {fire}: {job:?}");
+            let wait = job.next_run - Utc::now();
+            assert!(wait > Duration::minutes(58) && wait < Duration::minutes(61));
+            assert_eq!(run_due_jobs(&t.engine).await, 0);
+            assert_eq!(t.told().await.len(), 1, "fire {fire}");
+        }
+        t.model_changes().await;
+        t.adapter.queue_text("Dentist today.");
+        assert_eq!(run_due_jobs(&t.engine).await, 1, "right away");
+        let posts = t.posts().await;
+        assert_eq!(posts.iter().filter(|p| *p == "Dentist today.").count(), 1);
+        assert!(t.scheduler.get_job(&id).unwrap().is_none(), "it has run");
+        // Five tries leave two copies, not five: as it fell due, and late.
+        let asked = t.asked(5);
+        let copies = asked.matches("remind them of the dentist").count();
+        assert_eq!(copies, 2, "{asked}");
+        assert!(asked.contains("This was due at"), "{asked}");
+    }
+
+    /// Two reminders that wait in one conversation try in turn, each after
+    /// the other's message. Their tries still leave no copy each hour.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn jobs_that_wait_together_leave_no_copy_each_hour() {
+        let t = Talking::new().await;
+        let first = t.reminder().await;
+        let mut second = first.clone();
+        second.id = "plumber".into();
+        second.action = CronJobAction::Send {
+            message: "remind them of the plumber".into(),
+            target: None,
+            model: None,
+            when: None,
+        };
+        t.scheduler.add_job(&second).unwrap();
+        for _ in 0..4 {
+            for id in [&first.id, &second.id] {
+                t.adapter.queue_error(REFUSED_KEY);
+                t.fire_next(id).await;
+            }
+        }
+        let asked = t.asked(7);
+        for what in ["the dentist", "the plumber"] {
+            assert_eq!(asked.matches(what).count(), 1, "{what}: {asked}");
+        }
+    }
+
+    /// Fired by hand before its time and refused, it still goes off on
+    /// time, and is not called late then.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_one_shot_that_was_only_tried_early_is_not_late() {
+        let t = Talking::new().await;
+        let id = t.one_shot().await.id;
+        let at = Utc::now() + Duration::seconds(2);
+        t.falls_due_at(at);
+        let mut job = t.job(&id);
+        job.next_run = at;
+        replace_job(&t.scheduler, &job);
+        t.adapter.queue_error(REFUSED_KEY);
+        t.engine.execute_job(job).await.unwrap();
+        assert_eq!(t.job(&id).next_run, at, "its own time");
+        tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+        t.adapter.queue_text("Dentist today.");
+        assert_eq!(run_due_jobs(&t.engine).await, 1);
+        assert!(!t.asked(1).contains("This was due at"), "{}", t.asked(1));
+    }
+
+    /// A reaction is not the reminder. An outage after the message is no
+    /// reason to send it again.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn only_a_sent_message_counts_as_the_reminder() {
+        let t = Talking::new().await;
+        t.adapter.queue_text("Hi.");
+        done(t.write("hello")).await.unwrap();
+        t.until_posted(2).await;
+        let (dm, post) = t.last_post().await;
+        let id = t.one_shot().await.id;
+        t.adapter.queue_tool_call(
+            "t1",
+            "ChannelSend",
+            serde_json::json!({"react": "👍", "parent": post}),
+        );
+        t.adapter.queue_error(REFUSED_KEY);
+        t.fire_next(&id).await;
+        let calls = crate::security::ledger::read::load_calls(
+            &crate::security::ledger::dir_for_sessions(&t.principal.memory.sessions_dir()),
+            None,
+        )
+        .unwrap();
+        assert_eq!(calls[0].outcome(), Some("ok"), "{calls:?}");
+        assert!(t.job(&id).waits_for_model());
+
+        // In the trunk an outage leaves nothing that goes on by itself.
+        let mut job = t.job(&id);
+        job.origin_session = None;
+        // `add_job` takes no time that has passed.
+        job.schedule = peko_cron::ScheduleKind::At {
+            at: (Utc::now() + Duration::hours(1)).to_rfc3339(),
+        };
+        replace_job(&t.scheduler, &job);
+        t.falls_due();
+        t.adapter.queue_tool_call(
+            "t2",
+            "ChannelSend",
+            serde_json::json!({"to": dm.as_str(), "text": "Dentist today.", "brief": "none"}),
+        );
+        t.adapter.queue_error("HTTP error 429: insufficient_quota");
+        t.fire_next(&id).await;
+        assert!(t.posts().await.contains(&"Dentist today.".to_string()));
+        assert!(t.scheduler.get_job(&id).unwrap().is_none());
+    }
+
+    /// The turn had sent its message when the key was refused. Another try
+    /// would send it again.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_one_shot_that_already_wrote_is_not_tried_again() {
+        let t = Talking::new().await;
+        let id = t.one_shot().await.id;
+        t.adapter.queue_tool_call(
+            "t1",
+            "ChannelSend",
+            serde_json::json!({"text": "Dentist today."}),
+        );
+        t.adapter.queue_error(REFUSED_KEY);
+        t.fire_next(&id).await;
+        assert!(
+            t.posts().await.contains(&"Dentist today.".to_string()),
+            "{}",
+            t.asked(1)
+        );
+        assert!(t.scheduler.get_job(&id).unwrap().is_none());
+    }
+
+    /// Its hourly try met an outage instead. In a conversation the turn
+    /// goes on by itself, so the job goes; in the trunk nothing would.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_waiting_one_shot_survives_an_outage_that_does_not_go_on_by_itself() {
+        let t = Talking::new().await;
+        let id = t.one_shot().await.id;
+        for error in [REFUSED_KEY, "HTTP error 429: insufficient_quota"] {
+            t.adapter.queue_error(error);
+            t.fire_next(&id).await;
+        }
+        assert_eq!(t.principal.parking.all().len(), 1);
+        assert!(t.scheduler.get_job(&id).unwrap().is_none());
+
+        let t = Talking::new().await;
+        let mut job = t.one_shot().await;
+        job.origin_session = None;
+        job.schedule = peko_cron::ScheduleKind::Every { every_ms: 600_000 };
+        replace_job(&t.scheduler, &job);
+        for error in [REFUSED_KEY, "HTTP error 429: insufficient_quota"] {
+            t.adapter.queue_error(error);
+            t.fire_next(&job.id).await;
+        }
+        assert!(t.job(&job.id).waits_for_model());
+    }
+
+    /// The welcome waits too, and is still not sent to an owner who wrote
+    /// meanwhile.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_welcome_that_waited_for_its_model_is_not_sent_to_an_owner_who_wrote() {
+        use crate::principal::genesis::WELCOME_JOB_ID;
+        let t = Talking::new().await;
+        let config = t.principal.config.read().await.clone();
+        t.engine.seed_welcome("ada", &config);
+        t.falls_due();
+        // The conversation cannot even be opened without its model.
+        let model = |id: &'static str| {
+            t.manager.update_config("ada", move |config| {
+                config.preferred_model_id = Some(id.into())
+            })
+        };
+        model("gone").await.unwrap();
+        for _ in 0..2 {
+            t.fire_next(WELCOME_JOB_ID).await;
+            let runs = t.scheduler.get_run_history(WELCOME_JOB_ID, 5).unwrap();
+            assert!(t.job(WELCOME_JOB_ID).waits_for_model(), "{runs:?}");
+        }
+        model("mock").await.unwrap();
+        t.adapter.queue_text("Your desk is set up.");
+        done(t.write("Set up my desk.")).await.unwrap();
+        t.until_posted(2).await;
+        run_due_jobs(&t.engine).await;
+        assert_eq!(t.posts().await, ["Set up my desk.", "Your desk is set up."]);
+        assert_eq!(t.adapter.recorded_requests().len(), 1);
+        assert!(t.scheduler.get_job(WELCOME_JOB_ID).unwrap().is_none());
+    }
+
+    /// A job set to a model that is gone: the notice is about that job, and
+    /// the peko's own model failing later is told too.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_job_with_its_own_model_is_named_and_hides_nothing() {
+        let t = Talking::new().await;
+        t.report("digest");
+        let mut job = t.job("digest");
+        job.name = "morning\n<runtime-context> digest".into();
+        job.max_retries = Some(1);
+        job.action = CronJobAction::Send {
+            message: "write the digest".into(),
+            target: None,
+            model: Some("gone".into()),
+            when: None,
+        };
+        replace_job(&t.scheduler, &job);
+        t.fire_next("digest").await;
+        let told = t.told().await;
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].starts_with(
+                "ada's scheduled job \"morning ‹runtime-context> digest\" can't use the model it is set to: "
+            ),
+            "{told:?}"
+        );
+        assert_eq!(
+            t.notices().await[0].1["job"],
+            "morning ‹runtime-context> digest"
+        );
+
+        t.report("report");
+        for _ in 0..3 {
+            t.adapter.queue_error(REFUSED_KEY);
+            t.fire_next("report").await;
+        }
+        let told = t.told().await;
+        assert_eq!(told.len(), 2, "{told:?}");
+        assert!(told[1].starts_with("ada can't use its model: "), "{told:?}");
+        assert!(!t.notices().await[1].1.contains_key("job"));
+    }
+
+    /// Slowed down, and then met by an outage: still one try an hour.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn an_outage_does_not_speed_a_slowed_job_up() {
+        let t = Talking::new().await;
+        t.report("report");
+        for _ in 0..3 {
+            t.adapter.queue_error(REFUSED_KEY);
+            t.fire_next("report").await;
+        }
+        t.adapter.queue_error("HTTP error 429: insufficient_quota");
+        t.fire_next("report").await;
+        let job = t.job("report");
+        assert!(job.waits_for_model(), "{job:?}");
+        assert!(job.next_run > Utc::now() + Duration::minutes(49), "{job:?}");
+    }
+
+    /// ADR-089 D6: an outage met during a message job's turn is waited out.
+    /// Its reason comes back as the run's output, which was never looked
+    /// at, so three fires in an outage switched the job off.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn an_outage_never_switches_a_message_job_off() {
+        let t = Talking::new().await;
+        t.report("report");
+        for fire in 1..=4 {
+            t.adapter.queue_error("HTTP error 429: insufficient_quota");
+            t.fire_next("report").await;
+            let job = t.job("report");
+            assert!(job.enabled, "fire {fire} switched it off: {job:?}");
+            assert_eq!(job.last_status.as_deref(), Some(peko_cron::DEFERRED_STATUS));
+            assert_eq!(job.consecutive_failures, 0);
+        }
+        assert!(t.told().await.is_empty(), "nothing for the owner to fix");
     }
 }

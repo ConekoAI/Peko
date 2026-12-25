@@ -42,7 +42,7 @@ pub mod types;
 mod integration_tests;
 
 pub use backend::CompactorBackend;
-pub use background::{should_auto_compact, BackgroundCompactor};
+pub use background::{room_for_messages, should_auto_compact, BackgroundCompactor};
 pub use compaction_top::{load_compaction_config, Compactor};
 pub use eviction::drop_oldest_respecting_pairs;
 pub use factory::{BackgroundCompactorFactory, BackgroundCompactorFactoryAdapter};

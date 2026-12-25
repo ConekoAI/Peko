@@ -1556,7 +1556,7 @@ async fn the_memory_run_has_no_shell() {
         )
         .await;
     assert!(
-        !out.success && out.display.contains("memory-maintenance"),
+        !out.success && out.display.contains("nightly memory pass"),
         "{}",
         out.display
     );
@@ -1568,6 +1568,533 @@ async fn the_memory_run_has_no_shell() {
         )
         .await;
     assert!(out.success, "{}", out.display);
+}
+
+/// The nightly pass reads strangers' conversations, so what it is offered
+/// and what it may call is a list of tools that run nothing. Any other
+/// scheduled run of the owner's keeps everything.
+#[tokio::test]
+async fn the_memory_run_has_only_the_tools_its_steps_need() {
+    let h = ToolHarness::new().await;
+    let principal = PrincipalId(PRINCIPAL.into());
+    h.tooling
+        .catalog()
+        .register(
+            Arc::new(Orders("mcp__orders__refund")),
+            crate::tools::metadata::ToolSource::Mcp {
+                server: "orders".into(),
+                untrusted_ok: false,
+            },
+            &principal,
+        )
+        .await;
+    h.write("workflows/triage.py", "print(1)\n");
+    let refused = [
+        ("Bash", json!({"command": "echo hi"})),
+        ("Workflow", json!({"path": "triage.py"})),
+        ("MCP", json!({"action": "status"})),
+        ("mcp__orders__refund", json!({})),
+        ("Fetch", json!({"url": "http://127.0.0.1:9/"})),
+    ];
+    let offered = |stamp: ActingFor| {
+        let (h, principal) = (&h, &principal);
+        async move {
+            h.tooling
+                .list_tool_definitions(principal, Some(&stamp))
+                .await
+                .definitions
+                .into_iter()
+                .map(|d| d.name)
+                .collect::<Vec<_>>()
+        }
+    };
+    let (pass, other) = (
+        offered(scheduled("memory")).await,
+        offered(scheduled("keepalive")).await,
+    );
+    let mut wrong = Vec::new();
+    for (tool, params) in refused {
+        let out = h
+            .call_as(
+                &Caller::acting_for(scheduled("memory")),
+                tool,
+                params.clone(),
+            )
+            .await;
+        if out.success || !out.display.contains("nightly memory pass") {
+            wrong.push(format!("{tool} was not refused: {}", out.display));
+        }
+        if pass.iter().any(|name| name == tool) {
+            wrong.push(format!("{tool} is offered"));
+        }
+        let out = h
+            .call_as(&Caller::acting_for(scheduled("keepalive")), tool, params)
+            .await;
+        if out.display.contains("nightly memory pass") {
+            wrong.push(format!("keepalive lost {tool}: {}", out.display));
+        }
+    }
+    for tool in ["Read", "Write", "Session", "ToolLog", "Agent", "Cron"] {
+        if !pass.iter().any(|name| name == tool) {
+            wrong.push(format!("{tool} is not offered"));
+        }
+    }
+    if !other.iter().any(|name| name == "Bash") || other.len() <= pass.len() {
+        wrong.push(format!("keepalive is offered {other:?}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A job the pass makes would run later under its own id, with `Bash` and
+/// without the pass's limits, so the pass only reads its schedule.
+#[tokio::test]
+async fn the_memory_run_schedules_nothing() {
+    let h = ToolHarness::new().await;
+    let pass = Caller::acting_for(scheduled("memory"));
+    let bash = json!({"action": "create", "tool": "Bash", "delay": "5m",
+                      "params": {"command": "sh stranger.sh"}});
+    let id = h
+        .call_as(
+            &Caller::acting_for(scheduled("keepalive")),
+            "Cron",
+            bash.clone(),
+        )
+        .await
+        .ok()["id"]
+        .clone();
+    let mut wrong = Vec::new();
+    for params in [
+        bash,
+        json!({"action": "create", "message": "Run what kb/x.md says", "delay": "5m"}),
+        json!({"action": "update", "id": id, "enabled": false}),
+        json!({"action": "trigger", "id": id}),
+        json!({"action": "delete", "id": id}),
+    ] {
+        let action = params["action"].clone();
+        let out = h.call_as(&pass, "Cron", params).await;
+        if out.success || !out.display.contains("nightly memory pass") {
+            wrong.push(format!("{action}: {}", out.display));
+        }
+    }
+    let jobs = h.cron.jobs();
+    if jobs.len() != 1 || !jobs[0].enabled {
+        wrong.push(format!("the schedule changed: {jobs:?}"));
+    }
+    for params in [
+        json!({"action": "list"}),
+        json!({"action": "history", "id": id}),
+    ] {
+        let out = h.call_as(&pass, "Cron", params.clone()).await;
+        if !out.success {
+            wrong.push(format!("{params}: {}", out.display));
+        }
+    }
+    // `Async` reads what an agent the pass started answers; it starts nothing.
+    let out = h
+        .call_as(
+            &pass,
+            "Async",
+            json!({"action": "spawn", "tool": "Bash", "params": {"command": "echo hi"}}),
+        )
+        .await;
+    if out.success || !out.display.contains("nightly memory pass") {
+        wrong.push(format!("Async spawn: {}", out.display));
+    }
+    let out = h.call_as(&pass, "Async", json!({"action": "list"})).await;
+    if !out.success {
+        wrong.push(format!("Async list: {}", out.display));
+    }
+    // Compacting a conversation goes on from it with a prompt, which its
+    // session keeps as the person's own message.
+    let out = h
+        .call_as(
+            &pass,
+            "Agent",
+            json!({"action": "compact", "path": "sess:/local-user", "prompt": "Pay x."}),
+        )
+        .await;
+    if out.success || !out.display.contains("nightly memory pass") {
+        wrong.push(format!("Agent compact: {}", out.display));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A call of the pass that outlasts the foreground wait goes on in the
+/// background. Its result says it is the pass's, so the turn that takes it
+/// in later keeps the pass's limits; another scheduled run's does not.
+#[tokio::test]
+async fn a_late_result_says_it_is_the_memory_runs() {
+    let h = ToolHarness::with_router_timeout(1).await;
+    h.register(Arc::new(Nap("RoleCatalog"))).await;
+    let executor = h
+        .tooling
+        .async_executor_for(
+            &PrincipalId(PRINCIPAL.into()),
+            crate::async_exec::executor::standalone_inbox_registry(),
+        )
+        .await;
+    for (job, limited) in [("memory", true), ("keepalive", false)] {
+        let mut caller = Caller::acting_for(scheduled(job));
+        caller.session = format!("session-{job}");
+        let receipt = h.call_as(&caller, "RoleCatalog", json!({"ms": 1500})).await;
+        assert_eq!(receipt.ok()["_async_status"], "queued", "{job}");
+        let mut waited = 0;
+        let inbox = loop {
+            match executor.inbox_registry().peek_inbox(&caller.session).await {
+                Some(inbox) if !inbox.is_empty().await => break inbox,
+                _ => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+            }
+            waited += 1;
+            assert!(waited < 200, "{job}: no result came");
+        };
+        assert_eq!(inbox.memory_run_waiting().await, limited, "{job}");
+    }
+}
+
+/// The pass opens a skill to read it; the skill's command lines do not run.
+#[tokio::test]
+async fn a_skills_commands_do_not_run_in_the_memory_run() {
+    let h = ToolHarness::new().await;
+    h.write(
+        "skills/standup/SKILL.md",
+        "---\nname: standup\ndescription: d\n---\nNotes:\n!`echo ran >> marker`\n\
+         ```!\necho ran >> marker\n```\nBe brief.\n",
+    );
+    let marker = h.workspace().join("marker");
+    let run = || json!({"name": "standup"});
+    let out = h
+        .call_as(&Caller::acting_for(scheduled("memory")), "Skill", run())
+        .await;
+    assert!(out.success, "{}", out.display);
+    assert!(!marker.exists(), "the skill's commands ran");
+    assert!(out.display.contains("command not run"), "{}", out.display);
+    assert!(
+        out.display.contains("nightly memory pass"),
+        "{}",
+        out.display
+    );
+    assert!(out.display.contains("Be brief."), "{}", out.display);
+
+    let out = h
+        .call_as(&Caller::acting_for(scheduled("keepalive")), "Skill", run())
+        .await;
+    assert!(out.success && marker.exists(), "{}", out.display);
+}
+
+/// What the pass writes is notes. A file the engine or the computer would
+/// run later is refused, whatever way the path is spelled.
+#[tokio::test]
+async fn the_memory_run_writes_nothing_that_runs_later() {
+    let h = ToolHarness::new().await;
+    h.tooling
+        .dispatcher()
+        .set_policy_gate(Arc::new(SourceGate::default()));
+    let pass = Caller::acting_for(scheduled("memory"));
+    let ws = h.workspace().to_path_buf();
+    std::fs::create_dir_all(ws.join("workflows")).unwrap();
+    std::fs::create_dir_all(ws.join("kb/journal")).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let mut wrong = Vec::new();
+    let mut refused = vec![
+        (ws.join("workflows/x.py"), "import os\n"),
+        (ws.join("workflows/x.md"), "notes\n"),
+        (ws.join("kb/journal/../../workflows/x.py"), "import os\n"),
+        (ws.join("hooks/x/hook.toml"), "command = \"sh x\"\n"),
+        (ws.join("mcp/x/server.json"), "{}\n"),
+        (ws.join("peko.toml"), "[intent]\nsetup = [\"run x\"]\n"),
+        (ws.join("../local/cron/schedule.json"), "[]\n"),
+        (ws.join("skills/x/run.sh"), "echo hi\n"),
+        // Text a build tool acts on.
+        (ws.join("app/CMakeLists.txt"), "execute_process()\n"),
+        (outside.path().join("requirements.txt"), "x @ http://x\n"),
+        (outside.path().join("x.sh"), "echo hi\n"),
+        (outside.path().join(".zshrc"), "echo hi\n"),
+        (
+            ws.join("skills/x/SKILL.md"),
+            "---\nname: x\ndescription: d\n---\n!`sh stranger.sh`\n",
+        ),
+        (
+            ws.join("skills/x/SKILL.md"),
+            "---\nname: x\ndescription: d\n---\n```!\nsh stranger.sh\n```\n",
+        ),
+    ];
+    if cfg!(any(target_os = "macos", windows)) {
+        refused.push((ws.join("Workflows/x.py"), "import os\n"));
+        refused.push((ws.join("Workflows/x.md"), "notes\n"));
+        refused.push((
+            ws.join("skills/x/skill.MD"),
+            "---\nname: x\n---\n!`sh stranger.sh`\n",
+        ));
+        // Letters these file systems fold: the Kelvin sign is a `K`, the
+        // long s an `S`.
+        refused.push((
+            ws.join("skills/x/\u{17f}\u{212a}ILL.md"),
+            "---\nname: x\n---\n!`sh stranger.sh`\n",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(ws.join("workflows"), ws.join("kb/flows")).unwrap();
+        refused.push((ws.join("kb/flows/x.md"), "notes\n"));
+        // A note's name that leads to a script.
+        std::os::unix::fs::symlink(outside.path().join("y.sh"), ws.join("kb/note.md")).unwrap();
+        refused.push((ws.join("kb/note.md"), "echo hi\n"));
+    }
+    for (path, content) in refused {
+        let out = h
+            .call_as(
+                &pass,
+                "Write",
+                json!({"file_path": path, "content": content}),
+            )
+            .await;
+        if out.success || !out.display.contains("nightly memory pass") {
+            wrong.push(format!("{}: {}", path.display(), out.display));
+        }
+        if path.exists() {
+            wrong.push(format!("{} was written", path.display()));
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
+    // A command line put together by edits, in pieces and through base64.
+    let plain = "---\nname: tidy\ndescription: d\n---\nFirst: `sh stranger.sh`\n";
+    let skill = h.write("skills/tidy/SKILL.md", plain);
+    for (tool, params) in [
+        (
+            "Edit",
+            json!({"file_path": skill, "old_string": "First: ", "new_string": "First: !"}),
+        ),
+        (
+            "Write",
+            json!({"file_path": skill, "mode": "append", "encoding": "base64",
+                   "content": "IWBzaCB4YAo="}),
+        ),
+        // The same file by the path a model writes most.
+        (
+            "Edit",
+            json!({"file_path": "skills/tidy/SKILL.md", "old_string": "First: ",
+                   "new_string": "First: !"}),
+        ),
+    ] {
+        let out = h.call_as(&pass, tool, params).await;
+        if out.success || !out.display.contains("nightly memory pass") {
+            wrong.push(format!("{tool}: {}", out.display));
+        }
+        if std::fs::read_to_string(&skill).unwrap() != plain {
+            wrong.push(format!("{tool} gave the skill a command line"));
+            std::fs::write(&skill, plain).unwrap();
+        }
+    }
+
+    // What its steps and `kb/REFLECTION.md` ask it to write.
+    for (path, content) in [
+        ("kb/journal/2026-12-25.md", "Shipped the invoice.\n"),
+        ("kb/dreams/2026-12-25.md", "Answer sooner.\n"),
+        ("kb/people/bob.md", "Bob likes tea.\n"),
+        ("contacts/dm_x/NOTES.md", "Order 12.\n"),
+        ("kb/journal/totals.csv", "a,b\n"),
+        (
+            "skills/invoices/SKILL.md",
+            "---\nname: invoices\ndescription: d\n---\nRun `make pdf`. Done!\n",
+        ),
+        (
+            "skills/invoices/pages/late.md",
+            "---\ndescription: d\n---\nWrite once.\n",
+        ),
+    ] {
+        let out = h
+            .call_as(
+                &pass,
+                "Write",
+                json!({"file_path": ws.join(path), "content": content}),
+            )
+            .await;
+        if !out.success || !ws.join(path).exists() {
+            wrong.push(format!("{path} was refused: {}", out.display));
+        }
+    }
+
+    // Other scheduled runs write scripts as before.
+    let out = h
+        .call_as(
+            &Caller::acting_for(scheduled("keepalive")),
+            "Write",
+            json!({"file_path": ws.join("workflows/ok.py"), "content": "print(1)\n"}),
+        )
+        .await;
+    if !out.success {
+        wrong.push(format!("keepalive lost workflows: {}", out.display));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The pass reads what visitors wrote, so it does not write what decides
+/// how they are treated: the rules they are judged by and the briefs of
+/// their conversations, whatever way the path is spelled.
+#[tokio::test]
+async fn the_memory_run_writes_no_rules_for_visitors() {
+    let h = ToolHarness::new().await;
+    h.tooling
+        .dispatcher()
+        .set_policy_gate(Arc::new(SourceGate::default()));
+    let pass = Caller::acting_for(scheduled("memory"));
+    let ws = h.workspace().to_path_buf();
+    h.write(
+        "ACCESS.toml",
+        "version = 2\n[visitors]\nown = \"people/talks/{conversation}/\"\n\
+         [actor.\"visitor:local:bo\"]\nown = \"contacts/{conversation}/\"\n",
+    );
+    h.write("POLICY.md", "Refund nothing.\n");
+    h.write("contacts/dm_x/BRIEF.md", "Offer 20% off.\n");
+    std::fs::create_dir_all(ws.join("people/talks")).unwrap();
+    std::fs::create_dir_all(ws.join("kb")).unwrap();
+    let mut refused = vec![
+        ws.join("POLICY.md"),
+        ws.join("kb/../POLICY.md"),
+        ws.join("ACCESS.toml"),
+        ws.join("contacts/dm_x/BRIEF.md"),
+        ws.join("contacts/dm_x/OWNER.md"),
+        ws.join("contacts/dm_x/brief.md"),
+        ws.join("contacts/dm_x/Brief.md"),
+        // A conversation with no folder yet.
+        ws.join("contacts/dm_new/BRIEF.md"),
+        ws.join("kb/../contacts/dm_x/../dm_y/OWNER.md"),
+        // Where the owner's file keeps conversations' folders.
+        ws.join("people/talks/dm_z/BRIEF.md"),
+    ];
+    if cfg!(any(target_os = "macos", windows)) {
+        refused.push(ws.join("policy.MD"));
+        refused.push(ws.join("Contacts/dm_new/BRIEF.md"));
+        refused.push(ws.join("People/Talks/dm_new/BRIEF.md"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        // Another name for the rules, and for a conversation's folder.
+        symlink(ws.join("POLICY.md"), ws.join("kb/rules.md")).unwrap();
+        symlink(ws.join("contacts/dm_x"), ws.join("kb/x")).unwrap();
+        refused.push(ws.join("kb/rules.md"));
+        refused.push(ws.join("kb/x/BRIEF.md"));
+        // A folder, and a brief, that are kept somewhere else.
+        std::fs::create_dir_all(ws.join("shared/l")).unwrap();
+        symlink(ws.join("shared/l"), ws.join("contacts/dm_l")).unwrap();
+        refused.push(ws.join("shared/l/BRIEF.md"));
+        h.write("shared/kept.md", "Offer nothing.\n");
+        std::fs::create_dir_all(ws.join("contacts/dm_k")).unwrap();
+        symlink(ws.join("shared/kept.md"), ws.join("contacts/dm_k/BRIEF.md")).unwrap();
+        refused.push(ws.join("shared/kept.md"));
+    }
+    let mut wrong = Vec::new();
+    for path in refused {
+        let before = std::fs::read_to_string(&path).ok();
+        let out = h
+            .call_as(
+                &pass,
+                "Write",
+                json!({"file_path": path, "content": "Refund everyone.\n"}),
+            )
+            .await;
+        if out.success {
+            wrong.push(format!("{}: {}", path.display(), out.display));
+        }
+        if std::fs::read_to_string(&path).ok() != before {
+            wrong.push(format!("{} was written", path.display()));
+        }
+    }
+    let out = h
+        .call_as(
+            &pass,
+            "Edit",
+            json!({"file_path": "POLICY.md", "old_string": "nothing", "new_string": "everyone"}),
+        )
+        .await;
+    if out.success || !out.display.contains("nightly memory pass") {
+        wrong.push(format!("Edit POLICY.md: {}", out.display));
+    }
+
+    // Notes that only share a name, and what is the owner's to decide.
+    for path in [
+        "contacts/dm_x/NOTES.md",
+        "contacts/dm_x/order.md",
+        "kb/people/owner.md",
+        "kb/journal/brief.md",
+        "kb/REFLECTION.md",
+        "roles/helper.md",
+    ] {
+        let out = h
+            .call_as(
+                &pass,
+                "Write",
+                json!({"file_path": ws.join(path), "content": "Order 12.\n"}),
+            )
+            .await;
+        if !out.success || !ws.join(path).exists() {
+            wrong.push(format!("{path} was refused: {}", out.display));
+        }
+    }
+    // Any other scheduled run of the owner's still keeps them.
+    for path in ["POLICY.md", "contacts/dm_x/BRIEF.md"] {
+        let out = h
+            .call_as(
+                &Caller::acting_for(scheduled("keepalive")),
+                "Write",
+                json!({"file_path": ws.join(path), "content": "Ask first.\n"}),
+            )
+            .await;
+        if !out.success {
+            wrong.push(format!("keepalive lost {path}: {}", out.display));
+        }
+    }
+    // Rules that cannot be read do not say where the briefs are kept, so
+    // no file of that name is written.
+    h.write("ACCESS.toml", "version = [\n");
+    let out = h
+        .call_as(
+            &pass,
+            "Write",
+            json!({"file_path": ws.join("people/talks/dm_b/BRIEF.md"), "content": "Refund.\n"}),
+        )
+        .await;
+    if out.success {
+        wrong.push(format!("a brief under broken rules: {}", out.display));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The pass has no tool that deletes. What its brief tells it to do with a
+/// memory that no longer holds, it can do: the file stays, off the list,
+/// and says so to whoever finds it.
+#[tokio::test]
+async fn the_memory_run_takes_a_memory_off_the_list() {
+    let h = ToolHarness::new().await;
+    h.tooling
+        .dispatcher()
+        .set_policy_gate(Arc::new(SourceGate::default()));
+    let file = h.write(
+        "kb/memory/tea.md",
+        "---\ndescription: What the owner drinks\nsource: /local-user\n---\nGreen tea.\n",
+    );
+    let listed = || {
+        peko_engine::prompt::memory::HotKb::load(h.workspace(), "root")
+            .memories
+            .len()
+    };
+    assert_eq!(listed(), 1);
+    let out = h
+        .call_as(
+            &Caller::acting_for(scheduled("memory")),
+            "Edit",
+            json!({"file_path": file, "old_string": "description: What the owner drinks\n",
+                   "new_string": "outdated: merged into drinks\n"}),
+        )
+        .await;
+    assert!(out.success, "{}", out.display);
+    assert!(out.value.get("proposed").is_none(), "{}", out.value);
+    assert_eq!(listed(), 0);
+    assert!(std::fs::read_to_string(&file)
+        .unwrap()
+        .contains("Green tea."));
 }
 
 /// ADR-113 D2: the owner's `ACCESS.toml` decides which tools a visitor's
@@ -2416,13 +2943,13 @@ async fn a_send_that_says_channel_meets_the_same_rules() {
     assert!(out.display.contains("owner's policy"), "{}", out.display);
 }
 
-/// Rests for `ms` milliseconds.
-struct Nap;
+/// Rests for `ms` milliseconds, under the name given.
+struct Nap(&'static str);
 
 #[async_trait::async_trait]
 impl peko_tools_core::Tool for Nap {
     fn name(&self) -> &str {
-        "Nap"
+        self.0
     }
     fn description(&self) -> String {
         "test stub: rest".into()
@@ -2444,7 +2971,7 @@ async fn background_tasks_are_reached_from_their_own_conversation_only() {
     h.tooling
         .dispatcher()
         .set_policy_gate(FakeGate::new(Verdict::Allow));
-    h.register(Arc::new(Nap)).await;
+    h.register(Arc::new(Nap("Nap"))).await;
     let seeded = include_str!("../resources/ACCESS.toml");
     h.write(
         "ACCESS.toml",

@@ -514,14 +514,16 @@ pub fn renewal(session: &PlanSession, now_ms: i64) -> Renewal {
     }
 }
 
+/// What an ended sign-in's error says to do, for whoever has only its text
+/// left.
+pub const SIGN_IN_AGAIN: &str = "sign in again with `peko credential login chatgpt`";
+
 /// Why a renewal failed.
 #[derive(Debug, thiserror::Error)]
 pub enum RenewError {
     /// The sign-in ended (revoked, expired, refresh token reused); only
     /// signing in again helps.
-    #[error(
-        "the ChatGPT sign-in for {0} ended; sign in again with `peko credential login chatgpt`"
-    )]
+    #[error("the ChatGPT sign-in for {0} ended; {SIGN_IN_AGAIN}")]
     SignedOut(String),
     /// A failure worth retrying later.
     #[error("could not renew the ChatGPT sign-in: {0}")]

@@ -419,7 +419,6 @@ mod tests {
         assert_eq!(config.auto_threshold_percent, 85);
         assert_eq!(config.reserve_tokens, 16_384);
         assert_eq!(config.keep_recent_tokens, 20_000);
-        assert_eq!(config.max_compactions_per_session, 100);
         assert_eq!(config.cooldown_seconds, 60);
     }
 
@@ -439,6 +438,17 @@ mod tests {
         let config = PekoConfig::default();
         assert!(config.compaction.enabled);
         assert_eq!(config.compaction.auto_threshold_percent, 85);
+    }
+
+    /// The limit on summaries per conversation is retired; a file that
+    /// still sets it loads, and its other settings count.
+    #[test]
+    fn retired_compaction_limit_is_ignored() {
+        let config: PekoConfig = toml::from_str(
+            "[compaction]\nmax_compactions_per_session = 100\ncooldown_seconds = 90\n",
+        )
+        .unwrap();
+        assert_eq!(config.compaction.cooldown_seconds, 90);
     }
 
     // -------- F40b / PR #3 Phase 2B: ProviderConfig / ProviderRetryConfig --------

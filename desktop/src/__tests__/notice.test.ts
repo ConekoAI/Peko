@@ -43,6 +43,32 @@ describe("noticeText", () => {
     );
   });
 
+  it("says why a peko's scheduled jobs slowed down", () => {
+    const says = (reason: string) =>
+      noticeText({ code: "model_unusable", args: { peko: "ada", reason } }, FALLBACK);
+    expect(says("key_refused")).toBe(
+      "ada can't use its model: the provider refused the key. Until that is fixed, its scheduled jobs try about once an hour. Save a working key or choose another model, and they start again on their own.",
+    );
+    expect(says("no_key")).toContain("there is no key for it");
+    expect(says("no_model")).toContain("isn't set up here");
+    expect(says("something_new")).toBe(FALLBACK);
+    expect(noticeText({ code: "model_unusable" }, FALLBACK)).toBe(FALLBACK);
+  });
+
+  it("names the job that cannot use the model it is set to", () => {
+    const says = (reason: string) =>
+      noticeText(
+        { code: "model_unusable", args: { peko: "ada", job: "Q&A {{peko}} digest", reason } },
+        FALLBACK,
+      );
+    expect(says("key_refused")).toBe(
+      'ada\'s scheduled job "Q&A {{peko}} digest" can\'t use the model it is set to: the provider refused the key. Until that is fixed, it tries about once an hour. Save a working key or ask ada to give the job another model, and it starts again on its own.',
+    );
+    expect(says("no_key")).toContain("there is no key for it");
+    expect(says("no_model")).toContain("isn't set up here");
+    expect(says("something_new")).toBe(FALLBACK);
+  });
+
   it("shows the post's own text for requests and for codes it does not know", () => {
     for (const code of ["approval_needed", "secret_requested", "something_new"]) {
       expect(noticeText({ code, args: { id: "apr_1", peko: "ada" } }, FALLBACK)).toBe(FALLBACK);

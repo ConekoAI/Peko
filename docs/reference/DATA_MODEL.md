@@ -1127,7 +1127,8 @@ registered to, while the computer is on their device list; the answer is
   its owner, and it is inherited by derived runs. It is compared when a post
   is steered into a running turn, and recorded in the ledger. A post gains
   `acted_for: "owner" | "visitor"` when a peko's turn writes it
-  (`ChannelSend`, a group reply); a missing value counts as `visitor`.
+  (`ChannelSend`, a group reply); a missing value counts as `visitor`, and
+  the nightly memory pass's posts say `visitor` too.
 - `<workspace>/<own>/<channel id>/` (ADR-113 D5; default
   `contacts/<channel id>/`): one conversation's own folder, created on first
   write and reachable only by runs in that conversation (and owner runs). Its
@@ -1138,7 +1139,8 @@ registered to, while the computer is on their device list; the answer is
   `ChannelSend` `brief`. Entries are appended, never rewritten, each under a
   heading the runtime writes: `### <time> UTC — your owner's word, from your
   conversation with them`, or `— not your owner's word, from your turn for
-  <who> in <conversation>`. A line of a brief that starts with `#` is set
+  <who> in <conversation>` (`from your own work (the nightly memory pass)` when
+  that pass sent it). A line of a brief that starts with `#` is set
   back with a backslash, so no text makes itself an entry. Text before the
   first heading is a brief from before entries had headings and counts as the
   owner's. The newest entries (4096 bytes) ride the same section, ahead of
@@ -1146,7 +1148,8 @@ registered to, while the computer is on their device list; the answer is
   `description` is listed one line each in "This conversation's other files"
   (4096 bytes, newest kept past that). This holds for a group's folder as for
   a DM's. Older names are read when the new one is missing and renamed at
-  boot. The runtime appends to `BRIEF.md` and an owner's run may edit it; a write by a turn acting for anyone else is refused, under
+  boot. The runtime appends to `BRIEF.md` and an owner's run, other than the
+  nightly memory pass, may edit it; a write by a turn acting for anyone else is refused, under
   the old names too and whatever the name's case.
 - `<workspace>/kb/inbox/<compartment>/<ts>-<path>.proposal.md`: a non-owner
   run's write to a protected file, with the proposer's stamp and the change.
@@ -1166,7 +1169,9 @@ registered to, while the computer is on their device list; the answer is
   under `kb/memory/` without `.md`, in a `## Your memories (kb/memory/)`
   section of the `<runtime-context>` tail message, for runs that may read the
   file. The lines are capped at 8 KiB; past that the most recently changed
-  files are listed and the rest counted. The tree is protected (only owner
+  files are listed and the rest counted. The nightly pass, which cannot delete
+  a file, puts `outdated: <why>` in place of the `description` of one that no
+  longer holds, so it is not listed. The tree is protected (only owner
   runs write it), and a scheduled owner run's write is screened as one entry
   with the frontmatter's sources (ADR-080 D4, ADR-085). Symbolic links are
   not followed; depth is limited to 4 directories. The scaffold seeds
@@ -1188,9 +1193,12 @@ registered to, while the computer is on their device list; the answer is
   (ADR-148): the post is the runtime's own notice, written in the author's
   place. Codes: `reply_withheld`, `budget_spent` (`until`),
   `conversation_paused` (`until`, when it is a timeout), `approval_needed`
-  (`id`, `peko`), `secret_requested` (`id`, `peko`); times are RFC 3339. `text`
-  is the same notice in English. Omitted when absent; a reader that does not
-  know the field shows the text. `principal_log` rows and the visitor door's
+  (`id`, `peko`), `secret_requested` (`id`, `peko`), `model_unusable` (`peko`,
+  `reason`: `key_refused`, `no_key` or `no_model`; its scheduled jobs try once
+  an hour until that is fixed; with `job`, a job's name, only that job cannot use
+  the model it is set to); times are RFC 3339. `text` is the same notice in
+  English. Omitted when absent; a reader that does not know the field shows the
+  text. `principal_log` rows and the visitor door's
   `post` events carry the same `notice`.
 - `<workspace>/kb/REFLECTION.md`: how the nightly pass reflects. The pass's
   message carries it whole (4 KiB at most) after the runtime's own steps. Seeded
@@ -1521,7 +1529,41 @@ A fire whose tool fails because the job's previous work is still in flight
 timeout) is recorded as `skipped` and likewise leaves the failure counter
 alone. `success` resets the counter; every other terminal status (`failed`,
 `timed_out`, `cancelled`) bumps it toward `max_retries`
-(`peko_cron::status_resets_failures`). Recovery is once per
+(`peko_cron::status_resets_failures`), where the job is disabled. A turn that
+an outage, a quota or a spent budget ended is `deferred`, not `failed`, and
+leaves the counter alone.
+
+`model_unusable` is the status of a fire whose model cannot be used until
+someone changes its key or the model: the provider answered 401 or 403 (a 403
+about a quota is `deferred`), or does not offer the model (404), or said either
+with a 400 in words known to be its own (`peko_provider_api::refusal`), there is
+no key, or no model in the catalog. It is given only to message jobs and `Agent`
+tool jobs. It counts too, but at `max_retries` the job stays enabled and slows
+down (`CronJob::waits_for_model`, derived from `last_status` and
+`consecutive_failures`; no field is added): `next_run` is the schedule's first
+time at least an hour after the fire. A one-shot does so from its first refused
+fire: it is not deleted, tries an hour after each fire, and goes once it runs, or
+once a refused fire has sent a message with `ChannelSend`, which another try
+would send again (`genesis` is deleted, and boot arms it again). A try whose
+message still waits unanswered at the end of the session adds no second copy. A `quiet`, `deferred`, `interrupted`,
+`skipped` or `stopped` fire after it leaves `last_status` as it is, and a run
+that ended so is followed by the next hourly try, `success` ends it, and an ordinary failure starts the count again at 1. The first job of
+a peko to slow down posts the `model_unusable` notice to its owner; others do
+not while one is slowed, across restarts. Jobs that name a model of their own
+(`Send` `model`, `Agent` `params.model`) are counted apart, by that model. The
+poll brings slowed jobs forward when the model's id, catalog entry or key differs
+from what the refused run used (compared in memory, so each is also brought
+forward once after a restart): an interval job and a one-shot past its time fire
+at once, a cron job at its next regular time. Peer posts
+do not bring a slowed keepalive forward.
+
+Up to 0.20.0 such a job was disabled instead. The boot pass turns `keepalive`
+and `memory` on again, with `consecutive_failures` 0, when the job is disabled
+at its limit with `last_status` `failed` and one of the runs that got it there
+met a model that could not be used, or an outage. It leaves a job off whose last
+`Cron` `update` of `enabled` in the tool ledger paused it, and every other job.
+
+Recovery is once per
 schedule path in that daemon, shared across principal-id/DID aliases and engine
 clones; subsequent opens cannot reap a live Send turn. There are no new wire
 or storage fields. This clears stale coalescing state so ordinary due polling
@@ -1539,7 +1581,7 @@ boot state. A stale seeding pass cannot rewind `organized`.
 
 The CLI waits for both successful finalized `genesis` history and the persisted
 marker. One-shot deletion alone is not completion evidence: cron still reaps
-one-shots on all outcomes. At boot, unfinished principals with missing or failed
+`genesis` on all outcomes. At boot, unfinished principals with missing or failed
 genesis jobs get a fresh one-shot. Finalized success recovers an interrupted
 completion write and removes any remaining bootstrap job before handing cadence
 to the principal. Organized principals' authored schedules are not re-seeded.
@@ -1559,7 +1601,9 @@ message, not the brief; the cron engine writes the current brief into the turn
 when the job fires, so brief changes reach existing principals. A `memory` job
 still carrying the full brief text an earlier build stored is read the same
 way; any other message is the principal's own and is sent as written. Such a
-job with no `when` is read as `quiet` (rev 3).
+job with no `when` is read as `quiet` (rev 3). The job's turn, the agents it
+starts, and the turns that go on from them may call only a fixed list of tools
+(`MEMORY_RUN_TOOLS` in `security/floor.rs`), none of which runs a command.
 
 **Welcome.** When a new principal's first turns are done (its `genesis` turn,
 or the `setup` turn after it when its definition lists setup steps), the cron
@@ -1690,7 +1734,8 @@ folder or on `PATH`); `env` adds variables; `tools` (the tools its run token
 may call, none by default), `for` (tags, ADR-144 D8), `timeout_secs`
 (defaults 30 / 30 / 120) and `on_error` (`allow` | `hold`, `Incoming` only)
 may be set at the top or per bind, and `section` names the `BeforeTurn`
-context section (default `before_turn`). Every hook gets one JSON object on
+context section (default `before_turn`; one named `kb_scope`, the engine's own
+memory filter, is ignored). Every hook gets one JSON object on
 stdin (`point`, `hook`, `kind`, `channel`, `session`, `acting_for`, `trust`,
 and `post` or `reason`/`error`/`iterations`/`usage`/`final_text`), the
 workflow runner's minimal environment plus `PEKO_HOOK_ID`, `PEKO_HOOK_POINT`,
@@ -2410,7 +2455,7 @@ The `details` of a `compaction`:
 }
 ```
 
-`phase` is `pre_turn`, `mid_turn` or `standalone_turn`. `user_messages` holds the user messages of the summarized part word for word (oldest first, each at most 2,000 characters, chosen newest first within 20,000 tokens), so what was asked survives the summary; §5.7.5 shows how it is given back to the model.
+`phase` is `pre_turn`, `mid_turn` or `standalone_turn`. `user_messages` holds the user messages of the summarized part word for word (oldest first, each at most 2,000 characters, chosen newest first within 20,000 tokens or `keep_recent_tokens`, whichever is less), so what was asked survives the summary; §5.7.5 shows how it is given back to the model. `summarized_through` is the `id` of the last event the summary covers (empty when it covers none); the messages after it are loaded beside the summary (§5.7.2). It is absent in files written before it existed.
 
 ---
 
@@ -2441,7 +2486,7 @@ Two files beside the transcripts describe the sessions of the peko.
     "slug": "q4-earnings",
     "pruned_pages": 0,
     "compaction_count": 0,
-    "consecutive_auto_compactions": 0,
+    "consecutive_useless_compactions": 0,
     "consecutive_compaction_failures": 0,
     "compartment": { "kind": "internal" }
   }
@@ -2459,11 +2504,12 @@ Two files beside the transcripts describe the sessions of the peko.
 | `peer_type`, `peer_id` | An older form of the same binding; cleared once `channel_id` is set |
 | `slug` | The session's path segment, unique under its parent (§5.8) |
 | `page_limit`, `pruned_pages` | How many closed compaction pages to keep (absent = all), and how many have been deleted; page numbers do not shift |
-| `compaction_count` | Compactions so far; the source of `compaction_number` and of the per-session limit |
-| `last_compaction_at`, `consecutive_auto_compactions`, `consecutive_compaction_failures` | The cooldown and back-off between compactions, kept across runs |
+| `compaction_count` | Compactions so far; the source of `compaction_number` |
+| `last_compaction_at`, `consecutive_compaction_failures` | The cooldown and back-off between compactions, kept across runs |
+| `consecutive_useless_compactions` | Compactions in a row that did not help: the conversation was still over its limit or less than a tenth smaller, or the summary came too late (§5.7.1) |
 | `compartment` | `{"kind": "internal"}` or `{"kind": "conversation", "channel"}` (ADR-078), set at creation and kept when the session moves |
 
-Optional fields are left out when unset. `archived`, `standing` and `privileged` in older files are ignored.
+Optional fields are left out when unset. `archived`, `standing`, `privileged` and `consecutive_auto_compactions` in older files are ignored.
 
 The `title` field is the session's readable name beside its slug. A session an agent creates takes the `title` its creator gave (`Agent` `title`, one line of at most 80 characters), else the first line of its task (at most 60 characters); channel sessions and the seeded `tmp` / `trash` nodes get fixed titles. `Session move` changes it, and `Session find` matches it.
 
@@ -2531,7 +2577,7 @@ Compaction is the process of summarizing old conversation history to stay within
 Compaction triggers when **either** condition is met:
 
 1. **Ratio threshold**: `estimated_tokens >= (context_window * auto_threshold_percent / 100)`
-2. **Reserved headroom**: `estimated_tokens >= (context_window - reserve_tokens)`
+2. **Reserved headroom**: `estimated_tokens >= (context_window - reserve_tokens)`, where the reserve counts as at most half the window
 
 Settings, with their defaults, in the `[compaction]` table of `config.toml` in the config folder (`~/.peko/config.toml`):
 
@@ -2541,9 +2587,14 @@ enabled = true
 auto_threshold_percent = 85
 reserve_tokens = 16384
 keep_recent_tokens = 20000
-max_compactions_per_session = 100
 cooldown_seconds = 60
 ```
+
+There is no limit on how many times a conversation is compacted. After 5 compactions in a row that each leave it still over its limit or less than a tenth smaller, it is left alone until a day after the last try; then one more is made, and one that helps clears the count. `Agent` `compact` is not held back by this. A `max_compactions_per_session` in an older `config.toml` is ignored.
+
+`keep_recent_tokens` counts as at most a third of what the prompt and the tools leave of that limit, so that a conversation on a model with a small window is under it once it is summarized. When they leave less than 4,000 tokens of it, or a tenth of the window if that is less, no summary is made; a request the model then refuses as too long is sent again without its oldest messages. The system prompt and an earlier summary stay.
+
+The summary is made beside the reply. When the reply is ready first, the turn waits for the summary, at most 30 seconds, and records it for the next turn. A turn that fails or is stopped does not wait. A summary that takes longer is dropped. It counts as a failed attempt for the back-off and as one of the 5 that did not help.
 
 #### 5.7.2 Context Building with Compaction
 
@@ -2551,8 +2602,11 @@ When building the LLM context from a session that contains compaction events:
 
 1. Find the **latest** `system` event with `event: "compaction"`.
 2. Emit the compaction's `summary` as a system message (with `<read-files>` / `<modified-files>` and, when `details.user_messages` is present, the `<user-messages>` block — see §5.7.5).
-3. Emit only messages that appear **after** the compaction event in the JSONL.
-4. Messages before the compaction are preserved in `.jsonl` for audit but excluded from the LLM context.
+3. Emit the messages the compactor kept as they were: those after the event named by `details.summarized_through`, up to the compaction event. If that event is no longer in the file it was pruned with the page it was in, and everything left comes after it. Without the field nothing before the compaction event is emitted.
+4. Emit the messages after the compaction event.
+5. Messages the summary covers are preserved in `.jsonl` for audit but excluded from the LLM context.
+
+So every message is in the summary, or emitted, or both. `usage` on the kept replies is left out: it measured the conversation before the summary. A page limit (§5.4) deletes a page only once the latest summary covers all of it. A branch copies the same messages, behind the compaction event and without `summarized_through`. `Session` `history` shows the summary and what follows the compaction event, not the kept messages.
 
 If multiple compaction events exist, only the latest one is applied. Earlier compactions are superseded.
 
@@ -2564,6 +2618,8 @@ Compaction respects conversation turn boundaries:
 - **Never cut at**: tool results (they must stay paired with their tool call)
 
 If the token-based cut would land on a tool result, it is moved backward to the nearest valid cut point.
+
+The recent part that is kept is measured by what the model is sent, tool results included. The last two messages are always kept, whatever their size. When everything fits in the recent part there is nothing to summarize: no model is called and no compaction is recorded, and the attempt counts as a failed one for the back-off.
 
 #### 5.7.4 Split-Turn Handling
 
@@ -3532,7 +3588,8 @@ carries `next_attempt_at` (RFC 3339) — when it continues on its own — and
 
 A JSON array, one entry per parked session: `{ session_id, conversation?,
 lane, kind, since, attempts, next_attempt_at, brought_forward_at?, message,
-resets_at? }`. `resets_at` (RFC 3339, `provider_quota` only, 2026-12-02) is
+resets_at?, memory_run? }`. `memory_run: true` marks a turn of the nightly
+memory pass, which goes on with that pass's limits. `resets_at` (RFC 3339, `provider_quota` only, 2026-12-02) is
 when the provider's error said its quota comes back; the run waits until then
 plus 30 s, and a message does not bring it forward.
 `conversation` is the DM or group channel id the continuation's reply is

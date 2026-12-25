@@ -218,7 +218,13 @@
     "replyWithheld": "Se retuvo una respuesta: las reglas del propietario no la permiten.",
     "budgetSpent": "Este peko ha gastado lo que puede gastar en esta conversación. Volverá a responder el {{when}}.",
     "pausedUntil": "Esta conversación está en pausa hasta el {{when}}.",
-    "paused": "Esta conversación está en pausa."
+    "paused": "Esta conversación está en pausa.",
+    "modelKeyRefused": "{{peko}} no puede usar su modelo: el proveedor rechazó la clave. Hasta que se arregle, sus tareas programadas lo intentan más o menos una vez por hora. Guarda una clave válida o elige otro modelo y volverán a funcionar solas.",
+    "modelNoKey": "{{peko}} no puede usar su modelo: no hay ninguna clave para él. Hasta que se arregle, sus tareas programadas lo intentan más o menos una vez por hora. Guarda una clave válida o elige otro modelo y volverán a funcionar solas.",
+    "modelNotSetUp": "{{peko}} no puede usar su modelo: el modelo no está configurado aquí o su proveedor no lo tiene. Hasta que se arregle, sus tareas programadas lo intentan más o menos una vez por hora. Guarda una clave válida o elige otro modelo y volverán a funcionar solas.",
+    "jobKeyRefused": "La tarea programada «{{job}}» de {{peko}} no puede usar el modelo que tiene asignado: el proveedor rechazó la clave. Hasta que se arregle, lo intenta más o menos una vez por hora. Guarda una clave válida o pide a {{peko}} que le asigne otro modelo a la tarea y volverá a funcionar sola.",
+    "jobNoKey": "La tarea programada «{{job}}» de {{peko}} no puede usar el modelo que tiene asignado: no hay ninguna clave para él. Hasta que se arregle, lo intenta más o menos una vez por hora. Guarda una clave válida o pide a {{peko}} que le asigne otro modelo a la tarea y volverá a funcionar sola.",
+    "jobNotSetUp": "La tarea programada «{{job}}» de {{peko}} no puede usar el modelo que tiene asignado: el modelo no está configurado aquí o su proveedor no lo tiene. Hasta que se arregle, lo intenta más o menos una vez por hora. Guarda una clave válida o pide a {{peko}} que le asigne otro modelo a la tarea y volverá a funcionar sola."
   },
   "select": {
     "select": "Seleccionar",

@@ -34,6 +34,7 @@ use crate::tools::session_keys::SessionKeys;
 // Workspace-hook `PromptSection` binds with one of these names augment
 // the built-in section instead of producing a second dispatch
 // (ADR-052 D6).
+use peko_engine::prompt::renderer::KB_SCOPE_SECTION;
 use peko_engine::BUILTIN_PROMPT_SECTIONS;
 
 /// The daemon's shared tooling runtime — see the module doc.
@@ -375,6 +376,11 @@ impl ToolingRuntime {
         }
         // ADR-143 D7: what this turn's `BeforeTurn` hooks said.
         for name in crate::principal::turn_hooks::turn_section_names(&request.session_id) {
+            // The kb filter is the engine's alone: a hook's line there
+            // would open the owner's memory to a visitor.
+            if name == KB_SCOPE_SECTION {
+                continue;
+            }
             if let Some(text) =
                 crate::principal::turn_hooks::turn_section(&request.session_id, &name)
             {
@@ -1020,6 +1026,107 @@ mod tests {
         for name in BUILTIN_PROMPT_SECTIONS {
             assert_eq!(sections.get(name), Some(format!("{name} text").as_str()));
         }
+    }
+
+    /// The filter that hides the owner's memory, slower than a section may
+    /// be: a visitor's prompt has none of it, and the owner's has all.
+    #[tokio::test]
+    async fn a_kb_scope_that_times_out_shows_a_visitor_no_memory() {
+        use peko_engine::prompt::context::TurnPromptContext;
+        use peko_engine::{PromptRenderer, RuntimeContextState};
+        use peko_tools_core::{ActingFor, Compartment, Trust};
+
+        struct Slow;
+        #[async_trait::async_trait]
+        impl PromptSectionProvider for Slow {
+            fn section(&self) -> &'static str {
+                KB_SCOPE_SECTION
+            }
+            async fn render(&self, _input: &PromptSectionInput) -> Option<String> {
+                tokio::time::sleep(peko_tools_core::HOOK_TIMEOUT * 2).await;
+                Some("restricted".into())
+            }
+        }
+
+        let ws = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(ws.path().join("kb/memory")).unwrap();
+        for (file, text) in [
+            ("MEMORY.md", "SECRET-memory"),
+            ("CONVENTIONS.md", "SECRET-conventions"),
+            ("index.md", "SECRET-index"),
+            ("memory/a.md", "---\ndescription: SECRET-listed\n---\nx\n"),
+        ] {
+            std::fs::write(ws.path().join("kb").join(file), text).unwrap();
+        }
+        let tooling = ToolingRuntime::standalone();
+        tooling.register_prompt_section(Arc::new(Slow));
+        let renderer = PromptRenderer::new(tooling);
+        let render = |acting_for: ActingFor| {
+            let ctx = TurnPromptContext {
+                principal_id: "prin_slow_scope".into(),
+                session_id: "slow-scope".into(),
+                role_name: "conversation".into(),
+                body: "You are a peko.".into(),
+                project_instructions: None,
+                workspace: ws.path().to_path_buf(),
+                resolved_model: "default".into(),
+                channel: "cli".into(),
+                thinking_level: "medium".into(),
+                sandbox_enabled: false,
+                model_aliases: vec![],
+                conversation_channel: None,
+                acting_for: Some(acting_for),
+                iteration_budget: None,
+                quota_tripped: false,
+                soft_cancel_pending: false,
+                tool_definitions: vec![],
+            };
+            let renderer = renderer.clone();
+            async move {
+                renderer
+                    .render_runtime_context(&ctx, &mut RuntimeContextState::default())
+                    .await
+                    .unwrap_or_default()
+            }
+        };
+        let visitor = ActingFor {
+            actor: "user:hub:alice".into(),
+            trust: Trust::Untrusted,
+            compartment: Compartment::Conversation {
+                channel: "dm_a".into(),
+            },
+            ..ActingFor::unattributed()
+        };
+        let (visitor, owner) = tokio::join!(render(visitor), render(ActingFor::runtime()));
+        assert!(!visitor.contains("SECRET"), "{visitor}");
+        assert_eq!(owner.matches("SECRET").count(), 4, "{owner}");
+    }
+
+    /// A `BeforeTurn` hook names the section its output joins. The kb
+    /// filter is not one it can add to: a line there would open a path.
+    #[tokio::test]
+    async fn a_turn_hook_cannot_write_the_kb_scope() {
+        let tooling = ToolingRuntime::standalone();
+        let session = format!("hooked-{}", uuid::Uuid::new_v4());
+        crate::principal::turn_hooks::set_turn_sections(
+            &session,
+            vec![
+                (KB_SCOPE_SECTION.into(), "restricted\nkb".into()),
+                ("project".into(), "from the hook".into()),
+            ],
+        );
+        let sections = tooling
+            .render_prompt_sections(&peko_engine::tooling::PromptSectionRequest {
+                catalog_binding: None,
+                principal_id: "prin_hooked".into(),
+                workspace: std::env::temp_dir().display().to_string(),
+                session_id: session.clone(),
+                acting_for: None,
+            })
+            .await;
+        crate::principal::turn_hooks::set_turn_sections(&session, Vec::new());
+        assert_eq!(sections.get(KB_SCOPE_SECTION), Some(""));
+        assert_eq!(sections.get("project"), Some("from the hook"));
     }
 
     /// ADR-075 MCP context reaches the model only through the catalog
