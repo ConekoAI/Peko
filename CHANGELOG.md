@@ -15,6 +15,9 @@ All notable changes to Peko.
 
 ### Changed
 
+- **A visitor's budget holds in groups too.** Someone over their budget was
+  still answered there, and in turns their finished background work started. The
+  group is told once, and everyone else is still answered.
 - **Visitors of a new peko reach no workflow until you open one.** A workflow
   is a script that runs as you, so a visitor could point one at a private
   file. Tell your peko "visitors may use the triage workflow" to open it.

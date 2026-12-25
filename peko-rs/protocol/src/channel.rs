@@ -481,6 +481,9 @@ pub struct Notice {
 pub const NOTICE_REPLY_WITHHELD: &str = "reply_withheld";
 /// What the peko may spend on this conversation is used up (`until`).
 pub const NOTICE_BUDGET_SPENT: &str = "budget_spent";
+/// What the peko may spend on one member of a group is used up (`until`,
+/// `who`); it still answers the others.
+pub const NOTICE_MEMBER_BUDGET_SPENT: &str = "member_budget_spent";
 /// The peko stopped this visitor (`until`, when it is a timeout).
 pub const NOTICE_CONVERSATION_PAUSED: &str = "conversation_paused";
 /// A request waits for the owner's decision (`id`, `peko`).
