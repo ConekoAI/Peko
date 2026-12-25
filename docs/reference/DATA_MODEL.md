@@ -3601,6 +3601,21 @@ reads as nothing parked.
 Sessions on one lane share `attempts` and `next_attempt_at`; a `peko_limit`
 entry holds every lane until the meter resets.
 
+### 5¾.2⅞a½ What root has looked at — `<local>/activity.json`, `<local>/last_runs/` (2026-12-25)
+
+`last_runs/<session_id>.json` is how a session's last run stands: `{ run_id,
+state: running|finished|failed|stopped, started_at, ended_at?, boot }`. `boot`
+names the engine process, so a run still `running` under another one reads as
+stopped partway. Written when a run starts and when it ends; removed with its
+session.
+
+`activity.json` is up to where the main session has looked: `{ looked_at,
+lines: { <channel id>: <line id> }, running?: [<run id>] }`. The keepalive's
+trunk turn is handed what changed after it in an `<activity>` section (at most
+4 KiB: names, counts and times, no message text), and the file moves only when
+that turn went through. Without the file the last 24 hours are listed. Either
+file missing or unreadable reads as nothing known.
+
 ### 5¾.2⅞ Cross-runtime delivery files (2026-10-12, ADR-072)
 
 Under the channel runtime dir, `channel_delivery/`:

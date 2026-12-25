@@ -4,6 +4,15 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Added
+
+- **Your peko's own check-ins now see everything that moved.** When its
+  keepalive runs, it is told what changed since the last one: which visitors
+  and groups wrote and who is still waiting, which of its sessions finished,
+  failed or were cut short, which files in its workspace changed and by whom,
+  and which of its requests and questions you have not answered. The list has
+  names, counts and times, never what a visitor wrote.
+
 ### Changed
 
 - **Visitors of a new peko reach no workflow until you open one.** A workflow
