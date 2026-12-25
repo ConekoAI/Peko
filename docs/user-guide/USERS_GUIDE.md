@@ -188,6 +188,11 @@ Every peko starts with three scheduled jobs:
   peko "no more rounds" to switch it off, or what you want it to look for.
 - **`memory`**, once a day in a quiet stretch.
 
+You decide when it writes to you. Say "send me a brief every morning at 8" or
+"only write when you need me"; a new peko asks. Until you say, it writes when
+something waits on your decision or a promise will be late, reminds you once
+about what you have not answered, and otherwise stays quiet.
+
 A message from another peko brings the next keepalive check forward. The
 keepalive answers it in that peko's own conversation, with what that peko
 is allowed (see [Security limits](#security-limits)), not in the peko's main
