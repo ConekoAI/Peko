@@ -259,7 +259,7 @@ pub(crate) async fn pending_posts(
 }
 
 /// A conversation where other pekos' posts wait for an answer
-/// (ADR-096 D1): the keepalive runs a turn there, acting for whoever
+/// (ADR-096 D1), or something it said it would come back to is due: the keepalive runs a turn there, acting for whoever
 /// wrote them.
 #[derive(Debug, Clone)]
 pub(crate) struct WaitingConversation {
@@ -275,6 +275,9 @@ pub(crate) struct WaitingConversation {
     /// Check-ins on items this peko holds on the group's board that came
     /// due and have not fired (ADR-101 D6), as check-in keys.
     pub(crate) check_ins: Vec<String>,
+    /// The conversation's todos whose `checkAt` passed: what it promised
+    /// to come back to.
+    pub(crate) follow_ups: Vec<peko_session::Todo>,
     /// When the oldest of them was written (RFC 3339).
     pub(crate) oldest: String,
 }
@@ -366,7 +369,22 @@ pub(crate) async fn waiting_conversations(
             }
             _ => Vec::new(),
         };
-        if waiting.is_empty() && check_ins.is_empty() {
+        // A turn that waits (for a model, or for the owner to allow a
+        // visitor more) goes on by itself; what it promised comes after.
+        let follow_ups = match &session {
+            Some(session) if principal.parking.get(session).is_none() => {
+                let now = chrono::Utc::now();
+                let mut todos =
+                    peko_session::TodoStorage::new(principal.memory.sessions_dir().clone())
+                        .load_todos(session)
+                        .await
+                        .unwrap_or_default();
+                todos.retain(|todo| todo.is_due(now));
+                todos
+            }
+            _ => Vec::new(),
+        };
+        if waiting.is_empty() && check_ins.is_empty() && follow_ups.is_empty() {
             continue;
         }
         let counterpart = match kind {
@@ -391,10 +409,16 @@ pub(crate) async fn waiting_conversations(
                         .iter()
                         .filter_map(|k| k.split_once('@').map(|(_, at)| at.to_string())),
                 )
+                .chain(
+                    follow_ups
+                        .iter()
+                        .filter_map(|t| t.check_at.map(|at| at.to_rfc3339())),
+                )
                 .min()
                 .unwrap_or_default(),
             waiting: waiting.into_iter().map(|w| w.id).collect(),
             check_ins,
+            follow_ups,
         });
     }
     found.sort_by(|a, b| a.oldest.cmp(&b.oldest));

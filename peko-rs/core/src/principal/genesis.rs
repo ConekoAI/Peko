@@ -221,9 +221,27 @@ pub(crate) fn carries_keepalive_tick(job: &CronJob) -> bool {
 }
 
 /// The keepalive's turn message for a conversation where only board
-/// check-ins came due (ADR-101 D6), or posts and check-ins both.
+/// check-ins came due (ADR-101 D6), or posts and check-ins both, or for
+/// what it said it would come back to (`follow_ups`, with neither).
 #[must_use]
-pub fn keepalive_conversation_message_for(posts: bool, check_ins: usize) -> String {
+pub fn keepalive_conversation_message_for(
+    posts: bool,
+    check_ins: usize,
+    follow_ups: &[peko_session::Todo],
+) -> String {
+    if !follow_ups.is_empty() {
+        let todos: Vec<String> = follow_ups
+            .iter()
+            .map(|t| format!("- {} ({})", t.subject, t.task_id))
+            .collect();
+        return format!(
+            "[keepalive] Nobody wrote. You gave this work in this conversation a time to come \
+back to it, and that has come:\n{}\nSee how it stands. Your reply is posted here exactly as you \
+write it, so write what they should hear; `NO_REPLY` posts nothing. Mark what is done with \
+`Task` `update`, or give it a new `checkAt`: it won't come back on its own.",
+            todos.join("\n")
+        );
+    }
     let check = format!(
         "{check_ins} item(s) you hold on this group's board reached their check-in: they are \
 marked \"check-in due\" on the board. An item can be moved on, given a new check-in or released. \
@@ -1004,11 +1022,12 @@ pub fn seed_default_roles(workspace: &std::path::Path) -> Result<Vec<&'static st
 const CURRENT_ROOT_SEED: &str = "c988954afb2709ba8c0962d4beba1ec86f9deb62d35a81290d2d0c0b8f184ade";
 #[cfg(test)]
 const CURRENT_CONVERSATION_SEED: &str =
-    "c1e6f0a315cf04603f2eaaa377488451d76294dd177464cf2b8e1234e3b44460";
+    "90ad12fe8e8a9290e392f68b3c264b147132a52596cab125a153bd5b12d6c4b9";
 #[cfg(test)]
-const CURRENT_GROUP_SEED: &str = "2905dc0b3314ff1163959a898cbca18aed66ad4ec7b192ea03f3e4d79e1978a2";
+const CURRENT_GROUP_SEED: &str = "5a38093cb0bf6efe5fd4096e63832372f322a6de49f91261cd1e2b4f48be7146";
 /// Earlier `group` seeds (see [`PREVIOUS_ROOT_SEEDS`]).
 const PREVIOUS_GROUP_SEEDS: &[&str] = &[
+    "2905dc0b3314ff1163959a898cbca18aed66ad4ec7b192ea03f3e4d79e1978a2",
     "d26afd1fefb518e6eb5e88e2370df7509a802333d37b70fa47428a2023133290",
     "db115eb0aacd7f2810fd96d65f21a78197bd12aef9c1662818052c317093cf19",
     "4a9607872c73a52ba358a7d2114cd6bcbb156ca060ba3a6df7278162048a95a2",
@@ -1017,9 +1036,10 @@ const PREVIOUS_GROUP_SEEDS: &[&str] = &[
     "90d5b5a0f56104b818099f03878cb2181dfc58c2c1d4834652432561f8d90073",
 ];
 #[cfg(test)]
-const CURRENT_CHAIR_SEED: &str = "5f0a525af13a8788266009fcbfdf748a218eb4a275df535f09c3645224c6c031";
+const CURRENT_CHAIR_SEED: &str = "0aca15aed4869e129e1852a5f80ca12c4fe90ef7f51a117451fc9bdcb2f92782";
 /// Earlier `chair` seeds (see [`PREVIOUS_ROOT_SEEDS`]).
 const PREVIOUS_CHAIR_SEEDS: &[&str] = &[
+    "5f0a525af13a8788266009fcbfdf748a218eb4a275df535f09c3645224c6c031",
     "85509ce469ef60b82113900e114774e512c988e349a2bf93ebf23618647aa065",
     "359bf8c4f8744290765474e0fe0c700d2d1b2b6135c79aded87cfa3f825e7acd",
     "dac9936b1a821b53354b93fd73bc2bb7cda914a316cb231fe882a52aa8b42d2b",
@@ -1062,6 +1082,7 @@ const PREVIOUS_ROOT_SEEDS: &[&str] = &[
     "f9521c330b366a6346d1bb7f7dbcd5a1dc0fdd4fd532800d796553ab9cd89f1e",
 ];
 const PREVIOUS_CONVERSATION_SEEDS: &[&str] = &[
+    "c1e6f0a315cf04603f2eaaa377488451d76294dd177464cf2b8e1234e3b44460",
     "486d092e9668886ea9fd652971d48d42a5c8241a611f893c95dcb5dfde6dfc22",
     "87def5951f9cc4dcc69f1f958a3fac7ce6c0ece28a4a91ba77a0dea812c4230e",
     "d36890f967c90c7727b87483cb7657f7f0be6e2c2f889df019e98b57a9d69c98",

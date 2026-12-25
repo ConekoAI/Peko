@@ -1098,7 +1098,8 @@ registered to, while the computer is on their device list; the answer is
     the seeded one. An import writes the file and `access_last.toml` together.
     No file tool writes any of these, or `ACCESS.toml`, for
     any run.
-  - `board_stamps.json` (also `<local>/`): the stamp of the run that last
+  - `board_stamps.json` (also `<local>/`; also keeps, as `<session>|<todo>`,
+    the stamp of the run that gave a todo its `checkAt`): the stamp of the run that last
     claimed or updated each board item, `{"<channel>|<item>": {…ActingFor,
     at?}}`, the newest 500 by `at` (when it was recorded; an entry without
     it is the oldest). A check-in on the item acts for it, capped at the
@@ -2569,6 +2570,7 @@ Planning todos created with the `Task` tool (`create` / `get` / `list` / `update
 | `activeForm` | string? | Kept as given; nothing shows it |
 | `status` | string | `pending`, `in_progress`, or `completed` |
 | `owner` | string? | Owner/agent name |
+| `checkAt` | string? | When the conversation gets a turn to come back to it (RFC 3339); removed once that turn ran or the todo is completed |
 | `created_at` | string | ISO 8601 creation timestamp |
 | `updated_at` | string | ISO 8601 last-mutation timestamp |
 

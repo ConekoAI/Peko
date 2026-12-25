@@ -172,6 +172,22 @@ enum BootstrapGate {
     Failed(String),
 }
 
+/// The stamp `whose` turn left on work that `job` comes back to, re-derived
+/// for the compartment `stamp` is in, and only ever lowered.
+async fn reentered(
+    principal: &Arc<crate::principal::Principal>,
+    channels: Option<Arc<dyn peko_channel::ChannelPort>>,
+    whose: &peko_tools_core::ActingFor,
+    stamp: peko_tools_core::ActingFor,
+    job: &CronJob,
+) -> peko_tools_core::ActingFor {
+    let stamps = crate::principal::trust::stamps_for(principal, channels);
+    let mut entered =
+        crate::principal::trust::job_stamp(&stamps, whose, stamp.compartment, &job.id).await;
+    entered.origin_actor.clone_from(&whose.origin_actor);
+    entered
+}
+
 impl CronEngine {
     /// Create a new cron engine.
     ///
@@ -1895,7 +1911,14 @@ impl CronEngine {
             pm.tooling(),
         )
         .await
-        .map_err(|e| format!("{e:#}"))?;
+        .map_err(|e| format!("{e:#}"))?
+        // A visitor's budget holds the turns a schedule starts for them too.
+        .with_channel_port(
+            self.tooling
+                .upgrade()
+                .and_then(|core| core.services().channel_port()),
+        )
+        .with_usage_log(Some(Arc::clone(pm.usage_log())));
         use crate::agents::subagent_executor::PeerTurnSurface as _;
         // PeerChildTurns' own executor deliberately carries no peer
         // surface (the ingress driver posts replies itself), so the
@@ -2283,15 +2306,33 @@ impl CronEngine {
                     key,
                 )
             }) {
-                let stamps = crate::principal::trust::stamps_for(principal, channels.clone());
-                stamp = crate::principal::trust::job_stamp(
-                    &stamps,
-                    &claimed,
-                    stamp.compartment.clone(),
-                    &job.id,
-                )
-                .await;
-                stamp.origin_actor.clone_from(&claimed.origin_actor);
+                stamp = reentered(principal, channels.clone(), &claimed, stamp, job).await;
+            }
+        }
+        // What was promised has a turn to itself, for whoever's turn
+        // promised it; what others were promised waits for the next fire.
+        let mut follow_ups = Vec::new();
+        if conversation.waiting.is_empty() && conversation.check_ins.is_empty() {
+            let kept = crate::principal::board_stamps::path_in_sessions_parent(
+                &principal.memory.sessions_dir(),
+            );
+            let mut promised = conversation.follow_ups.iter().map(|todo| {
+                let whose =
+                    crate::principal::board_stamps::for_check_in(&kept, &session, &todo.task_id);
+                (todo.clone(), whose)
+            });
+            if let Some((first, whose)) = promised.next() {
+                let same = |other: &Option<peko_tools_core::ActingFor>| {
+                    let key = |s: &peko_tools_core::ActingFor| {
+                        (s.actor.clone(), s.trust, s.origin_actor.clone())
+                    };
+                    other.as_ref().map(key) == whose.as_ref().map(key)
+                };
+                follow_ups.push(first);
+                follow_ups.extend(promised.filter(|(_, w)| same(w)).map(|(todo, _)| todo));
+                if let Some(whose) = &whose {
+                    stamp = reentered(principal, channels.clone(), whose, stamp, job).await;
+                }
             }
         }
         // ADR-134 D9: a peko's waiting post that does not say it was
@@ -2310,19 +2351,30 @@ impl CronEngine {
         let message = crate::principal::genesis::keepalive_conversation_message_for(
             !conversation.waiting.is_empty(),
             conversation.check_ins.len(),
+            &follow_ups,
         );
-        self.drive_session_turn(
-            pm,
-            principal,
-            &session,
-            claim,
-            message.clone(),
-            message,
-            model,
-            stamp,
-            None,
-        )
-        .await??;
+        let ran = self
+            .drive_session_turn(
+                pm,
+                principal,
+                &session,
+                claim,
+                message.clone(),
+                message,
+                model,
+                stamp,
+                None,
+            )
+            .await?;
+        // Its budget spent, or its model away: the turn is kept and goes on
+        // by itself, so the promise is not called up a second time.
+        if !follow_ups.is_empty() && (ran.is_ok() || principal.parking.get(&session).is_some()) {
+            let todos = peko_session::TodoStorage::new(principal.memory.sessions_dir().clone());
+            if let Err(e) = todos.checked(&session, &follow_ups).await {
+                warn!("follow-ups in {session} not marked as come back to: {e}");
+            }
+        }
+        ran?;
         if let Some(port) = &channels {
             crate::principal::channel_digest::settle_waiting(
                 port,
@@ -7127,6 +7179,144 @@ pub(crate) mod tests {
                 .is_empty(),
             "a check-in fires once"
         );
+    }
+
+    /// What a visitor was promised comes back when its time has come, after
+    /// an engine restart too: one turn in their conversation, whose reply
+    /// they get. It acts for them, so a spent budget holds it.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_promise_to_a_visitor_comes_back_once_within_their_budget() {
+        use crate::principal::genesis::KEEPALIVE_JOB_ID;
+        use crate::tools::builtin::tasks::{TaskTool, TodoRuntime as _};
+        use peko_channel::{ChannelEvent, ChannelPort};
+        use peko_tools_core::Tool as _;
+        let tmp = TempDir::new().unwrap();
+        peko_identity::init_test_env();
+        std::env::set_var("PEKO_HOME", tmp.path());
+        let port = Arc::new(peko_channel::ChannelStore::new(
+            peko_channel::ChannelConfig {
+                runtime_dir: tmp.path().join("channels"),
+                shared_dir: None,
+            },
+        )) as Arc<dyn ChannelPort>;
+        let (engine, scheduler, principal) =
+            nudge_fixture(&tmp, Duration::minutes(5), Arc::clone(&port)).await;
+        let manager = engine.principal_manager.clone().unwrap();
+        let ada = ActorRef::Visitor("ada".into());
+        let ingress = crate::principal::child_turns::PeerChildTurns::build(
+            &principal,
+            &manager.llm_resolver().unwrap(),
+            Arc::new(Observability::new("daemon")),
+            Some(manager.shared_inbox_registry()),
+            manager.tooling(),
+        )
+        .await
+        .unwrap()
+        .with_channel_port(Some(Arc::clone(&port)))
+        .ensure_child_ingress(&ada)
+        .await
+        .unwrap();
+        let (session, dm) = (ingress.child_id, ingress.dm_channel.unwrap());
+
+        // Her turn promises something for tomorrow.
+        let storage = Arc::new(peko_session::TodoStorage::new(
+            principal.memory.sessions_dir().clone(),
+        ));
+        let runtime = Arc::new(crate::session::todo_runtime_impl::TodoStorageRuntime::new(
+            Arc::clone(&storage),
+        ));
+        assert!(!runtime.is_conversation("root:trunk").await);
+        let stamps = crate::principal::trust::stamps_for(&principal, Some(Arc::clone(&port)));
+        let hers = stamps
+            .natural(
+                crate::principal::trust::session_compartment(&principal, &session).await,
+                peko_tools_core::Origin::Ingress { channel: None },
+            )
+            .await;
+        assert!(!hers.is_owner(), "{hers:?}");
+        let ctx = peko_tools_core::ToolContext::for_hook_run("run", "tc", "Task")
+            .with_session_id(session.clone())
+            .with_acting_for(hers.clone());
+        let promise = || async {
+            let todo = TaskTool::new(runtime.clone())
+                .execute_with_context(
+                    serde_json::json!({
+                        "action": "create", "subject": "tell Ada about her order", "checkAt": "1d"
+                    }),
+                    &ctx,
+                )
+                .await
+                .unwrap();
+            todo["taskId"].as_str().unwrap().to_string()
+        };
+        let waiting = || async {
+            crate::principal::channel_digest::waiting_conversations(&port, &principal).await
+        };
+        let id = promise().await;
+        assert!(waiting().await.is_empty(), "not before its time");
+
+        // The day passes, and the engine starts anew.
+        let past = Some(Utc::now() - Duration::minutes(1));
+        storage.set_check_at(&session, &id, past).await.unwrap();
+        let engine = CronEngine::new(
+            engine.path_resolver.clone(),
+            Arc::new(IdleDetector::new()),
+            Arc::new(Observability::new("daemon")),
+            Some(Arc::clone(&manager)),
+            Arc::downgrade(&manager.tooling()),
+        );
+        let fire = || async {
+            let mut job = scheduler.get_job(KEEPALIVE_JOB_ID).unwrap().unwrap();
+            job.next_run = Utc::now() - Duration::seconds(1);
+            replace_job(&scheduler, &job);
+            engine.execute_job(job).await.unwrap();
+        };
+        let posts = || async {
+            port.peek(&dm, &peko_channel::Checkpoint::default())
+                .await
+                .unwrap()
+                .iter()
+                .filter(|e| matches!(e, ChannelEvent::Posted { .. }))
+                .count()
+        };
+        let transcript = || {
+            let file = principal
+                .memory
+                .sessions_dir()
+                .join(format!("{session}.jsonl"));
+            std::fs::read_to_string(file).unwrap()
+        };
+        fire().await;
+        assert_eq!(posts().await, 1, "she hears back");
+        assert_eq!(transcript().matches("tell Ada about her order").count(), 1);
+        assert!(waiting().await.is_empty(), "it comes back once");
+        fire().await;
+        assert_eq!(posts().await, 1);
+
+        // Her budget is spent: the next one waits for the owner, as her own
+        // message would.
+        std::fs::write(
+            principal.workspace_path.join("ACCESS.toml"),
+            "version = 2\n[visitors]\nbudget = \"0.50/day\"\n",
+        )
+        .unwrap();
+        manager.usage_log().append(&crate::usage::UsageLine {
+            v: crate::usage::LINE_VERSION,
+            at: Utc::now(),
+            peko: principal.id.0.clone(),
+            model: "mock".into(),
+            usage: peko_message::TokenUsage::default(),
+            cost: Some(0.75),
+            acting_for: Some(serde_json::json!({"actor": hers.actor, "trust": "untrusted"})),
+        });
+        let id = promise().await;
+        storage.set_check_at(&session, &id, past).await.unwrap();
+        fire().await;
+        let held = principal.parking.get(&session).expect("the turn is held");
+        assert_eq!(held.kind, crate::common::disruption::VISITOR_BUDGET);
+        assert_eq!(held.actor.as_deref(), Some(hers.actor.as_str()));
+        assert!(waiting().await.is_empty(), "and is not called up again");
     }
 
     /// Root's keepalive turn is handed what changed since it last looked:

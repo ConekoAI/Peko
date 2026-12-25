@@ -4,9 +4,10 @@ use async_trait::async_trait;
 use peko_tools_core::{Tool, ToolContext};
 use serde_json::json;
 
+use crate::tools::builtin::plan::CheckAtParam;
 use crate::tools::builtin::tasks::{
-    common::todo_not_found, missing_session_error, parse_status_param, require_session_id,
-    SharedTodoRuntime,
+    common::todo_not_found, follow_up, missing_session_error, parse_status_param,
+    require_session_id, SharedTodoRuntime,
 };
 
 /// Update a planning todo in the current session.
@@ -29,7 +30,8 @@ impl Tool for TaskUpdateAction {
     }
 
     fn description(&self) -> String {
-        r"Change a todo's `status`, `owner` or both. Returns the todo.".to_string()
+        r#"Change a todo's `status`, `owner` or `checkAt` (`""` clears it). Returns the todo."#
+            .to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -48,12 +50,17 @@ impl Tool for TaskUpdateAction {
                 "owner": {
                     "type": "string",
                     "description": "New owner, by name"
+                },
+                "checkAt": {
+                    "type": "string",
+                    "description": follow_up::CHECK_AT_TEXT
                 }
             },
             "required": ["taskId"],
             "anyOf": [
                 { "required": ["status"] },
-                { "required": ["owner"] }
+                { "required": ["owner"] },
+                { "required": ["checkAt"] }
             ]
         })
     }
@@ -83,15 +90,22 @@ impl Tool for TaskUpdateAction {
             .and_then(|v| v.as_str())
             .map(String::from);
 
-        if status.is_none() && owner.is_none() {
-            anyhow::bail!("Task action update requires 'status' or 'owner'");
+        let check_at =
+            follow_up::asked(&*self.runtime, &session_id, Some(task_id), &params).await?;
+
+        if status.is_none() && owner.is_none() && check_at == CheckAtParam::Unchanged {
+            anyhow::bail!("Task action update requires 'status', 'owner' or 'checkAt'");
         }
 
-        match self
+        let mut updated = self
             .runtime
             .update_todo(&session_id, task_id, status, owner)
-            .await?
-        {
+            .await?;
+        if updated.is_some() && check_at != CheckAtParam::Unchanged {
+            updated =
+                follow_up::set(&*self.runtime, &session_id, task_id, check_at.time(), ctx).await?;
+        }
+        match updated {
             Some(todo) => Ok(serde_json::to_value(todo)?),
             None => Err(todo_not_found(task_id)),
         }
@@ -144,7 +158,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             result.to_string(),
-            "Task action update requires 'status' or 'owner'"
+            "Task action update requires 'status', 'owner' or 'checkAt'"
         );
     }
 

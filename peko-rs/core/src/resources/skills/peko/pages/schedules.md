@@ -14,6 +14,8 @@ audience: all
 
 Every wake-up of a `message` job costs tokens.
 
+To come back once to something you promised in a conversation, give its `Task` a `checkAt` instead of making a job.
+
 ## When it runs
 
 One of: `delay` for "in N" one-shots (preferred: no clock arithmetic), `at`, `cron` (weekday 0 and 7 are Sunday, or use names), `interval_ms`, or `idle_ms`. `timezone` goes with `cron` and `at`; without it they use this machine's.

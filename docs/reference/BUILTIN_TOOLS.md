@@ -914,6 +914,9 @@ Create a session-local todo.
 | `subject` | string | yes | — |
 | `description` | string | no | — |
 | `activeForm` | string | no | — |
+| `checkAt` | string | no | at least 10 minutes ahead |
+
+`checkAt` says when to come back to the todo, written as a plan step's is. When it has passed, the keepalive gives the conversation one turn, acting for whoever the turn that set it acted for (a visitor's limits and budget hold), and posts its reply there; the todo then has no `checkAt`. It works only in a conversation, for at most five waiting todos in each; a group with `wake: off` gets no such turn. Completing the todo clears it.
 
 Todos are stored in the calling session’s todos.jsonl sidecar. `activeForm` is kept with the todo; nothing shows it.
 
@@ -939,7 +942,7 @@ List session-local todos, optionally filtered by status.
 
 #### update
 
-Change a todo’s status and/or owner.
+Change a todo’s status, owner or `checkAt`.
 
 [Implementation](../../peko-rs/core/src/tools/builtin/tasks/update.rs)
 
@@ -948,8 +951,9 @@ Change a todo’s status and/or owner.
 | `taskId` | string | yes | — |
 | `status` | pending \| in_progress \| completed | no | — |
 | `owner` | string | no | — |
+| `checkAt` | string | no | as in `create`; `""` clears it |
 
-At least one of status or owner is required, in addition to taskId.
+At least one of status, owner or checkAt is required, in addition to taskId.
 
 ## Durable plans
 

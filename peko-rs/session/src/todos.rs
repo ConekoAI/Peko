@@ -78,10 +78,27 @@ pub struct Todo {
     /// Optional owner/agent name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+    /// When to come back to it: the conversation gets a turn then, once.
+    #[serde(rename = "checkAt", default, skip_serializing_if = "Option::is_none")]
+    pub check_at: Option<DateTime<Utc>>,
     /// Creation timestamp.
     pub created_at: DateTime<Utc>,
     /// Last mutation timestamp.
     pub updated_at: DateTime<Utc>,
+}
+
+impl Todo {
+    /// Open, and to be come back to at a time that is not past.
+    #[must_use]
+    pub fn waits(&self, now: DateTime<Utc>) -> bool {
+        self.status != TodoStatus::Completed && self.check_at.is_some_and(|at| at > now)
+    }
+
+    /// Open, and the time to come back to it has passed.
+    #[must_use]
+    pub fn is_due(&self, now: DateTime<Utc>) -> bool {
+        self.status != TodoStatus::Completed && self.check_at.is_some_and(|at| at <= now)
+    }
 }
 
 /// Storage backend for session-scoped planning todos.
@@ -177,6 +194,7 @@ impl TodoStorage {
             active_form,
             status: TodoStatus::Pending,
             owner: None,
+            check_at: None,
             created_at: now,
             updated_at: now,
         };
@@ -218,6 +236,9 @@ impl TodoStorage {
             if todo.task_id == task_id {
                 if let Some(s) = status {
                     todo.status = s;
+                    if s == TodoStatus::Completed {
+                        todo.check_at = None;
+                    }
                 }
                 if owner.is_some() {
                     todo.owner = owner.clone();
@@ -231,6 +252,44 @@ impl TodoStorage {
             self.save_todos(session_key, &todos).await?;
         }
         Ok(updated)
+    }
+
+    /// Set when to come back to a todo, or clear it.
+    pub async fn set_check_at(
+        &self,
+        session_key: &str,
+        task_id: &str,
+        check_at: Option<DateTime<Utc>>,
+    ) -> Result<Option<Todo>> {
+        let mut todos = self.load_todos(session_key).await?;
+        let Some(todo) = todos.iter_mut().find(|t| t.task_id == task_id) else {
+            return Ok(None);
+        };
+        todo.check_at = check_at;
+        todo.updated_at = Utc::now();
+        let updated = todo.clone();
+        self.save_todos(session_key, &todos).await?;
+        Ok(Some(updated))
+    }
+
+    /// The turn for these due todos ran: they do not bring another. One
+    /// that got a new time meanwhile keeps it.
+    pub async fn checked(&self, session_key: &str, due: &[Todo]) -> Result<()> {
+        let mut todos = self.load_todos(session_key).await?;
+        let mut changed = false;
+        for todo in &mut todos {
+            let ran = due
+                .iter()
+                .any(|d| d.task_id == todo.task_id && d.check_at == todo.check_at);
+            if ran && todo.check_at.is_some() {
+                todo.check_at = None;
+                changed = true;
+            }
+        }
+        if changed {
+            self.save_todos(session_key, &todos).await?;
+        }
+        Ok(())
     }
 }
 
@@ -250,6 +309,7 @@ mod tests {
             active_form: Some("Fixing bug".into()),
             status: TodoStatus::InProgress,
             owner: None,
+            check_at: None,
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
         };
@@ -259,6 +319,7 @@ mod tests {
         assert_eq!(json["status"], "in_progress");
         let obj = json.as_object().unwrap();
         assert!(!obj.contains_key("description") && !obj.contains_key("owner"));
+        assert!(!obj.contains_key("checkAt"));
         let back: Todo = serde_json::from_value(json).unwrap();
         assert_eq!(back.status, TodoStatus::InProgress);
     }

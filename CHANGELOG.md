@@ -12,6 +12,10 @@ All notable changes to Peko.
   already have get this too. A round waits for things to settle, comes at most
   every 30 minutes, never when nothing changed, and cannot run commands. Say
   "no more rounds" to switch it off.
+- **Your peko comes back to what it promised.** "I'll check tomorrow", said to
+  a visitor or a group, now brings one turn in that conversation when the time
+  comes, after a restart too. It counts as the visitor's, so their limits and
+  budget hold.
 - **Your peko sees everything that moved.** Each round is told what changed
   since the last one: which visitors
   and groups wrote and who is still waiting, which of its sessions finished,
@@ -24,6 +28,9 @@ All notable changes to Peko.
 - **A visitor's budget holds in groups too.** Someone over their budget was
   still answered there, and in turns their finished background work started. The
   group is told once, and everyone else is still answered.
+- **A visitor's budget also holds for what a schedule does for them.** Turns
+  their own reminders and other timed work started were not counted against it
+  before they ran.
 - **An idle peko costs less.** With nothing waiting, its keepalive now runs one
   turn a day instead of one an hour.
 - **Visitors of a new peko reach no workflow until you open one.** A workflow
