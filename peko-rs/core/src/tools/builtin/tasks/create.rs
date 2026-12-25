@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use peko_tools_core::{Tool, ToolContext};
 use serde_json::json;
 
+use crate::tools::builtin::plan::CheckAtParam;
 use crate::tools::builtin::tasks::{
     follow_up, missing_session_error, require_session_id, SharedTodoRuntime,
 };
@@ -86,9 +87,10 @@ impl Tool for TaskCreateAction {
             .and_then(|v| v.as_str())
             .map(String::from);
 
-        let check_at = follow_up::asked(&*self.runtime, &session_id, None, &params)
-            .await?
-            .time();
+        let check_at = match follow_up::asked(&*self.runtime, &session_id, None, &params).await? {
+            CheckAtParam::Unchanged => follow_up::unsaid(&*self.runtime, &session_id, ctx).await?,
+            asked => asked.time(),
+        };
 
         let mut todo = self
             .runtime

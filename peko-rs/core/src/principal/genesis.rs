@@ -235,8 +235,8 @@ pub fn keepalive_conversation_message_for(
             .map(|t| format!("- {} ({})", t.subject, t.task_id))
             .collect();
         return format!(
-            "[keepalive] Nobody wrote. You gave this work in this conversation a time to come \
-back to it, and that has come:\n{}\nSee how it stands. Your reply is posted here exactly as you \
+            "[keepalive] Nobody wrote. This is open in this conversation, and the time to come \
+back to it has come:\n{}\nSee how it stands. Your reply is posted here exactly as you \
 write it, so write what they should hear; `NO_REPLY` posts nothing. Mark what is done with \
 `Task` `update`, or give it a new `checkAt`: it won't come back on its own.",
             todos.join("\n")
@@ -1019,14 +1019,15 @@ pub fn seed_default_roles(workspace: &std::path::Path) -> Result<Vec<&'static st
 /// old hash, every peko seeded with it keeps that role for good
 /// (2026-11-09: four `conversation` seeds were missed this way).
 #[cfg(test)]
-const CURRENT_ROOT_SEED: &str = "fbc29e3300b13e7b08b84046f24cf2c08399a87b22e1af6e3d123377f2e33d11";
+const CURRENT_ROOT_SEED: &str = "f46e9ee76a7288c63055fd4682b44b1420543d358515e758f7e40ccf2e70e21f";
 #[cfg(test)]
 const CURRENT_CONVERSATION_SEED: &str =
-    "69140ccb8f57d7bf467f27b4c4863010891b5c2b140e9f5589647d40012d3798";
+    "e0a45963069786fa29b5121c920a8a94ff69ce5504781fc36969e41fadb067c7";
 #[cfg(test)]
-const CURRENT_GROUP_SEED: &str = "5a38093cb0bf6efe5fd4096e63832372f322a6de49f91261cd1e2b4f48be7146";
+const CURRENT_GROUP_SEED: &str = "72a20a6fc3415014c03f41ebfbc8201ae302814ee22b20bfe121e484886a52de";
 /// Earlier `group` seeds (see [`PREVIOUS_ROOT_SEEDS`]).
 const PREVIOUS_GROUP_SEEDS: &[&str] = &[
+    "5a38093cb0bf6efe5fd4096e63832372f322a6de49f91261cd1e2b4f48be7146",
     "2905dc0b3314ff1163959a898cbca18aed66ad4ec7b192ea03f3e4d79e1978a2",
     "d26afd1fefb518e6eb5e88e2370df7509a802333d37b70fa47428a2023133290",
     "db115eb0aacd7f2810fd96d65f21a78197bd12aef9c1662818052c317093cf19",
@@ -1036,9 +1037,10 @@ const PREVIOUS_GROUP_SEEDS: &[&str] = &[
     "90d5b5a0f56104b818099f03878cb2181dfc58c2c1d4834652432561f8d90073",
 ];
 #[cfg(test)]
-const CURRENT_CHAIR_SEED: &str = "0aca15aed4869e129e1852a5f80ca12c4fe90ef7f51a117451fc9bdcb2f92782";
+const CURRENT_CHAIR_SEED: &str = "095e6d93ec27f045d1ec24504d8ab25dbe35ee312ecd3f4c695a0576f449d243";
 /// Earlier `chair` seeds (see [`PREVIOUS_ROOT_SEEDS`]).
 const PREVIOUS_CHAIR_SEEDS: &[&str] = &[
+    "0aca15aed4869e129e1852a5f80ca12c4fe90ef7f51a117451fc9bdcb2f92782",
     "5f0a525af13a8788266009fcbfdf748a218eb4a275df535f09c3645224c6c031",
     "85509ce469ef60b82113900e114774e512c988e349a2bf93ebf23618647aa065",
     "359bf8c4f8744290765474e0fe0c700d2d1b2b6135c79aded87cfa3f825e7acd",
@@ -1053,6 +1055,7 @@ const PREVIOUS_CHAIR_SEEDS: &[&str] = &[
 const CURRENT_WORKER_SEED: &str =
     "209522cf710db1c4e26ab88992fe7e7459c0cfa63e49cac7c6721d9565dd6225";
 const PREVIOUS_ROOT_SEEDS: &[&str] = &[
+    "fbc29e3300b13e7b08b84046f24cf2c08399a87b22e1af6e3d123377f2e33d11",
     "c988954afb2709ba8c0962d4beba1ec86f9deb62d35a81290d2d0c0b8f184ade",
     "bf61b28be004aaa9cacccbd3a38658cfe4558b8bb83bab60d1dc0265c9111639",
     "03d7e1bc59aff3318d60172fa77f33c4323389f614f1d9b6ffebe5f30f8dc79c",
@@ -1083,6 +1086,7 @@ const PREVIOUS_ROOT_SEEDS: &[&str] = &[
     "f9521c330b366a6346d1bb7f7dbcd5a1dc0fdd4fd532800d796553ab9cd89f1e",
 ];
 const PREVIOUS_CONVERSATION_SEEDS: &[&str] = &[
+    "69140ccb8f57d7bf467f27b4c4863010891b5c2b140e9f5589647d40012d3798",
     "90ad12fe8e8a9290e392f68b3c264b147132a52596cab125a153bd5b12d6c4b9",
     "c1e6f0a315cf04603f2eaaa377488451d76294dd177464cf2b8e1234e3b44460",
     "486d092e9668886ea9fd652971d48d42a5c8241a611f893c95dcb5dfde6dfc22",

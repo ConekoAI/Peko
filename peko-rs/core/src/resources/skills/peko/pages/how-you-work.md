@@ -59,7 +59,7 @@ To forget something, remove it and keep a dated `Retracted` line in `MEMORY.md`,
 
 ## Plans, tasks and schedules
 
-`Plan` holds your owner's longer work as steps that can wait on a time (`checkAt`) or a person; open plans are shown to your owner's runs. `Task` is a to-do list for one session. `Cron` schedules a message or a tool call; jobs survive restarts. There is no command line for schedules: you make them.
+`Plan` holds your owner's longer work as steps that can wait on a time (`checkAt`) or a person; open plans are shown to your owner's runs. `Task` is a to-do list for one session; a conversation is shown its open ones. `Cron` schedules a message or a tool call; jobs survive restarts. There is no command line for schedules: you make them.
 
 ## Groups and the board
 

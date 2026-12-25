@@ -12,6 +12,13 @@ All notable changes to Peko.
   already have get this too. A round waits for things to settle, comes at most
   every 30 minutes, never when nothing changed, and cannot run commands. Say
   "no more rounds" to switch it off.
+- **Each conversation looks after its own work.** What someone asks for in a
+  conversation or a group is on that conversation's own list, which your peko now
+  sees on every turn there, also after a long conversation was summarized. If
+  no time was set, it comes back to it once, after a day, instead of forgetting it.
+  The main session looks across all of them and steps in where something was
+  dropped or concerns more than one; it now sees how much is open in your own
+  conversation and in groups too. A role you edited yourself keeps your text.
 - **You decide when your peko writes to you.** A new peko asks in its first
   message: a short brief at a time you name, or only when something needs you.
   Tell any peko "send me a brief every morning at 8" or "only write when you

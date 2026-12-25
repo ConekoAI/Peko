@@ -914,9 +914,13 @@ Create a session-local todo.
 | `subject` | string | yes | — |
 | `description` | string | no | — |
 | `activeForm` | string | no | — |
-| `checkAt` | string | no | at least 10 minutes ahead |
+| `checkAt` | string | no | a day from now in a conversation; at least 10 minutes ahead |
 
-`checkAt` says when to come back to the todo, written as a plan step's is. When it has passed, the keepalive gives the conversation one turn, acting for whoever the turn that set it acted for (a visitor's limits and budget hold), and posts its reply there; the todo then has no `checkAt`. It works only in a conversation, for at most five waiting todos in each; a group with `wake: off` gets no such turn. Completing the todo clears it.
+`checkAt` says when to come back to the todo, written as a plan step's is. When it has passed, the keepalive gives the conversation one turn, acting for whoever the turn that set it acted for (a visitor's limits and budget hold), and posts its reply there; the todo then has no `checkAt`. It works only in a conversation, for at most ten waiting todos in each; a group with `wake: off` gets no such turn. Completing the todo clears it.
+
+A todo created in a conversation without a `checkAt` gets one a day ahead, so that nothing somebody asked for is dropped without a word. It is given while fewer than five todos wait there, and not in a turn that a schedule or the runtime started. `""` leaves it out.
+
+A conversation's turns are shown its open todos without a call: the oldest ten, with the time each comes back, then a count ([tasks_prompt.rs](../../peko-rs/core/src/principal/tasks_prompt.rs)).
 
 Todos are stored in the calling session’s todos.jsonl sidecar. `activeForm` is kept with the todo; nothing shows it.
 
