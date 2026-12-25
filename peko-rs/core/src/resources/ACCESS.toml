@@ -15,8 +15,12 @@ tools = [
   "Read", "Write", "Edit", "Glob", "Grep", "Fetch",
   "Agent", "RoleCatalog", "Skill", "Session", "Task", "Async",
   "Contacts", "ChannelSend", "ChannelRead", "Channel", "Attach", "Suggest", "Ask",
-  "ModelList", "ModelCall", "Workflow", "Cron", "ToolLog",
+  "ModelList", "ModelCall", "Cron", "ToolLog",
 ]
+# `Workflow` is left out: a workflow is a script that runs as you, so it can
+# read files this file keeps back. Open the ones visitors need by name, by
+# telling your peko ("visitors may use the triage workflow"). A skill's own
+# command lines run for a visitor on the same terms.
 # MCP servers (by id, the folder name under mcp/) a visitor may use.
 mcp = []
 # Files and folders a visitor may read.

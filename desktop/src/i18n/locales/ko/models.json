@@ -33,7 +33,7 @@
     "apiFormat": "API 형식",
     "apiKey": "API 키",
     "keyPlaceholder": "키 붙여넣기",
-    "keyHint": "파일이 아니라 시스템 키체인에 저장됩니다.",
+    "keyHint": "이 컴퓨터에 암호화되어 저장되며 시스템 키체인으로 보호됩니다.",
     "modelId": "모델 ID",
     "modelIdPlaceholderPick": "아래에서 고르거나 ID를 입력하세요",
     "modelIdPlaceholder": "제공업체의 모델 이름 (예: gpt-5, mimo-v2.6-flash)",

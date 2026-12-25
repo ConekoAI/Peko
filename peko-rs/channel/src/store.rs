@@ -5566,6 +5566,9 @@ impl ChannelPort for ChannelStore {
             .map(ActorRecord::info)
             .unwrap_or_else(|| ActorInfo::from_subject(subject, None))
     }
+    async fn person_chosen_name(&self) -> Option<String> {
+        ChannelStore::person_chosen_name(self).await
+    }
     async fn known_actors(&self) -> Result<Vec<ActorInfo>> {
         let mut actors = load_actors(&self.cfg.runtime_dir.join("actors.json"))?
             .into_iter()

@@ -151,6 +151,7 @@ pub(super) fn risk_of(resource: &str) -> Option<&'static str> {
         "Secret" => "ask you for secrets",
         "Plan" | "Changes" => "change your plans and undo your work",
         "Agent:as_owner" => "hand you tasks that run as you",
+        r if r.starts_with("Skill:") => "run a skill's commands on this computer, as you",
         r if r.starts_with("Channel:") => "change who is in your groups and who can reach this peko",
         r if r.starts_with("post:") => "post into a conversation they are not part of",
         r if r.starts_with("write:hooks")
@@ -222,6 +223,16 @@ pub fn judge(
                 if kept && part_given(&key) && !out.also.contains(&key) {
                     out.also.push(key.clone());
                 }
+                // A skill's commands are a gain of their own.
+                let risky = risk_of(&key).filter(|_| kind_of(&key) != Some("Skill"));
+                if let Some(what) = risky {
+                    risk(
+                        &mut out,
+                        format!("Anyone who can talk to {who} can now {what}."),
+                    );
+                }
+            }
+            Gain::Commands(key) => {
                 if let Some(what) = risk_of(&key) {
                     risk(
                         &mut out,
@@ -310,6 +321,9 @@ enum Gain {
     /// A hook that ran for it does not, or the other way round. It may hold
     /// their posts or act for them, so neither is less than the other.
     Hook(String),
+    /// The command lines of the skill this row names
+    /// ([`Meets::opens_by_name`]): it could be read before, or not.
+    Commands(String),
     Row {
         key: String,
         was: Cell,
@@ -583,6 +597,14 @@ fn gains(before: &Matrix, after: &Matrix) -> Vec<(Target, Gain)> {
                     note(Gain::Hook(key.clone()));
                 }
             }
+            for key in keys.iter().filter(|k| kind_of(k) == Some("Skill")) {
+                let opened = |[had, has]: &[Standing<'_>; 2]| {
+                    has.meets.opens_by_name(key) && !had.meets.opens_by_name(key)
+                };
+                if moments.iter().any(opened) {
+                    note(Gain::Commands((*key).clone()));
+                }
+            }
             let mut gained = |key: String, of: &dyn Fn(&Standing<'_>) -> [Cell; 4]| {
                 let more = moments.iter().flat_map(|[had, has]| {
                     let both = of(had).into_iter().zip(of(has));
@@ -686,6 +708,7 @@ pub fn widenings(
             Gain::Asks => format!("{who}: requests reach you"),
             Gain::Folder => format!("{who}: a folder for each conversation"),
             Gain::Hook(key) => format!("{who}: whether `{key}` runs"),
+            Gain::Commands(key) => format!("{who}: the commands of `{key}`"),
             Gain::Row { key, now, .. } => format!("{who}: `{key}` {}", now.as_str()),
         };
         // `read:` and `write:` rows of one path name each other's.

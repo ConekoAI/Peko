@@ -1827,6 +1827,9 @@ impl ChannelPort for TunnelChannelPort {
     async fn actor_info(&self, subject: &ActorRef) -> peko_channel::ActorInfo {
         self.local.actor_info(subject).await
     }
+    async fn person_chosen_name(&self) -> Option<String> {
+        self.local.person_chosen_name().await
+    }
     fn key_of(&self, subject: &ActorRef) -> peko_subject::ActorKey {
         self.local.key_of(subject)
     }

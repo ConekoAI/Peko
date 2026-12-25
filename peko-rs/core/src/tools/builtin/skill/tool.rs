@@ -30,7 +30,7 @@ use async_trait::async_trait;
 use peko_tools_core::{Tool, ToolContext};
 use serde_json::json;
 
-use crate::tools::builtin::skill::body::preprocess_dynamic_context;
+use crate::tools::builtin::skill::body::{preprocess_dynamic_context, without_commands};
 use crate::tools::builtin::skill::frontmatter::{
     parse_yaml_frontmatter_typed, PageAudience, SkillFrontmatter,
 };
@@ -182,7 +182,13 @@ Asked to learn a skill, or to do something the same way every time: write `skill
         let mut abort = ctx.abort_signal();
         anyhow::ensure!(!ctx.is_aborted(), "Skill invocation aborted");
         let body = tokio::select! {
-            result = preprocess_dynamic_context(body, &frontmatter, &workspace) => result?,
+            result = async {
+                if ctx.skill_commands {
+                    preprocess_dynamic_context(body, &frontmatter, &workspace).await
+                } else {
+                    without_commands(body, &frontmatter).await
+                }
+            } => result?,
             () = async {
                 if abort.wait_for(|aborted| *aborted).await.is_err() {
                     std::future::pending::<()>().await;
@@ -393,9 +399,10 @@ mod tests {
             ws.path().join("skills"),
         )));
         let (sender, receiver) = tokio::sync::watch::channel(false);
-        let context = ToolContext::default_for_tool("Skill")
+        let mut context = ToolContext::default_for_tool("Skill")
             .with_workspace(ws.path().to_str().unwrap())
             .with_abort_signal(receiver);
+        context.skill_commands = true;
         let run = tokio::spawn(async move {
             tool.execute_with_context(json!({"name":"slow"}), &context)
                 .await
@@ -569,8 +576,10 @@ mod tests {
     }
 
     fn test_ctx(workspace: &std::path::Path) -> ToolContext {
-        ToolContext::for_hook_run("hook_run", "hook", "Skill")
-            .with_workspace(workspace.to_string_lossy().to_string())
+        let mut ctx = ToolContext::for_hook_run("hook_run", "hook", "Skill")
+            .with_workspace(workspace.to_string_lossy().to_string());
+        ctx.skill_commands = true;
+        ctx
     }
 
     /// Build a `SkillTool` backed by the production workspace runtime

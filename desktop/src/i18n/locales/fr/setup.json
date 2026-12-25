@@ -95,7 +95,7 @@
     "title": "Connectez-vous pour discuter avec des personnes",
     "body": "Un compte PekoHub permet aux autres de vous trouver. Vous pouvez passer cette étape et vous connecter plus tard.",
     "people": "Discutez avec d'autres personnes et rejoignez leurs groupes.",
-    "computers": "Retrouvez vos pekos depuis votre téléphone et vos autres ordinateurs.",
+    "computers": "Retrouvez vos pekos depuis vos autres ordinateurs.",
     "stays": "Vos pekos, leurs conversations et vos clés restent sur cet ordinateur.",
     "signIn": "Se connecter ou créer un compte",
     "opens": "PekoHub s'ouvre dans votre navigateur.",
@@ -107,7 +107,7 @@
     "title": "Qui utilise Peko ?",
     "body": "Chaque personne sur cet ordinateur a ses propres pekos, conversations et clés.",
     "local": "Utiliser sans compte",
-    "localHint": "Les pekos restent sur cet ordinateur : pas de téléphone, pas d'autres personnes.",
+    "localHint": "Les pekos restent sur cet ordinateur : pas d'autres ordinateurs, pas d'autres personnes.",
     "because": {
       "not_on_list": "Vous avez été déconnecté : cet ordinateur ne fait pas partie des appareils de votre compte. Connectez-vous pour l'ajouter.",
       "forgotten": "Vous avez été déconnecté : cet ordinateur a été retiré de votre compte sur PekoHub. Connectez-vous pour l'ajouter à nouveau.",

@@ -100,6 +100,12 @@ pub trait ChannelPort: Send + Sync + 'static {
         ActorInfo::from_subject(subject, None)
     }
 
+    /// The name this computer's person chose here; `None` while they go by
+    /// their login name.
+    async fn person_chosen_name(&self) -> Option<String> {
+        None
+    }
+
     /// The actor's immutable key (ADR-081 D1): every alias of a known actor
     /// maps to one key; an unknown actor's key is its canonical address.
     /// Synchronous so permission checks can use it without plumbing.

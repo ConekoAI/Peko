@@ -464,12 +464,24 @@ pub fn setup_job(
 pub const WELCOME_JOB_ID: &str = "welcome";
 
 /// The brief of the welcome turn. It runs in the owner's direct
-/// conversation, where the reply is posted as the peko's first message.
+/// conversation, where the reply is posted as the peko's first message. A
+/// turn that takes in what the owner wrote meanwhile answers that.
 #[must_use]
 pub fn welcome_brief() -> String {
     use crate::principal::seed::SETUP_REPORT_PATH;
     format!(
-        "[welcome] You have finished setting yourself up, and your owner has not heard from you yet. This is your direct conversation with them, and your reply is posted there as your first message to them. If a setup step failed, `{SETUP_REPORT_PATH}` (if it exists) says which. Unless your definition or your role says otherwise: a short welcome of two to four sentences, as yourself and in plain words, saying who you are and what you are here for, with one simple next step they can take with you (or the one thing they need to do about a failed step), and nothing about your files, jobs, roles or this message. This turn is for that message only."
+        "[welcome] You have finished setting yourself up, and your owner has not heard from you yet. This is your direct conversation with them, and your reply is posted there as your first message to them. If a setup step failed, `{SETUP_REPORT_PATH}` (if it exists) says which. Unless your definition or your role says otherwise: a short welcome of two to four sentences, as yourself and in plain words, saying who you are and what you are here for, with one simple next step they can take with you (or the one thing they need to do about a failed step), and nothing about your files, jobs, roles or this message. If a message from them follows this one, answer it instead of only saying hello."
+    )
+}
+
+/// The welcome turn's brief when the owner wrote before it ran and the peko
+/// had setup steps: no hello, only a failed step they have not heard of. The
+/// turn also takes in what they wrote while it waited, so it answers that.
+#[must_use]
+pub fn late_welcome_brief() -> String {
+    use crate::principal::seed::SETUP_REPORT_PATH;
+    format!(
+        "[welcome] You have finished setting yourself up. Your owner wrote to you before you could say hello, so do not introduce yourself. If `{SETUP_REPORT_PATH}` says a setup step failed and you have not told them in this conversation, say in one or two plain sentences what failed and what they need to do. If a message from your owner follows this one, answer it. If there is neither, reply with exactly `NO_REPLY`."
     )
 }
 
@@ -948,7 +960,7 @@ pub fn seed_default_roles(workspace: &std::path::Path) -> Result<Vec<&'static st
 const CURRENT_ROOT_SEED: &str = "c988954afb2709ba8c0962d4beba1ec86f9deb62d35a81290d2d0c0b8f184ade";
 #[cfg(test)]
 const CURRENT_CONVERSATION_SEED: &str =
-    "486d092e9668886ea9fd652971d48d42a5c8241a611f893c95dcb5dfde6dfc22";
+    "c1e6f0a315cf04603f2eaaa377488451d76294dd177464cf2b8e1234e3b44460";
 #[cfg(test)]
 const CURRENT_GROUP_SEED: &str = "2905dc0b3314ff1163959a898cbca18aed66ad4ec7b192ea03f3e4d79e1978a2";
 /// Earlier `group` seeds (see [`PREVIOUS_ROOT_SEEDS`]).
@@ -1006,6 +1018,7 @@ const PREVIOUS_ROOT_SEEDS: &[&str] = &[
     "f9521c330b366a6346d1bb7f7dbcd5a1dc0fdd4fd532800d796553ab9cd89f1e",
 ];
 const PREVIOUS_CONVERSATION_SEEDS: &[&str] = &[
+    "486d092e9668886ea9fd652971d48d42a5c8241a611f893c95dcb5dfde6dfc22",
     "87def5951f9cc4dcc69f1f958a3fac7ce6c0ece28a4a91ba77a0dea812c4230e",
     "d36890f967c90c7727b87483cb7657f7f0be6e2c2f889df019e98b57a9d69c98",
     "8dc8c8625c55dd29f77de11548d0ef9d1d150357781afc35d8421c52f983dfbb",

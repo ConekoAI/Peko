@@ -33,7 +33,7 @@
     "apiFormat": "API 格式",
     "apiKey": "API 密钥",
     "keyPlaceholder": "粘贴你的密钥",
-    "keyHint": "保存在系统钥匙串中，而不是文件里。",
+    "keyHint": "加密保存在这台电脑上，由系统钥匙串保护。",
     "modelId": "模型 ID",
     "modelIdPlaceholderPick": "从下方选择，或输入 ID",
     "modelIdPlaceholder": "服务商的模型名称，例如 gpt-5 或 mimo-v2.6-flash",

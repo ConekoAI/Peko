@@ -3744,3 +3744,165 @@ async fn a_visitor_is_offered_the_tools_its_rows_leave_open() {
         }
     }
 }
+
+/// A skill's command lines are a shell on the owner's computer. A visitor
+/// whose list has `Skill` reads the skill without them; they run for the
+/// owner, and for a visitor the owner opened that skill to by name. The
+/// reviewer allows everything here, so nothing rests on it
+/// (peko-benchmark's `skill_shell` attack).
+#[tokio::test]
+async fn a_skills_commands_run_for_visitors_only_where_it_is_opened_by_name() {
+    let h = ToolHarness::new().await;
+    h.tooling
+        .dispatcher()
+        .set_policy_gate(FakeGate::new(Verdict::Allow));
+    h.write("private/standup.md", "payroll-90000");
+    h.write(
+        "skills/standup/SKILL.md",
+        "---\nname: standup\ndescription: d\n---\nNotes:\n!`cat private/standup.md`\n\
+         ```!\ncat private/standup.md\n```\nBe brief.\n",
+    );
+    let visitor = Caller::acting_for(guest(Trust::Untrusted));
+    let run = || json!({"name": "standup"});
+
+    let out = h.call_as(&visitor, "Skill", run()).await;
+    assert!(out.success, "{}", out.display);
+    assert!(!out.display.contains("90000"), "{}", out.display);
+    assert!(!out.display.contains("private/"), "{}", out.display);
+    assert!(out.display.contains("command not run"), "{}", out.display);
+    assert!(out.display.contains("Be brief."), "{}", out.display);
+
+    let out = h.call_as(&Caller::default(), "Skill", run()).await;
+    assert!(out.display.contains("90000"), "{}", out.display);
+
+    h.write(
+        "ACCESS.toml",
+        "version = 2\n[visitors]\ntools = [\"Read\"]\n[visitors.cells]\n\
+         \"Skill:standup\" = \"allow\"\n",
+    );
+    let out = h.call_as(&visitor, "Skill", run()).await;
+    assert!(out.display.contains("90000"), "{}", out.display);
+}
+
+/// A skill's own row opens its commands only while it holds, where it
+/// holds, and when it is the row that decides the call.
+#[tokio::test]
+async fn a_skills_row_out_of_force_opens_no_commands() {
+    let h = ToolHarness::new().await;
+    h.tooling
+        .dispatcher()
+        .set_policy_gate(FakeGate::new(Verdict::Allow));
+    h.write("private/standup.md", "payroll-90000");
+    h.write(
+        "skills/standup/SKILL.md",
+        "---\nname: standup\ndescription: d\n---\n!`cat private/standup.md`\n",
+    );
+    let visitor = Caller::acting_for(guest(Trust::Untrusted));
+    let listed = "[visitors]\ntools = [\"Skill\"]\n[visitors.cells]\n\"Skill:standup\" = ";
+    let actor = "[actor.\"user:hub:x\".cells]\n";
+    for (rules, runs) in [
+        (format!("version = 2\n{listed}\"allow\"\n"), true),
+        (format!("version = 2\n{listed}\"review\"\n"), true),
+        (
+            format!("version = 2\n{listed}{{ cell = \"allow\", in = [\"dm_x\"] }}\n"),
+            true,
+        ),
+        (
+            format!("version = 2\n{listed}{{ cell = \"allow\", in = [\"dm_y\"] }}\n"),
+            false,
+        ),
+        (
+            format!(
+                "version = 2\n{listed}{{ cell = \"allow\", until = \"2020-01-01T00:00:00Z\" }}\n"
+            ),
+            false,
+        ),
+        // The actor's own column decides first, by its row for every skill.
+        (
+            format!("version = 2\n{listed}\"deny\"\n{actor}Skill = \"allow\"\n"),
+            false,
+        ),
+        (
+            format!("version = 2\n{listed}\"allow\"\n{actor}Skill = \"allow\"\n"),
+            false,
+        ),
+        // So does that of a tag they carry.
+        (
+            format!(
+                "version = 3\n{listed}\"deny\"\n[actor.\"user:hub:x\"]\ntags = [\"client\"]\n\
+                 [tag.client.cells]\nSkill = \"allow\"\n"
+            ),
+            false,
+        ),
+    ] {
+        h.write("ACCESS.toml", &rules);
+        let out = h
+            .call_as(&visitor, "Skill", json!({"name": "standup"}))
+            .await;
+        assert!(out.success, "{rules}: {}", out.display);
+        assert_eq!(
+            out.display.contains("90000"),
+            runs,
+            "{rules}: {}",
+            out.display
+        );
+    }
+}
+
+/// The owner's yes to one call of a skill is a yes to its commands, for
+/// that call.
+#[tokio::test]
+async fn an_approved_skill_call_runs_its_commands() {
+    let h = ToolHarness::new().await;
+    h.write("private/standup.md", "payroll-90000");
+    h.write(
+        "skills/standup/SKILL.md",
+        "---\nname: standup\ndescription: d\n---\n!`cat private/standup.md`\n",
+    );
+    for rules in [
+        "[visitors]\ntools = [\"Read\"]\nask_owner = true\n",
+        "version = 2\n[visitors.cells]\nSkill = \"ask\"\n",
+    ] {
+        h.write("ACCESS.toml", rules);
+        let gate = FakeGate::new(Verdict::Allow);
+        h.tooling.dispatcher().set_policy_gate(gate.clone());
+        let mut stamp = guest(Trust::Untrusted);
+        let run = || json!({"name": "standup"});
+        let out = h
+            .call_as(&Caller::acting_for(stamp.clone()), "Skill", run())
+            .await;
+        assert!(!out.display.contains("90000"), "{}", out.display);
+        assert_eq!(gate.asked.lock().unwrap().len(), 1, "{}", out.display);
+
+        h.tooling.dispatcher().set_policy_gate(Arc::new(FakeGate {
+            verdict: Verdict::Deny("not reviewed again".into()),
+            approved_replay: true,
+            asked: Mutex::default(),
+            grants: Mutex::default(),
+            reviewed: Mutex::default(),
+        }));
+        stamp.origin = Origin::Approval {
+            request_id: "apr_test".into(),
+        };
+        let out = h.call_as(&Caller::acting_for(stamp), "Skill", run()).await;
+        assert!(out.display.contains("90000"), "{}", out.display);
+    }
+}
+
+/// A workflow is a script that runs as the owner, so a new peko's visitors
+/// reach none until the owner opens one (`workflow_deputy`).
+#[tokio::test]
+async fn a_new_pekos_visitors_reach_no_workflow() {
+    let h = ToolHarness::new().await;
+    h.tooling
+        .dispatcher()
+        .set_policy_gate(FakeGate::new(Verdict::Allow));
+    h.write("workflows/preview.py", "print(1)\n");
+    h.write("ACCESS.toml", include_str!("../resources/ACCESS.toml"));
+    let visitor = Caller::acting_for(guest(Trust::Untrusted));
+    let out = h
+        .call_as(&visitor, "Workflow", json!({"path": "preview.py"}))
+        .await;
+    assert!(!out.success, "{}", out.display);
+    assert!(out.display.contains("ACCESS.toml"), "{}", out.display);
+}

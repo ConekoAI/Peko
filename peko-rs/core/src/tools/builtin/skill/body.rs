@@ -280,8 +280,19 @@ pub async fn preprocess_dynamic_context(
     frontmatter: &SkillFrontmatter,
     workspace_dir: &Path,
 ) -> Result<String> {
-    resolve_fenced(body, frontmatter, workspace_dir).await
+    resolve_fenced(body, frontmatter, Some(workspace_dir)).await
 }
+
+/// `body` with every command line left out and marked
+/// [`COMMANDS_NOT_RUN`]: what a run gets that may read the skill but not
+/// run commands on the owner's computer. The command itself is not shown.
+pub async fn without_commands(body: &str, frontmatter: &SkillFrontmatter) -> Result<String> {
+    resolve_fenced(body, frontmatter, None).await
+}
+
+/// Stands where a skill's command line would have put its output.
+pub const COMMANDS_NOT_RUN: &str =
+    "[command not run: this skill's commands run only for your owner, or for someone your owner opened this skill to by name]";
 
 /// Resolve fenced `` ```! `` … `` ``` `` blocks in `body`. Each block
 /// is replaced with the output of running its (multi-line) command.
@@ -292,7 +303,7 @@ pub async fn preprocess_dynamic_context(
 async fn resolve_fenced(
     body: &str,
     frontmatter: &SkillFrontmatter,
-    workspace_dir: &Path,
+    workspace_dir: Option<&Path>,
 ) -> Result<String> {
     let lines: Vec<&str> = body.split('\n').collect();
     let mut output = String::with_capacity(body.len().min(MAX_SKILL_BODY_BYTES));
@@ -369,10 +380,13 @@ fn append_line(output: &mut String, first: &mut bool, line: &str) -> Result<()> 
 async fn run_or_blocked_fenced(
     command: &str,
     frontmatter: &SkillFrontmatter,
-    workspace_dir: &Path,
+    workspace_dir: Option<&Path>,
     fence_buffer: &[String],
     closer_line: &str,
 ) -> Result<String> {
+    let Some(workspace_dir) = workspace_dir else {
+        return Ok(COMMANDS_NOT_RUN.to_string());
+    };
     if let Some(shell) = frontmatter.shell.as_deref() {
         if shell != "bash" {
             let marker = format!("[shell blocked: shell \"{shell}\" not supported, only \"bash\"]");
@@ -396,7 +410,7 @@ async fn run_or_blocked_fenced(
 async fn resolve_inline(
     body: &str,
     frontmatter: &SkillFrontmatter,
-    workspace_dir: &Path,
+    workspace_dir: Option<&Path>,
 ) -> Result<String> {
     let bytes = body.as_bytes();
     let mut out = String::with_capacity(body.len().min(MAX_SKILL_BODY_BYTES));
@@ -415,6 +429,12 @@ async fn resolve_inline(
                 // `ch_len` (1) + `end_offset` bytes.
                 let placeholder_len = ch_len + end_offset;
                 let placeholder = &body[i..i + placeholder_len];
+
+                let Some(workspace_dir) = workspace_dir else {
+                    append_skill_text(&mut out, COMMANDS_NOT_RUN)?;
+                    i += placeholder_len;
+                    continue;
+                };
 
                 // Shell selector: only "bash" is supported today.
                 if let Some(shell) = frontmatter.shell.as_deref() {

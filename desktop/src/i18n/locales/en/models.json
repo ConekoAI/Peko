@@ -33,7 +33,7 @@
     "apiFormat": "API format",
     "apiKey": "API key",
     "keyPlaceholder": "Paste your key",
-    "keyHint": "Stored in your system keychain, not in a file.",
+    "keyHint": "Kept encrypted on this computer, locked with your system keychain.",
     "modelId": "Model id",
     "modelIdPlaceholderPick": "Pick one below, or type an id",
     "modelIdPlaceholder": "The provider's model name, e.g. gpt-5 or mimo-v2.6-flash",

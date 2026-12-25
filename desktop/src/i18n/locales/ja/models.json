@@ -33,7 +33,7 @@
     "apiFormat": "API 形式",
     "apiKey": "API キー",
     "keyPlaceholder": "キーを貼り付け",
-    "keyHint": "ファイルではなく、システムのキーチェーンに保存されます。",
+    "keyHint": "暗号化してこのコンピューターに保存され、システムのキーチェーンで保護されます。",
     "modelId": "モデル ID",
     "modelIdPlaceholderPick": "下から選ぶか、ID を入力",
     "modelIdPlaceholder": "プロバイダーのモデル名（例: gpt-5、mimo-v2.6-flash）",

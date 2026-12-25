@@ -4,6 +4,44 @@ All notable changes to Peko.
 
 ## [Unreleased]
 
+### Changed
+
+- **Visitors of a new peko reach no workflow until you open one.** A workflow
+  is a script that runs as you, so a visitor could point one at a private
+  file. Tell your peko "visitors may use the triage workflow" to open it.
+  Pekos you already have keep their rules: say "visitors may not use
+  workflows, except triage" to close the others.
+- **A skill's command lines run for a visitor only where you opened that
+  skill by name**, or approved that one call. They ran for anyone who could
+  read the skill, which gave a visitor the output of a command on your
+  computer. Visitors still get the rest of the skill. If one of yours runs
+  commands for visitors on purpose, tell your peko "visitors may use the
+  standup skill".
+
+### Fixed
+
+- **A new peko no longer says hello once you have written to it.** The hello
+  landed after your first request, and `peko send --wait` printed it as the
+  answer to your question. A peko with setup steps may still tell you how
+  they went.
+- **In conversations with other people, your peko is no longer given your
+  computer's login name as your name.** Until you choose a name
+  (`peko runtime name`) or sign in to PekoHub, it is given no name for you
+  there.
+- **A peko asked to deal with your clients or customers is told where to put
+  what they may know.** Prices saved among its own notes were out of reach of
+  those conversations, so it told clients it did not know them. The same goes
+  for "tell me at once if a site is down".
+- **Crash reports follow the privacy choice of whoever is logged in to Peko
+  Chat.** After someone else logged in on the same computer, the choice of the
+  person before was used until the app restarted.
+- A crash report from Windows no longer carries your computer's login name when
+  the error text quotes a path in your home folder.
+- Setup no longer offers a phone app, which is not out yet, and the install
+  guide describes the setup as it is. The app and the guides now
+  say where a model key is kept: in an encrypted file on your computer, locked
+  with the system keychain.
+
 ## [0.20.0] - 2026-12-24
 
 ### Changed

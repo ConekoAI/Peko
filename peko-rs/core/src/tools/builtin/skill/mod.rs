@@ -10,7 +10,7 @@ pub mod body;
 pub mod frontmatter;
 pub mod tool;
 
-pub use body::{preprocess_dynamic_context, SHELL_TIMEOUT_MS};
+pub use body::{preprocess_dynamic_context, without_commands, COMMANDS_NOT_RUN, SHELL_TIMEOUT_MS};
 pub use frontmatter::{
     parse_yaml_frontmatter, parse_yaml_frontmatter_typed, PageAudience, PageFrontmatter,
     SkillFrontmatter,

@@ -735,11 +735,13 @@ async fn open_place_named(
         HELD.store(held, Ordering::SeqCst);
         format!("could not save the place: {e}")
     })?;
+    let place = folder.join(crate::people::PEOPLE).join(name);
+    crate::telemetry::follow_place(&place);
     LOGGED_OUT.store(false, Ordering::SeqCst);
     HELD.store(false, Ordering::SeqCst);
     crate::allow_attachment_dirs(app);
     sup.start().map_err(|e| e.to_string())?;
-    Ok(folder.join(crate::people::PEOPLE).join(name))
+    Ok(place)
 }
 
 /// Where a sign-in goes on: the place opened for the account.
@@ -884,6 +886,7 @@ pub async fn person_place_back(
         HELD.store(held, Ordering::SeqCst);
         format!("could not save the place: {e}")
     })?;
+    crate::telemetry::follow_place(&folder.join(crate::people::PEOPLE).join(&before.name));
     LOGGED_OUT.store(before.logged_out, Ordering::SeqCst);
     HELD.store(before.logged_out, Ordering::SeqCst);
     if before.logged_out {

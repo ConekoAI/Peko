@@ -498,17 +498,26 @@ struct Owner<'a> {
     here: bool,
 }
 
-/// The owner's display name as this runtime knows it (ADR-124).
+/// The name a run that is not the owner's may call its owner by (ADR-124):
+/// the one they chose, here or on PekoHub. This computer's person goes by
+/// their login name until they choose one, signed out; that is not for the
+/// people their peko talks with, so those runs get no name and say "the
+/// owner".
 async fn owner_display_name(
     input: &crate::tools::prompt_sections::PromptSectionInput,
     owner: Option<&str>,
 ) -> Option<String> {
     let owner = owner?.parse::<peko_subject::ActorRef>().ok()?;
     let port = input.channel_port.as_ref()?;
-    port.actor_info(&owner)
-        .await
-        .name
-        .filter(|name| !name.trim().is_empty())
+    let info = port.actor_info(&owner).await;
+    let here = port.key_of(&peko_subject::ActorRef::User("local".into()));
+    if port.key_of(&owner) == here
+        && info.hub_id.is_none()
+        && port.person_chosen_name().await.is_none()
+    {
+        return None;
+    }
+    info.name.filter(|name| !name.trim().is_empty())
 }
 
 /// What a visitor's run is told about its files, and the notes this
@@ -1013,6 +1022,7 @@ mod tests {
             shared_dir: None,
         });
         store.ensure_local_user("did:key:zRuntime").await.unwrap();
+        store.set_person_chosen_name(Some("Maya")).await.unwrap();
         store.name_local_user("Maya").await.unwrap();
         let port: Arc<dyn ChannelPort> = Arc::new(store);
         let principal = "prin-owner-name";
@@ -1066,6 +1076,65 @@ mod tests {
             Some("Maya")
         );
         crate::security::owners::forget(principal);
+    }
+
+    /// A visitor's run is not given the login name as its owner's name:
+    /// clients were told to "ask rlsn" (2026-12-24 live runs). The workspace
+    /// path in the runtime section can still show it. A name the owner chose
+    /// is given, though it is the login name too, and so is a signed-in
+    /// owner's and that of an owner on another computer.
+    #[tokio::test]
+    async fn a_visitors_run_is_given_only_a_name_the_owner_chose() {
+        use peko_channel::{ChannelPort, ChannelStore, Registration};
+        use std::sync::Arc;
+        const RUNTIME: &str = "did:key:zRuntime";
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Arc::new(ChannelStore::new(peko_channel::ChannelConfig {
+            runtime_dir: tmp.path().to_path_buf(),
+            shared_dir: None,
+        }));
+        store.ensure_local_user(RUNTIME).await.unwrap();
+        crate::tunnel::people::name_local_user(&store)
+            .await
+            .unwrap();
+        let mut visitor = input(tmp.path(), stamp(Trust::Untrusted));
+        visitor.channel_port = Some(Arc::clone(&store) as Arc<dyn ChannelPort>);
+        let told = |owner: &'static str| owner_display_name(&visitor, Some(owner));
+        let local = peko_subject::ActorRef::User("local".into());
+        let login = store.actor_info(&local).await.name;
+        assert!(login.is_some(), "a test runs as someone");
+        assert_eq!(told("user:local:local").await, None);
+
+        let other = "user:hub:11111111-1111-4111-8111-111111111111";
+        store
+            .register_actor(
+                &other.parse().unwrap(),
+                None,
+                None,
+                None,
+                Some("Maya"),
+                Registration::Registered,
+            )
+            .await
+            .unwrap();
+        assert_eq!(told(other).await.as_deref(), Some("Maya"));
+
+        store
+            .set_person_chosen_name(login.as_deref())
+            .await
+            .unwrap();
+        assert_eq!(told("user:local:local").await, login);
+
+        // Signed in, on a computer that kept no chosen name.
+        store.set_person_chosen_name(None).await.unwrap();
+        store
+            .link_local_user(RUNTIME, "22222222-2222-4222-8222-222222222222")
+            .await
+            .unwrap();
+        crate::tunnel::people::name_local_user(&store)
+            .await
+            .unwrap();
+        assert_eq!(told("user:local:local").await, login);
     }
 
     fn input(
