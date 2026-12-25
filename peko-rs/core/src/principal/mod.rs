@@ -17,6 +17,7 @@
 // definition here.
 
 pub mod acting_for_prompt;
+pub(crate) mod activity;
 pub mod agent_prompt;
 pub mod agent_runner;
 pub(crate) mod attachments;

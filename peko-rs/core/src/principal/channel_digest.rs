@@ -1230,7 +1230,7 @@ fn render_waiting_block(channel: &str, waiting: &[AttentionItem]) -> String {
 /// Line-number ids are numeric strings on the store-backed path; a
 /// non-numeric id (in-memory fakes) falls back to string inequality so
 /// the mark's own event is still dropped exactly once.
-fn strictly_after(id: &str, mark: &str) -> bool {
+pub(crate) fn strictly_after(id: &str, mark: &str) -> bool {
     match (id.parse::<u64>(), mark.parse::<u64>()) {
         (Ok(i), Ok(m)) => i > m,
         _ => id != mark,

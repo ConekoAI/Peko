@@ -25,6 +25,7 @@
 //!   by the principal ensure-declared path and the Agent tool's
 //!   attach-by-name branch.
 
+pub mod last_runs;
 pub mod ownership;
 pub mod session_runtime_impl;
 pub mod standing;

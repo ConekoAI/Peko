@@ -162,7 +162,72 @@ pub fn dir_for_sessions(sessions: &Path) -> PathBuf {
         .map_or_else(|| sessions.join("changes"), |local| local.join("changes"))
 }
 
+/// The files under `workspace` last modified after `since`, by path, with
+/// the folders a scan skips left out. Empty when it is too large to scan.
+#[must_use]
+pub fn modified_since(workspace: &Path, since: DateTime<Utc>) -> BTreeMap<PathBuf, DateTime<Utc>> {
+    let Some(files) = files_in(workspace) else {
+        return BTreeMap::new();
+    };
+    files
+        .into_iter()
+        .filter_map(|path| {
+            let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
+            let modified = DateTime::<Utc>::from(modified);
+            (modified > since).then_some((path, modified))
+        })
+        .collect()
+}
+
+/// Every file under `workspace` a scan looks at; `None` when there are
+/// more than [`MAX_SCANNED_FILES`].
+fn files_in(workspace: &Path) -> Option<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    let mut stack = vec![workspace.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            if kind.is_dir() {
+                let skipped = entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| SKIPPED_DIRS.contains(&name));
+                if !skipped {
+                    stack.push(path);
+                }
+            } else if kind.is_file() {
+                files.push(path);
+                if files.len() > MAX_SCANNED_FILES {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(files)
+}
+
 impl ChangeLog {
+    /// The turns recorded in `dir` that changed something after `since`,
+    /// without opening the log.
+    #[must_use]
+    pub fn recorded_since(dir: &Path, since: DateTime<Utc>) -> Vec<Turn> {
+        let Ok(entries) = std::fs::read_dir(dir.join("turns")) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+            .filter_map(|e| read_json::<Turn>(&e.path()))
+            .filter(|turn| turn.updated_at > since)
+            .collect()
+    }
+
     /// Open (creating) the log in `dir` for a peko whose workspace is
     /// `workspace`, and drop what is older than [`KEEP_DAYS`].
     pub fn open(dir: &Path, workspace: &Path) -> Result<Self> {
@@ -262,33 +327,7 @@ impl ChangeLog {
     /// `None` when the workspace is too large to scan.
     #[must_use]
     pub fn scan(&self) -> Option<Scan> {
-        let mut files = Vec::new();
-        let mut stack = vec![self.workspace.clone()];
-        while let Some(dir) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let Ok(kind) = entry.file_type() else {
-                    continue;
-                };
-                let path = entry.path();
-                if kind.is_dir() {
-                    let skipped = entry
-                        .file_name()
-                        .to_str()
-                        .is_some_and(|name| SKIPPED_DIRS.contains(&name));
-                    if !skipped {
-                        stack.push(path);
-                    }
-                } else if kind.is_file() {
-                    files.push(path);
-                    if files.len() > MAX_SCANNED_FILES {
-                        return None;
-                    }
-                }
-            }
-        }
+        let files = files_in(&self.workspace)?;
         let mut index = self.index.lock().unwrap_or_else(|e| e.into_inner());
         let mut scan = Scan::new();
         for path in files {

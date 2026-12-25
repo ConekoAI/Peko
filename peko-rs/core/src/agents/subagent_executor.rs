@@ -2364,6 +2364,8 @@ impl SubagentExecutor {
         if let Some(session) = asks_session.as_deref() {
             crate::agents::delegated_asks::expect_report(session);
         }
+        let runs_dir = self.session_manager.read().await.sessions_dir().cloned();
+        let run_session = child_session_id.clone();
         let unposted = config
             .final_text_unposted
             .then(|| crate::agents::unposted_turns::UnpostedTurn::begin(&child_session_id));
@@ -2384,6 +2386,11 @@ impl SubagentExecutor {
                     let _run_permit = run_permit;
                     let _hold = hold;
                     let _unposted = unposted;
+                    let mut record = crate::session::last_runs::RunRecord::begin(
+                        runs_dir.as_deref(),
+                        &run_session,
+                        &run_id_clone,
+                    );
                     info!(
                         "Starting subagent execution: run_id={} session={}",
                         run_id_clone, child_session_key_clone
@@ -2529,6 +2536,16 @@ impl SubagentExecutor {
                             }
                         }
                     };
+
+                    record.end(match &status {
+                        AsyncTaskStatus::Completed { .. } => {
+                            crate::session::last_runs::RunState::Finished
+                        }
+                        AsyncTaskStatus::Cancelled => {
+                            crate::session::last_runs::RunState::Stopped
+                        }
+                        _ => crate::session::last_runs::RunState::Failed,
+                    });
 
                     let asked = asks_session
                         .as_deref()

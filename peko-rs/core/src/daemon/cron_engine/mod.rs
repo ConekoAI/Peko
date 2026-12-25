@@ -1980,12 +1980,40 @@ impl CronEngine {
         } else {
             message
         };
+        // What changed since root last looked, for the turn that oversees
+        // it all. The mark moves only once a turn read it.
+        let look = if trunk_due
+            && acting_for.is_owner()
+            && job.id == crate::principal::genesis::KEEPALIVE_JOB_ID
+        {
+            let requests =
+                crate::principal::policy_gate::pending_requests_for_owner(pm, principal, None)
+                    .await;
+            Some(
+                crate::principal::activity::look(
+                    channels.as_ref(),
+                    principal,
+                    &requests,
+                    Utc::now(),
+                )
+                .await,
+            )
+        } else {
+            None
+        };
+        let message = match look.as_ref().and_then(|look| look.section.as_deref()) {
+            Some(section) => format!("{message}\n\n{section}"),
+            None => message,
+        };
         if trunk_due {
             match pm
                 .receive_trunk(principal.id.clone(), message, model, acting_for)
                 .await
             {
                 Ok(response) => {
+                    if let Some(look) = &look {
+                        look.seen();
+                    }
                     succeeded += 1;
                     lines.push(response.content);
                 }
@@ -7008,6 +7036,138 @@ pub(crate) mod tests {
                 .is_empty(),
             "a check-in fires once"
         );
+    }
+
+    /// Root's keepalive turn is handed what changed since it last looked:
+    /// two visitors, a group, a worker that failed, one the engine cut
+    /// short and a file edited by hand, without a word of what was said.
+    /// The next turn is not handed the same things again.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn the_keepalive_hands_root_what_changed() {
+        use crate::principal::activity::look;
+        use crate::principal::genesis::KEEPALIVE_JOB_ID;
+        use crate::session::last_runs::{RunRecord, RunState};
+        use peko_channel::{ChannelPort, CreateOpts, PostMsg};
+        let tmp = TempDir::new().unwrap();
+        peko_identity::init_test_env();
+        std::env::set_var("PEKO_HOME", tmp.path());
+        let store = Arc::new(peko_channel::ChannelStore::new(
+            peko_channel::ChannelConfig {
+                runtime_dir: tmp.path().join("channels"),
+                shared_dir: None,
+            },
+        ));
+        let port = store as Arc<dyn ChannelPort>;
+        let (engine, scheduler, principal) =
+            nudge_fixture(&tmp, Duration::minutes(61), Arc::clone(&port)).await;
+        let sessions_dir = principal.memory.sessions_dir();
+        let session = |id: &str, slug: Option<&str>| {
+            let options = peko_session::manager::SessionCreateOptions {
+                session_id: Some(peko_session::SessionId::from(id)),
+                parent_session_id: slug
+                    .map(|_| peko_session::SessionId::from(peko_session::TRUNK_SESSION_LITERAL)),
+                trigger: "spawn".into(),
+                ..Default::default()
+            };
+            let mut sessions =
+                peko_session::SessionManager::new().with_sessions_dir_internal(&sessions_dir);
+            let id = peko_session::SessionId::from(id).to_string();
+            let slug = slug.map(str::to_string);
+            async move {
+                sessions
+                    .create_session("root", &ActorRef::User("local".into()), options)
+                    .await
+                    .unwrap();
+                if slug.is_some() {
+                    sessions.set_session_slug(&id, slug).await.unwrap();
+                }
+            }
+        };
+        session(peko_session::TRUNK_SESSION_LITERAL, None).await;
+        session("worker-failed", Some("report")).await;
+        session("worker-fine", Some("tidy")).await;
+        look(Some(&port), &principal, &[], Utc::now()).await.seen();
+
+        let me = ActorRef::from(&principal.id);
+        for (name, text) in [("ada", "SECRET-ADA"), ("bob", "SECRET-BOB")] {
+            let visitor = ActorRef::User(name.into());
+            let dm = port
+                .ensure_dm(&principal.id, &visitor, &format!("/user-{name}"))
+                .await
+                .unwrap();
+            port.post(&dm, &visitor, PostMsg::root(text)).await.unwrap();
+            if name == "bob" {
+                port.post(&dm, &me, PostMsg::root("I will check"))
+                    .await
+                    .unwrap();
+            }
+        }
+        let owner = principal.config.read().await.owner.clone();
+        let dm = port
+            .ensure_dm(&principal.id, &owner, "/user-test-owner")
+            .await
+            .unwrap();
+        let ask = peko_protocol::channel::Ask {
+            for_actor: None,
+            questions: vec![serde_json::from_value(serde_json::json!({
+                "text": "SECRET-ASK?", "options": ["yes", "no"],
+            }))
+            .unwrap()],
+        };
+        port.post(&dm, &me, PostMsg::root("SECRET-ASK?").with_ask(Some(ask)))
+            .await
+            .unwrap();
+        let group = port
+            .create(&principal.id, CreateOpts::runtime("stats"))
+            .await
+            .unwrap();
+        let cleo = ActorRef::User("cleo".into());
+        port.invite_as(&group, &me, &cleo).await.unwrap();
+        port.post(&group, &cleo, PostMsg::root("SECRET-CLEO"))
+            .await
+            .unwrap();
+        let id = |literal: &str| peko_session::SessionId::from(literal).to_string();
+        RunRecord::begin(Some(&sessions_dir), &id("worker-failed"), "r1").end(RunState::Failed);
+        RunRecord::begin(Some(&sessions_dir), &id("worker-fine"), "r2").end(RunState::Finished);
+        std::fs::write(principal.workspace_path.join("prices.md"), "SECRET-FILE").unwrap();
+
+        let section = look(Some(&port), &principal, &[], Utc::now())
+            .await
+            .section
+            .unwrap();
+        for expected in [
+            "1 new message from them, last just now, nothing from you since",
+            "1 new message from them, last just now, you wrote after it",
+            "\"stats\"",
+            "1 new post by 1 member",
+            "/report: its last turn failed just now",
+            "/tidy: finished just now",
+            "prices.md (changed just now outside any turn)",
+            "1 question you asked them, the oldest just now",
+        ] {
+            assert!(section.contains(expected), "{expected}: {section}");
+        }
+        assert!(!section.contains("SECRET"), "{section}");
+
+        let mut job = scheduler.get_job(KEEPALIVE_JOB_ID).unwrap().unwrap();
+        job.next_run = Utc::now() - Duration::seconds(1);
+        replace_job(&scheduler, &job);
+        assert!(run_due_jobs(&engine).await >= 1);
+        let trunk = sessions_dir.join(format!("{}.jsonl", id(peko_session::TRUNK_SESSION_LITERAL)));
+        let transcript = std::fs::read_to_string(trunk).unwrap();
+        assert!(transcript.contains("<activity>"), "{transcript}");
+        assert!(
+            transcript.contains("/report: its last turn failed"),
+            "{transcript}"
+        );
+
+        // Told once.
+        let again = look(Some(&port), &principal, &[], Utc::now()).await.section;
+        let again = again.unwrap_or_default();
+        for told in ["Conversations", "Groups", "/report", "prices.md"] {
+            assert!(!again.contains(told), "{told}: {again}");
+        }
     }
 
     /// End to end: another principal's DM post reaches the subscriber's
