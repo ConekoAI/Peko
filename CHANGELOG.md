@@ -76,6 +76,10 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **On a ChatGPT plan, visitors' requests are reviewed again.** OpenAI refuses
+  plan requests that do not stream, so every review against your policy failed
+  and what needed one was refused, even a visitor's reminder. The same request
+  is behind `ModelCall`, MCP sampling and the summaries of long conversations.
 - **A workflow gets the result of a tool it waits for.** When the tool took
   over 10 minutes, or someone wrote in the conversation meanwhile, the script
   got a note that the work goes on in the background in place of the result.

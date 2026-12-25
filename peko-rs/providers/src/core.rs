@@ -385,15 +385,37 @@ impl Provider {
             return mock.chat_with_tools(model, &messages, None, &options);
         }
 
-        let (path, body) = self
-            .adapter
-            .build_request(model, &messages, None, &options, false)?;
-        let per_request_headers = self.adapter.extra_request_headers(model, &options);
-        let response: serde_json::Value = self
-            .client
-            .post_json(&path, &body, &per_request_headers)
-            .await?;
-        self.adapter.parse_response(model, response)
+        self.whole_reply(model, &messages, None, &options).await
+    }
+
+    /// One request, the reply in one piece.
+    ///
+    /// A ChatGPT plan (ADR-115) refuses a request that does not stream
+    /// ("Stream must be set to true"), so there the reply is streamed
+    /// and put together here.
+    async fn whole_reply(
+        &self,
+        model_id: &str,
+        messages: &[LlmMessage],
+        tools: Option<&[ToolDefinition]>,
+        options: &ChatOptions,
+    ) -> anyhow::Result<ChatResponse> {
+        let must_stream = self.client.uses_token_source()
+            && matches!(self.adapter, AnyAdapter::OpenAiResponses(_));
+        let (path, body) =
+            self.adapter
+                .build_request(model_id, messages, tools, options, must_stream)?;
+        let headers = self.adapter.extra_request_headers(model_id, options);
+        let response: serde_json::Value = if must_stream {
+            let stream = self.client.post_stream(&path, &body, &headers).await?;
+            crate::adapters::openai_responses::collect_response(
+                crate::transport::sse::SseParser::parse_stream(stream),
+            )
+            .await?
+        } else {
+            self.client.post_json(&path, &body, &headers).await?
+        };
+        self.adapter.parse_response(model_id, response)
     }
 
     /// Chat with native tool calling support (blocking)
@@ -412,15 +434,8 @@ impl Provider {
             return mock.chat_with_tools(model_id, messages, Some(tools), options);
         }
 
-        let (path, body) =
-            self.adapter
-                .build_request(model_id, messages, Some(tools), options, false)?;
-        let per_request_headers = self.adapter.extra_request_headers(model_id, options);
-        let response: serde_json::Value = self
-            .client
-            .post_json(&path, &body, &per_request_headers)
-            .await?;
-        self.adapter.parse_response(model_id, response)
+        self.whole_reply(model_id, messages, Some(tools), options)
+            .await
     }
 
     /// Stream chat with native tool calling support
@@ -609,6 +624,141 @@ mod tests {
         assert!(events
             .iter()
             .any(|e| matches!(e, StreamEvent::Usage { total: 5, .. })));
+    }
+
+    struct PlanToken;
+
+    impl peko_provider_api::TokenSource for PlanToken {
+        fn token(&self) -> peko_provider_api::TokenFuture<'_> {
+            Box::pin(async { Ok(secrecy::SecretString::from("plan-token")) })
+        }
+    }
+
+    /// A Responses endpoint on this computer that answers one request with
+    /// `reply`, and the request body it got.
+    fn responses_server(
+        content_type: &'static str,
+        reply: String,
+    ) -> (String, std::thread::JoinHandle<serde_json::Value>) {
+        use std::io::{BufRead, Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = std::io::BufReader::new(stream);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse::<usize>().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            write!(
+                reader.into_inner(),
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                reply.len()
+            )
+            .unwrap();
+            serde_json::from_slice(&body).unwrap()
+        });
+        (url, server)
+    }
+
+    fn responses_provider(url: &str) -> Provider {
+        let adapter =
+            crate::adapters::openai_responses::OpenAiResponsesAdapter::new().with_base_url(url);
+        let mut options = runtime_options();
+        options.max_retries = 0;
+        Provider::new(AnyAdapter::OpenAiResponses(adapter), "key", options).unwrap()
+    }
+
+    fn sse(events: &[serde_json::Value]) -> String {
+        events.iter().map(|e| format!("data: {e}\n\n")).collect()
+    }
+
+    /// A ChatGPT plan refuses requests that do not stream. Its closing
+    /// event may leave `output` empty.
+    #[tokio::test]
+    async fn a_plan_gets_a_whole_reply_from_a_stream() {
+        let usage = serde_json::json!({"input_tokens":10,"output_tokens":5,"total_tokens":15});
+        let reply = sse(&[
+            serde_json::json!({"type":"response.created","response":{}}),
+            serde_json::json!({"type":"response.output_text.delta","output_index":0,"delta":"al"}),
+            serde_json::json!({"type":"response.output_item.done","output_index":0,"item":{
+                "type":"message","content":[{"type":"output_text","text":"allow"}]}}),
+            serde_json::json!({"type":"response.incomplete","response":{"output":[],"usage":usage,
+                "incomplete_details":{"reason":"max_output_tokens"}}}),
+        ]);
+        let (url, server) = responses_server("text/event-stream", reply);
+        let provider = responses_provider(&url).with_token_source(std::sync::Arc::new(PlanToken));
+        let got = provider
+            .chat_response_with_options(Some("review"), "this", "m", &ChatOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(server.join().unwrap()["stream"], true);
+        assert!(matches!(&got.content[..], [ContentBlock::Text { text }] if text == "allow"));
+        assert_eq!(got.stop_reason, crate::StopReason::Length);
+        assert_eq!((got.usage.input, got.usage.output), (10, 5));
+
+        let reply = sse(&[
+            serde_json::json!({"type":"response.output_item.done","output_index":0,"item":{
+                "type":"function_call","call_id":"c1","name":"Read","arguments":"{\"a\":1}"}}),
+            serde_json::json!({"type":"response.completed","response":{"output":[],"usage":usage}}),
+        ]);
+        let (url, server) = responses_server("text/event-stream", reply);
+        let provider = responses_provider(&url).with_token_source(std::sync::Arc::new(PlanToken));
+        let got = provider
+            .chat_with_tools("m", &[LlmMessage::user("go")], &[], &ChatOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(server.join().unwrap()["stream"], true);
+        assert_eq!(got.tool_calls.len(), 1);
+        assert_eq!(got.stop_reason, crate::StopReason::ToolUse);
+    }
+
+    /// A reply that failed or was cut short is an error, not a short reply.
+    #[tokio::test]
+    async fn a_plan_reply_that_does_not_finish_is_an_error() {
+        let item = serde_json::json!({"type":"response.output_item.done","item":{
+            "type":"message","content":[{"type":"output_text","text":"allow"}]}});
+        let failed = serde_json::json!({"type":"response.failed","response":{"error":{
+            "code":"server_error","message":"oops"}}});
+        for (events, says) in [
+            (vec![item.clone(), failed], "oops"),
+            (vec![item], "ended before"),
+        ] {
+            let (url, server) = responses_server("text/event-stream", sse(&events));
+            let provider =
+                responses_provider(&url).with_token_source(std::sync::Arc::new(PlanToken));
+            let err = provider
+                .chat_response_with_options(None, "this", "m", &ChatOptions::default())
+                .await
+                .unwrap_err();
+            server.join().unwrap();
+            assert!(format!("{err:#}").contains(says), "{err:#}");
+        }
+    }
+
+    /// With an API key the request stays as it was.
+    #[tokio::test]
+    async fn an_api_key_gets_a_whole_reply_without_a_stream() {
+        let reply = serde_json::json!({"output":[{"type":"message","content":[
+            {"type":"output_text","text":"ok"}]}],
+            "usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}});
+        let (url, server) = responses_server("application/json", reply.to_string());
+        let got = responses_provider(&url)
+            .chat_response_with_options(None, "this", "m", &ChatOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(server.join().unwrap()["stream"], false);
+        assert!(matches!(&got.content[..], [ContentBlock::Text { text }] if text == "ok"));
     }
 
     #[tokio::test]
