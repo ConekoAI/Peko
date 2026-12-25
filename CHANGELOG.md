@@ -12,6 +12,12 @@ All notable changes to Peko.
   already have get this too. A round waits for things to settle, comes at most
   every 30 minutes, never when nothing changed, and cannot run commands. Say
   "no more rounds" to switch it off.
+- **You decide when your peko writes to you.** A new peko asks in its first
+  message: a short brief at a time you name, or only when something needs you.
+  Tell any peko "send me a brief every morning at 8" or "only write when you
+  need me". Until you say, it writes at once when something waits on your
+  decision or a promise will be late, reminds you once about what you have not
+  answered, and is quiet otherwise. A role you edited yourself keeps your text.
 - **Your peko comes back to what it promised.** "I'll check tomorrow", said to
   a visitor or a group, now brings one turn in that conversation when the time
   comes, after a restart too. It counts as the visitor's, so their limits and

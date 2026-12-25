@@ -502,7 +502,7 @@ pub const WELCOME_JOB_ID: &str = "welcome";
 pub fn welcome_brief() -> String {
     use crate::principal::seed::SETUP_REPORT_PATH;
     format!(
-        "[welcome] You have finished setting yourself up, and your owner has not heard from you yet. This is your direct conversation with them, and your reply is posted there as your first message to them. If a setup step failed, `{SETUP_REPORT_PATH}` (if it exists) says which. Unless your definition or your role says otherwise: a short welcome of two to four sentences, as yourself and in plain words, saying who you are and what you are here for, with one simple next step they can take with you (or the one thing they need to do about a failed step), and nothing about your files, jobs, roles or this message. If a message from them follows this one, answer it instead of only saying hello."
+        "[welcome] You have finished setting yourself up, and your owner has not heard from you yet. This is your direct conversation with them, and your reply is posted there as your first message to them. If a setup step failed, `{SETUP_REPORT_PATH}` (if it exists) says which. Unless your definition or your role says otherwise: a short welcome of two to four sentences, as yourself and in plain words, saying who you are and what you are here for, with one simple next step they can take with you (or the one thing they need to do about a failed step), then one question: when they want to hear from you, a short brief at a time they name or only when something needs them; and nothing about your files, jobs, roles or this message. If a message from them follows this one, answer it instead of only saying hello."
     )
 }
 
@@ -1019,10 +1019,10 @@ pub fn seed_default_roles(workspace: &std::path::Path) -> Result<Vec<&'static st
 /// old hash, every peko seeded with it keeps that role for good
 /// (2026-11-09: four `conversation` seeds were missed this way).
 #[cfg(test)]
-const CURRENT_ROOT_SEED: &str = "c988954afb2709ba8c0962d4beba1ec86f9deb62d35a81290d2d0c0b8f184ade";
+const CURRENT_ROOT_SEED: &str = "fbc29e3300b13e7b08b84046f24cf2c08399a87b22e1af6e3d123377f2e33d11";
 #[cfg(test)]
 const CURRENT_CONVERSATION_SEED: &str =
-    "90ad12fe8e8a9290e392f68b3c264b147132a52596cab125a153bd5b12d6c4b9";
+    "69140ccb8f57d7bf467f27b4c4863010891b5c2b140e9f5589647d40012d3798";
 #[cfg(test)]
 const CURRENT_GROUP_SEED: &str = "5a38093cb0bf6efe5fd4096e63832372f322a6de49f91261cd1e2b4f48be7146";
 /// Earlier `group` seeds (see [`PREVIOUS_ROOT_SEEDS`]).
@@ -1053,6 +1053,7 @@ const PREVIOUS_CHAIR_SEEDS: &[&str] = &[
 const CURRENT_WORKER_SEED: &str =
     "209522cf710db1c4e26ab88992fe7e7459c0cfa63e49cac7c6721d9565dd6225";
 const PREVIOUS_ROOT_SEEDS: &[&str] = &[
+    "c988954afb2709ba8c0962d4beba1ec86f9deb62d35a81290d2d0c0b8f184ade",
     "bf61b28be004aaa9cacccbd3a38658cfe4558b8bb83bab60d1dc0265c9111639",
     "03d7e1bc59aff3318d60172fa77f33c4323389f614f1d9b6ffebe5f30f8dc79c",
     "089b6460434f123f50d1da68335e248758018bcf98414233bc5f17c4d1ec9d61",
@@ -1082,6 +1083,7 @@ const PREVIOUS_ROOT_SEEDS: &[&str] = &[
     "f9521c330b366a6346d1bb7f7dbcd5a1dc0fdd4fd532800d796553ab9cd89f1e",
 ];
 const PREVIOUS_CONVERSATION_SEEDS: &[&str] = &[
+    "90ad12fe8e8a9290e392f68b3c264b147132a52596cab125a153bd5b12d6c4b9",
     "c1e6f0a315cf04603f2eaaa377488451d76294dd177464cf2b8e1234e3b44460",
     "486d092e9668886ea9fd652971d48d42a5c8241a611f893c95dcb5dfde6dfc22",
     "87def5951f9cc4dcc69f1f958a3fac7ce6c0ece28a4a91ba77a0dea812c4230e",
@@ -1989,6 +1991,18 @@ mod tests {
         assert!(has_recurring_trunk_send(std::slice::from_ref(&job)));
         job.origin_session = None;
         assert!(has_recurring_trunk_send(&[job]));
+    }
+
+    /// The welcome asks when the owner wants to hear from the peko, their
+    /// conversation can set that up, and the main session goes by it.
+    #[test]
+    fn the_owner_says_when_they_hear_from_the_peko() {
+        assert!(welcome_brief().contains("when they want to hear from you"));
+        let conversation = crate::principal::child_turns::conversation_role_seed_content();
+        assert!(conversation.contains("one `Cron` message job made here"));
+        let root = crate::principal::routers::root::root_role_seed_content();
+        let wish = root.find("What they told you about it").unwrap();
+        assert!(wish < root.find("Write to them at once").unwrap());
     }
 
     #[test]
