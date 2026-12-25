@@ -194,9 +194,26 @@ pub fn state(results: &[StepResult], scheduled: bool) -> SetupState {
     }
 }
 
+/// Whether a setup turn is scheduled or running. One that waits for a
+/// usable model is neither between its hourly tries.
+#[must_use]
+pub fn is_under_way(scheduler: &peko_cron::CronScheduler) -> bool {
+    scheduler
+        .get_job(crate::principal::genesis::SETUP_JOB_ID)
+        .is_ok_and(|job| job.is_some_and(|job| !waits_between_tries(scheduler, &job)))
+}
+
+fn waits_between_tries(scheduler: &peko_cron::CronScheduler, job: &peko_cron::CronJob) -> bool {
+    job.waits_for_model()
+        && scheduler
+            .list_running_runs()
+            .is_ok_and(|runs| runs.iter().all(|run| run.job_id != job.id))
+}
+
 /// Schedule a setup turn for a peko whose definition lists setup steps
 /// (ADR-106). False when it lists none, or a setup turn is already
-/// scheduled. The turn is told how each step went last time.
+/// scheduled; one that waits for a usable model gives way to the new one.
+/// The turn is told how each step went last time.
 ///
 /// # Errors
 /// When the schedule cannot be read or written.
@@ -208,8 +225,15 @@ pub fn start(
 ) -> anyhow::Result<bool> {
     use crate::principal::genesis::{setup_job, SETUP_JOB_ID};
     let steps = crate::principal::seed::tidy_setup(&config.intent.setup);
-    if steps.is_empty() || scheduler.get_job(SETUP_JOB_ID)?.is_some() {
+    if steps.is_empty() {
         return Ok(false);
+    }
+    match scheduler.get_job(SETUP_JOB_ID)? {
+        Some(job) if waits_between_tries(scheduler, &job) => {
+            scheduler.delete_job(SETUP_JOB_ID)?;
+        }
+        Some(_) => return Ok(false),
+        None => {}
     }
     // Read against the list the last turn saw, then record this one.
     let previous = results(workspace, local, &steps);
@@ -404,6 +428,45 @@ mod tests {
             message.contains("(last time: failed: needs a password)"),
             "{message}"
         );
+    }
+
+    /// A setup turn that waits for a usable model is not running, and the
+    /// owner who asks for setup again gets one now.
+    #[test]
+    fn a_setup_turn_that_waits_for_a_model_is_started_afresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let scheduler = peko_cron::CronScheduler::new(dir.path().join("cron.json")).unwrap();
+        let mut config: crate::principal::config::PrincipalConfig =
+            toml::from_str("name = \"ada\"\n").unwrap();
+        config.intent.setup = vec!["Check git".into()];
+        assert!(!is_under_way(&scheduler));
+        assert!(start(&scheduler, &config, dir.path(), dir.path()).unwrap());
+        assert!(is_under_way(&scheduler));
+        let hourly = chrono::Utc::now() + chrono::Duration::hours(1);
+        scheduler
+            .record_model_unusable(crate::principal::genesis::SETUP_JOB_ID, hourly, hourly)
+            .unwrap();
+        assert!(!is_under_way(&scheduler));
+        // Not while one of its tries is running.
+        let run = peko_cron::CronRun {
+            id: "r".into(),
+            job_id: crate::principal::genesis::SETUP_JOB_ID.into(),
+            started_at: chrono::Utc::now(),
+            finished_at: None,
+            status: "running".into(),
+            output: None,
+            error: None,
+        };
+        scheduler.record_run(&run).unwrap();
+        assert!(is_under_way(&scheduler));
+        assert!(!start(&scheduler, &config, dir.path(), dir.path()).unwrap());
+        scheduler
+            .finalize_run("r", peko_cron::MODEL_UNUSABLE_STATUS, None, None)
+            .unwrap();
+        assert!(start(&scheduler, &config, dir.path(), dir.path()).unwrap());
+        let jobs = scheduler.list_jobs(true).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert!(jobs[0].next_run < hourly && jobs[0].last_status.is_none());
     }
 
     /// Found in a live run (2026-11-12): the owner edited a step, and its

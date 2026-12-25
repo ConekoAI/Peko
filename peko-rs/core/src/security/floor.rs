@@ -135,6 +135,8 @@ pub fn owner_task_refusal(
 
 /// Why `stamp` may not make this particular call, if it may not: the
 /// per-action part of the floor, beside the per-tool [`tool_refusal`].
+/// The nightly memory pass only reads with `Cron` and `Async`, and compacts
+/// no session.
 /// `ask_owner` is the visitor's `ACCESS.toml` switch: with it on, an
 /// owner action is not refused here but goes to the owner, except
 /// `remove`, which a visitor's run never asks for (ADR-133 D11).
@@ -145,6 +147,9 @@ pub fn action_refusal(
     params: &serde_json::Value,
     ask_owner: bool,
 ) -> Option<String> {
+    if super::memory_gate::is_memory_run(stamp) {
+        return memory_run_action_refusal(tool_name, params);
+    }
     if !stamp.is_untrusted() {
         return None;
     }
@@ -401,18 +406,154 @@ pub fn tool_refusal(
         .or_else(|| unlisted_tool(stamp, tool_name, &resources, reach))
 }
 
+/// What the nightly memory pass, and an agent it starts, may call
+/// ([`super::memory_gate::is_memory_run`]): the tools its brief and
+/// `kb/REFLECTION.md` name, and the ones needed to use those. It lists what
+/// the pass has, so a tool added later, or an MCP server the owner
+/// connects, stays out until it is judged. Nothing here may run a command:
+/// text a stranger wrote must not reach one. `Skill` opens without its
+/// command lines (the dispatcher's `skill_commands`), `Cron` and `Async`
+/// only read and `Agent` compacts no session
+/// ([`memory_run_action_refusal`]), and `Write` and `Edit` leave nothing
+/// that runs later ([`memory_run_write_refusal`]).
+const MEMORY_RUN_TOOLS: &[&str] = &[
+    "Read",
+    "Write",
+    "Edit",
+    "Glob",
+    "Grep",
+    "Session",
+    "ToolLog",
+    "ChannelRead",
+    "ChannelSend",
+    // The addresses `ChannelSend` takes.
+    "Contacts",
+    "Agent",
+    // The roles `Agent` takes, and what an agent answers.
+    "RoleCatalog",
+    "Async",
+    "Plan",
+    "Task",
+    "Skill",
+    "Cron",
+];
+
+/// Why the nightly pass may not make this call of a tool it has, if it may
+/// not: a job or a background call it started would run without its limits,
+/// and a session it compacted would keep its prompt as someone else's words.
+fn memory_run_action_refusal(tool_name: &str, params: &serde_json::Value) -> Option<String> {
+    let action = params["action"].as_str().unwrap_or_default();
+    match tool_name {
+        "Cron" if !matches!(action, "list" | "history") => Some(
+            "The nightly memory pass only reads the schedule (`Cron` actions `list` and \
+             `history`): a job it made or started would run without the pass's limits. If a job \
+             should change, tell your owner with `ChannelSend`."
+                .into(),
+        ),
+        "Async" if !matches!(action, "output" | "status" | "list" | "stop") => Some(
+            "The nightly memory pass starts no tool in the background. Call the tool itself, or \
+             hand the reading to an agent with `Agent`."
+                .into(),
+        ),
+        // It goes on from someone's conversation with a prompt, which the
+        // session keeps as that person's own message.
+        "Agent" if action == "compact" => Some(
+            "The nightly memory pass compacts no session: what it wrote there would read as the \
+             words of whoever the session is with. Sessions compact on their own; to look into \
+             one, read it with `Session`, or start an agent of your own with `Agent` action `new`."
+                .into(),
+        ),
+        _ => None,
+    }
+}
+
+/// The files the nightly pass may write: text nothing on a computer runs.
+/// `.txt` is not among them: `CMakeLists.txt` and `requirements.txt` are
+/// acted on by what builds a project.
+const NOTE_EXTENSIONS: &[&str] = &["md", "markdown", "csv", "tsv"];
+
+/// Why the nightly pass may not write `target`, if it may not: the engine
+/// or the computer would run the file, or do what it says, later. That is
+/// anything in the folders whose files name something to run, and anywhere
+/// any file that is not a note: a script another job calls, `peko.toml`, a
+/// schedule, a shell's startup file. Nor does it write the rules visitors
+/// are held to, since it reads what they wrote: `POLICY.md`, `ACCESS.toml`,
+/// and what a conversation's brief approves.
+#[must_use]
+pub(crate) fn memory_run_write_refusal(workspace: Option<&Path>, target: &Path) -> Option<String> {
+    let target = resolve(target);
+    let runs = workspace.is_some_and(|workspace| {
+        let root = resolve(workspace);
+        let top = target
+            .strip_prefix(&root)
+            .ok()
+            .and_then(|relative| relative.components().next())
+            .map(|top| top.as_os_str().to_string_lossy().into_owned());
+        crate::principal::seed::RUNS_COMMANDS_DIRS
+            .iter()
+            .any(|dir| {
+                top.as_deref().is_some_and(|top| same_name(top, dir))
+                // The folder may itself be a link to somewhere else.
+                || target.starts_with(resolve(&root.join(dir)))
+            })
+    });
+    let note = target
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| NOTE_EXTENSIONS.iter().any(|n| ext.eq_ignore_ascii_case(n)));
+    let rules = workspace.map(resolve).is_some_and(|root| {
+        let kept = [super::policy::POLICY_FILE, super::access::ACCESS_FILE];
+        kept.iter().map(|file| root.join(file)).any(|file| {
+            // The file may itself be a link to somewhere else.
+            same_path(&target, &file) || target == resolve(&file)
+        }) || super::access::is_brief(&root, &target)
+    });
+    if note && !runs && !rules {
+        return None;
+    }
+    let path = target.display();
+    Some(if rules {
+        format!(
+            "The nightly memory pass does not write {path}: it reads what other people wrote, \
+             and that file decides how they are treated. What to remember for a conversation \
+             goes in its `NOTES.md`; if a rule should change, tell your owner with `ChannelSend`."
+        )
+    } else if runs {
+        format!(
+            "The nightly memory pass does not write {path}: files in `workflows/`, `hooks/` and \
+             `mcp/` run later, without the pass's limits. If one should change, note what and \
+             why in `kb/dreams/` and tell your owner with `ChannelSend`."
+        )
+    } else {
+        format!(
+            "The nightly memory pass writes only notes (`.md`, `.csv`, `.tsv`), not \
+             {path}: another kind of file may run or change settings later. Write it as a `.md` \
+             note, or tell your owner with `ChannelSend` what should change."
+        )
+    })
+}
+
+/// Whether `path` is the file a skill is loaded from.
+#[must_use]
+pub(crate) fn is_skill_file(path: &Path) -> bool {
+    resolve(path)
+        .file_name()
+        .is_some_and(|name| same_name(&name.to_string_lossy(), "SKILL.md"))
+}
+
 /// Why no rule and no approval gives `stamp` the tool, if none does.
 #[must_use]
 pub fn floor_tool_refusal(stamp: &ActingFor, tool_name: &str) -> Option<String> {
     if stamp.compartment.is_community() {
         return Some("Public community turns can only write a text reply.".into());
     }
-    if tool_name == "Bash" && super::memory_gate::is_memory_run(stamp) {
-        return Some(
-            "`Bash` is not available in the memory-maintenance run: it reads \
-             other people's conversations, so it writes memory only through the file tools."
-                .into(),
-        );
+    if super::memory_gate::is_memory_run(stamp) && !MEMORY_RUN_TOOLS.contains(&tool_name) {
+        return Some(format!(
+            "`{tool_name}` is not available in the nightly memory pass: the pass reads other \
+             people's conversations, so it has only tools that run nothing. Keep what you \
+             learned with `Write` and `Edit`; when something needs doing, tell your owner with \
+             `ChannelSend`."
+        ));
     }
     if stamp.is_owner() {
         return None;
@@ -547,6 +688,11 @@ pub(super) fn same_name(a: &str, b: &str) -> bool {
         }
     };
     a == b || cfg!(any(target_os = "macos", windows)) && same()
+}
+
+/// [`same_name`] for whole paths.
+pub(super) fn same_path(a: &Path, b: &Path) -> bool {
+    same_name(&a.to_string_lossy(), &b.to_string_lossy())
 }
 
 /// `path` relative to `workspace` when it is one of the protected files or

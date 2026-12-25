@@ -285,6 +285,7 @@ mod tests {
             status,
             completed_at: chrono::Utc::now(),
             parent_session_key: session_key.to_string(),
+            from_memory_run: false,
         }
     }
 
@@ -537,6 +538,7 @@ mod tests {
             },
             completed_at: chrono::Utc::now(),
             parent_session_key: "session_a".to_string(),
+            from_memory_run: false,
         }];
 
         let msg = build_async_completion_message(&events, "session_a")

@@ -228,6 +228,7 @@ impl AsyncExecutionRouter {
                 .map(peko_subject::PrincipalId)
                 .unwrap_or_else(|| peko_subject::PrincipalId::system().clone()),
             compartment: tool_context.compartment.clone(),
+            from_memory_run: tool_context.from_memory_run,
             deliver_completion: false,
             // The router polls the registry for its result; the inbox
             // event is suppressed until the call detaches (see the
@@ -474,6 +475,9 @@ pub struct ToolExecutionContext {
     /// The calling run's compartment, stamped onto a detached call's task
     /// (see `AsyncToolConfig::compartment`).
     pub compartment: peko_tools_core::Compartment,
+    /// The calling run is the nightly memory pass (see
+    /// `AsyncToolConfig::from_memory_run`).
+    pub from_memory_run: bool,
     /// The calling principal's executor. When set, the call's routing task
     /// — and so any detached work — registers in that principal's task
     /// registry; otherwise the router's own transport is used.
@@ -496,6 +500,7 @@ impl ToolExecutionContext {
             workspace: ".".to_string(),
             principal_id: None,
             compartment: peko_tools_core::Compartment::Detached,
+            from_memory_run: false,
             executor: None,
             cancel_signal: None,
         }
@@ -519,6 +524,13 @@ impl ToolExecutionContext {
     #[must_use]
     pub fn with_compartment(mut self, compartment: peko_tools_core::Compartment) -> Self {
         self.compartment = compartment;
+        self
+    }
+
+    /// Say whether the calling run is the nightly memory pass
+    #[must_use]
+    pub fn with_memory_run(mut self, from_memory_run: bool) -> Self {
+        self.from_memory_run = from_memory_run;
         self
     }
 

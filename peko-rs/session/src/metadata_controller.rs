@@ -889,7 +889,7 @@ mod tests {
         let state = CompactionLimitsState {
             compaction_count: 3,
             last_compaction_at_ms: Some(1_700_000_000_000),
-            consecutive_auto: 2,
+            consecutive_useless: 2,
             consecutive_failures: 1,
         };
         controller

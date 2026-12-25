@@ -154,7 +154,7 @@ pub const SEED_RULE_FILES: &[&str] = &[
 
 /// Folders whose files name something the computer will run: an MCP
 /// server's command, a workflow script, a hook on tool calls.
-const RUNS_COMMANDS_DIRS: &[&str] = &["mcp", "workflows", "hooks"];
+pub(crate) const RUNS_COMMANDS_DIRS: &[&str] = &["mcp", "workflows", "hooks"];
 
 /// Most bytes of file content one seed may carry: room for a business's
 /// FAQ, price list and policies, still one text file you can read.

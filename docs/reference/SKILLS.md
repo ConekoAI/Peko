@@ -309,7 +309,8 @@ has never seen it before.
   `allowed-tools` as the skill author's self-imposed leash, and
   remember the default (absent/empty) is *allow all*. For a visitor they run
   only where the owner opened that skill by name (`Skill:<name>` in
-  `ACCESS.toml`) or approved the call. The visitor can read the output.
+  `ACCESS.toml`) or approved the call. The visitor can read the output. They
+  never run in the nightly memory pass, which reads what strangers wrote.
 
 ## Snapshot portability
 

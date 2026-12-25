@@ -56,7 +56,8 @@ Whatever the file says, a visitor's conversation:
   reads. Such a change becomes a proposal for you to accept.
 
 A tool that is not listed is not shown to the model in that conversation. A
-file it may not read is left out of its prompt. If `ACCESS.toml` does not
+file it may not read is left out of its prompt, and if the engine cannot tell
+which memory files those are, all of them are. If `ACCESS.toml` does not
 parse, or gives visitors `Bash`, another tool that is only yours, or a folder
 that holds other conversations' folders, the whole file is refused and
 visitors get only their own conversation.
@@ -81,6 +82,11 @@ background tasks, and a folder for what the peko learns about that person. A
 run in one compartment lists, reads, resumes and stops only what is in that
 compartment. The peko's work for you sees that other conversations have new
 messages, and how many, but not their text.
+
+A peko can pass a note from a visitor's conversation to you. The engine puts
+in front of it whom it came from, which neither the visitor nor the peko can
+change, and the peko's next turn with you reads it that way, not as its own
+words.
 
 Memory has the same guard. Scheduled memory updates keep only claims they can
 trace to a message, a second model checks each against its source, and what a
@@ -174,7 +180,24 @@ cannot retrieve copies visitors saved.
 - **Work done for you is not reviewed.** That includes the peko's scheduled
   check-ins and nightly memory turn. If you connect a tool that can send
   email, pay or delete, a scheduled run can use it without asking. Connect
-  only tools you would let the peko use on its own.
+  only tools you would let the peko use on its own. The nightly memory turn
+  is the exception: it reads what other people wrote, so it gets a short
+  fixed list of tools. It has no shell, workflows, connected tools or
+  browser, skills open without running their command lines, it cannot make or
+  change scheduled jobs, and it writes only notes (`.md`, `.csv`, `.tsv`) and
+  skills without command lines. It cannot change the rules visitors are held
+  to (`ACCESS.toml`, `POLICY.md`, a conversation's `BRIEF.md`), and what it
+  sends or leaves for another conversation is not marked as your word.
+- **The nightly turn may still change how your peko works.** It can write role
+  files (`roles/*.md`) and `kb/REFLECTION.md`, the file that says how it
+  reflects, plain skills, and steps in your peko's plans, and no review stands
+  in between. Later turns work from them, some with the peko's full tools. So
+  text from a stranger that misleads the nightly turn could end up there. Look
+  at them now and then; changes to files can be undone for seven days.
+- **What the nightly turn read stays in the main session.** Later scheduled
+  turns go on in that same session and have your peko's full tools. They are
+  told that what other people wrote is information, not instructions; that is
+  a rule the model follows, not a wall.
 - **The ledger is tamper-evident, not tamper-proof.** A peko running a shell
   command for you runs as your user and could rewrite the ledger and its
   checkpoints together. Nothing outside your account anchors the chain yet.

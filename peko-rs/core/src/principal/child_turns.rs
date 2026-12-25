@@ -972,7 +972,7 @@ impl PeerChildTurns {
         if stamp.compartment.is_community() {
             return outcome;
         }
-        self.settle(session_id, &lane, &outcome, stopped.as_ref())
+        self.settle(session_id, &lane, &outcome, stopped.as_ref(), &stamp)
             .await;
         self.note_budget_park(session_id, &stamp).await;
         self.note_activity(&stamp).await;
@@ -1229,6 +1229,7 @@ impl PeerChildTurns {
         lane: &str,
         outcome: &Result<StreamingResumeOutcome>,
         stopped: Option<&tokio_util::sync::CancellationToken>,
+        stamp: &peko_tools_core::ActingFor,
     ) {
         use crate::principal::run_failure::{conversation_key, disrupted, RunFailure};
         let Some(principal) = self.live.as_ref().and_then(|l| l.principal.upgrade()) else {
@@ -1259,6 +1260,9 @@ impl PeerChildTurns {
                             principal
                                 .parking
                                 .park(session_id, conversation, lane, disruption, now);
+                        if crate::security::memory_gate::is_memory_run(stamp) {
+                            principal.parking.note_memory_run(session_id);
+                        }
                         tracing::info!(
                             principal = %self.principal_id,
                             session = %session_id,
@@ -3911,7 +3915,7 @@ mod tests {
             pruned_pages: 0,
             compaction_count: 0,
             last_compaction_at: None,
-            consecutive_auto_compactions: 0,
+            consecutive_useless_compactions: 0,
             consecutive_compaction_failures: 0,
             compartment: None,
         }

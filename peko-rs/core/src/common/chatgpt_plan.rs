@@ -172,10 +172,12 @@ impl PlanTokenSource {
     }
 
     fn read(&self) -> Result<(SecretString, PlanSession), String> {
-        let credential = self
-            .vault
-            .get_credential(&self.id)
-            .ok_or_else(|| "the ChatGPT sign-in was removed; sign in again with `peko credential login chatgpt`".to_string())?;
+        let credential = self.vault.get_credential(&self.id).ok_or_else(|| {
+            format!(
+                "the ChatGPT sign-in was removed; {}",
+                chatgpt::SIGN_IN_AGAIN
+            )
+        })?;
         let session = plan_session(&credential)
             .ok_or_else(|| "the credential is no longer a ChatGPT sign-in".to_string())?;
         Ok((credential.material, session))

@@ -35,6 +35,15 @@ use crate::provider_view::ProviderView;
 use crate::secret_store::SecretStore;
 use peko_provider_api::credentials::{CredentialError, CredentialProvider};
 
+/// How the resolver's errors begin, for whoever has only their text left
+/// (a turn's error reaches the cron engine as text). No model is chosen,
+/// or the chosen one is gone from the catalog or turned off.
+pub const NO_MODEL_TEXT: &str = "no model configured for this call";
+/// The model an override names is not in the catalog, or is turned off.
+pub const UNKNOWN_MODEL_TEXT: &str = "not found or disabled in the catalog";
+/// The model needs a key and there is none to use.
+pub const NO_KEY_TEXT: &str = "no API key available for model";
+
 /// Inputs to `LlmResolver::resolve`.
 #[derive(Debug, Default, Clone)]
 pub struct ResolveRequest<'a> {
@@ -256,7 +265,7 @@ impl LlmResolver {
             }
         }
 
-        anyhow::bail!("no model configured for this call")
+        anyhow::bail!(NO_MODEL_TEXT)
     }
 
     /// Resolve a request then immediately build a `Provider` ready to serve.
@@ -297,7 +306,7 @@ impl LlmResolver {
         } else {
             let api_key = self
                 .resolve_api_key(config)
-                .with_context(|| format!("no API key available for model '{}'", config.id))?;
+                .with_context(|| format!("{NO_KEY_TEXT} '{}'", config.id))?;
             create_provider_for_model(config, api_key.expose_secret(), &self.retry_config)?
         };
 
@@ -404,6 +413,26 @@ impl LlmResolver {
         ))
     }
 
+    /// A fingerprint of what a call to `model` is made with: which model,
+    /// its catalog entry, and its key. Two different ones mean the owner
+    /// changed something in between. Kept in memory only.
+    pub async fn settings_print(&self, model: Option<&str>) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut print = std::collections::hash_map::DefaultHasher::new();
+        model.hash(&mut print);
+        let entry = match model {
+            Some(id) => self.catalog.get(id).await,
+            None => None,
+        };
+        if let Some(entry) = entry {
+            serde_json::to_string(&entry).ok().hash(&mut print);
+            if let Ok(key) = self.resolve_api_key(&entry) {
+                key.expose_secret().hash(&mut print);
+            }
+        }
+        print.finish()
+    }
+
     /// Reference to the underlying catalog.
     #[must_use]
     pub fn catalog(&self) -> &Arc<ModelCatalog> {
@@ -474,7 +503,7 @@ impl LlmResolver {
         self.catalog
             .get_enabled(id)
             .await
-            .with_context(|| format!("model '{id}' not found or disabled in the catalog"))
+            .with_context(|| format!("model '{id}' {UNKNOWN_MODEL_TEXT}"))
     }
 }
 
@@ -560,6 +589,29 @@ mod tests {
         let path = dir.path().join("models.toml");
         let cat = ModelCatalog::load_or_init(&path).await.unwrap();
         (dir, cat)
+    }
+
+    /// The same key saved for the same model is no change; a new key is.
+    #[tokio::test]
+    async fn a_new_key_changes_the_settings_print() {
+        let (_dir, catalog) = tempdir_catalog().await;
+        let mut config = openai_config();
+        config.credential_id = Some("cred".into());
+        catalog.upsert(config).await.unwrap();
+        let print = |key: &'static str| {
+            let catalog = Arc::clone(&catalog);
+            async move {
+                LlmResolver::new(catalog, Arc::new(InMemorySecretStore::new()))
+                    .with_credential_provider(Arc::new(StaticCredentialProvider::new(
+                        "cred".into(),
+                        SecretString::from(key),
+                    )))
+                    .settings_print(Some("openai-gpt-4o"))
+                    .await
+            }
+        };
+        assert_eq!(print("sk-old").await, print("sk-old").await);
+        assert_ne!(print("sk-old").await, print("sk-new").await);
     }
 
     fn openai_config() -> ModelConfig {

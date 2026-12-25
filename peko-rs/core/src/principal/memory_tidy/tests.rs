@@ -317,3 +317,41 @@ fn prompt_marks_entries_and_states_the_cap_and_floor() {
     assert!(p.contains("chan_dm#313: it's soy milk"));
     assert!(p.contains("Today is 2026-12-10."));
 }
+
+/// A memory file taken off the list, by losing its `description`, still
+/// holds its name: the call is not shown it, and files nothing over it.
+#[test]
+fn a_memory_off_the_list_is_not_shown_and_not_written_over() {
+    let ws = tempfile::tempdir().unwrap();
+    let dir = ws.path().join(memory_gate::MEMORY_FILES_DIR);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("listed.md"),
+        "---\ndescription: Hours\n---\nNine.\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("studio.md"), "---\nsource: chan_dm#1\n---\nOld.\n").unwrap();
+    std::fs::write(dir.join("blank.md"), "---\ndescription:\n---\nOld.\n").unwrap();
+
+    let memories = list_memories(ws.path());
+    let s = snap(&memory());
+    let shown = prompt(&s, &memories, "", &[], today());
+    assert!(shown.contains("- listed: Hours"), "{shown}");
+    assert!(
+        !shown.contains("- studio") && !shown.contains("- blank"),
+        "{shown}"
+    );
+
+    let names: HashSet<String> = memories.into_iter().map(|(name, _)| name).collect();
+    let ops = json!([{"op": "file", "entries": [reference(&s, "oat milk")],
+                      "name": "studio", "description": "Coffee"}]);
+    let plan = plan(
+        &s,
+        ops.as_array().unwrap(),
+        &HashSet::new(),
+        &names,
+        today(),
+    );
+    assert!(plan.memories.is_empty(), "{:?}", plan.memories);
+    assert!(plan.skipped[0].1.contains("exists"), "{:?}", plan.skipped);
+}

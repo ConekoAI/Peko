@@ -37,6 +37,9 @@ pub struct Agent {
     /// resolver (test path) and the loop falls back to
     /// `provider.model_id()`.
     resolved_model_id: Option<String>,
+    /// Why there is no `provider`, when resolving one failed: no model is
+    /// chosen, or it has no key. A run says it, for the owner to fix.
+    no_provider: Option<String>,
     /// Optional resolver (v3+). When present, `init_provider` builds
     /// a one-shot `Provider` per session via the catalog + secret
     /// store, applying the agent's `preferred_*` hints.
@@ -126,6 +129,7 @@ impl Clone for Agent {
             },
             provider: self.provider.clone(),
             resolved_model_id: self.resolved_model_id.clone(),
+            no_provider: self.no_provider.clone(),
             llm_resolver: self.llm_resolver.clone(),
             session_manager: Arc::clone(&self.session_manager),
             subagent_executor: Arc::clone(&self.subagent_executor),
@@ -261,16 +265,23 @@ impl Agent {
         // non-principal callers. `message_override` is the per-message
         // `peko send --model <id>` override; `None` preserves the
         // principal-config chain.
-        let (provider, resolved_model_id) = match Self::init_provider(
+        let (provider, resolved_model_id, no_provider) = match Self::init_provider(
             &config,
             llm_resolver.as_ref(),
             provider_hint,
             message_override,
         )
-        .await?
+        .await
         {
-            Some((p, id)) => (Some(p), Some(id)),
-            None => (None, None),
+            Ok(Some((p, id))) => (Some(p), Some(id), None),
+            Ok(None) => (None, None, None),
+            Err(e) => {
+                warn!(
+                    "Agent '{}': LlmResolver failed ({e}); agent will run without an LLM provider",
+                    config.name
+                );
+                (None, None, Some(e.to_string()))
+            }
         };
 
         // All agents share the daemon's tooling runtime, threaded
@@ -311,6 +322,7 @@ impl Agent {
             identity,
             provider,
             resolved_model_id,
+            no_provider,
             llm_resolver,
             session_manager,
             subagent_executor,
@@ -663,6 +675,7 @@ impl Agent {
             identity,
             provider,
             resolved_model_id,
+            no_provider: None,
             llm_resolver,
             session_manager,
             subagent_executor,
@@ -785,7 +798,7 @@ impl Agent {
         on_event: impl Fn(peko_engine::AgenticEvent) + Send + Sync + 'static,
     ) -> Result<peko_engine::AgenticResult> {
         let Some(provider) = self.provider_arc() else {
-            return Err(anyhow::anyhow!("No provider configured"));
+            return Err(self.no_provider_error());
         };
 
         if !self.state.try_acquire() {
@@ -890,7 +903,7 @@ impl Agent {
         quota_meter: Option<Arc<peko_quota::QuotaMeter>>,
     ) -> Result<peko_engine::AgenticResult> {
         let Some(provider) = self.provider_arc() else {
-            return Err(anyhow::anyhow!("No provider configured"));
+            return Err(self.no_provider_error());
         };
 
         if !self.state.try_acquire() {
@@ -977,7 +990,7 @@ impl Agent {
         F: Fn(peko_engine::AgenticEvent) + Send + Sync + 'static,
     {
         let Some(provider) = self.provider_arc() else {
-            return Err(anyhow::anyhow!("No provider configured"));
+            return Err(self.no_provider_error());
         };
 
         if !self.state.try_acquire() {
@@ -1317,6 +1330,7 @@ impl Agent {
             identity,
             provider,
             resolved_model_id,
+            no_provider: None,
             llm_resolver: None,
             session_manager,
             subagent_executor,
@@ -1367,9 +1381,17 @@ impl Agent {
     // references now read `Agent::identity.did` (from `KeyStorage`)
     // directly.
 
+    /// The error of a run with no provider to call.
+    fn no_provider_error(&self) -> anyhow::Error {
+        match &self.no_provider {
+            Some(why) => anyhow::anyhow!("No provider configured: {why}"),
+            None => anyhow::anyhow!("No provider configured"),
+        }
+    }
+
     /// Resolve the agent's provider and the catalog id that produced it.
     ///
-    /// Returns `None` when no resolver was supplied or resolution failed.
+    /// Returns `None` when no resolver was supplied.
     /// The returned tuple is `(provider, resolved_model_id)`:
     /// `resolved_model_id` is `ResolvedChoice::model_id` and reflects the
     /// precedence winner — including any per-call `message_override`.
@@ -1399,19 +1421,9 @@ impl Agent {
             session_model: None,
             agent_model: provider_hint.as_deref(),
         };
-        match r.build(req).await {
-            Ok((provider, choice)) => {
-                info!("Agent '{}' resolved provider: {}", config.name, choice);
-                Ok(Some((provider, choice.model_id)))
-            }
-            Err(e) => {
-                warn!(
-                    "Agent '{}': LlmResolver failed ({}); agent will run without an LLM provider",
-                    config.name, e
-                );
-                Ok(None)
-            }
-        }
+        let (provider, choice) = r.build(req).await?;
+        info!("Agent '{}' resolved provider: {}", config.name, choice);
+        Ok(Some((provider, choice.model_id)))
     }
 
     /// Execute with native tool calling using `AgenticLoop` (unified API).

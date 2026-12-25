@@ -635,6 +635,19 @@ async fn list_and_update_show_a_jobs_state() {
     assert_eq!(job["consecutive_failures"], 3);
     assert!(job["last_run_at"].is_string(), "{job}");
 
+    // Slowed down for want of a usable model, it says why it waits.
+    for _ in 0..3 {
+        let at = chrono::Utc::now();
+        scheduler.record_model_unusable(&idle, at, at).unwrap();
+    }
+    let job = listed(fx.ok(ALICE, json!({"action":"list"})).await, &idle);
+    let status = job["status"].as_str().unwrap();
+    assert!(status.starts_with("active, but tries only once an hour"));
+    assert!(status.contains("its model cannot be used"), "{status}");
+    scheduler.set_job_enabled(&idle, false).unwrap();
+    let job = listed(fx.ok(ALICE, json!({"action":"list"})).await, &idle);
+    assert_eq!(job["status"], "disabled", "paused by hand, not by failures");
+
     let updated = fx
         .ok(
             ALICE,

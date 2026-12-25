@@ -63,9 +63,9 @@
 //! persisted system" warning later if telemetry warrants it.
 
 use super::context::{render_quota_tripped_section, IterationBudgetState, TurnPromptContext};
-use super::memory::HotKb;
+use super::memory::{HotKb, KB_SCOPE_UNRESTRICTED};
 use super::placeholder::{replace_placeholders, Placeholder};
-use crate::tooling::{PromptSectionRequest, ToolingSeam};
+use crate::tooling::{PromptSectionRequest, PromptSections, ToolingSeam};
 use chrono::{Local, Utc};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -117,9 +117,9 @@ impl PromptRenderer {
         let agents = rendered.get("roles").unwrap_or("").to_string();
         let session_ctx = rendered.get("session_context").unwrap_or("").to_string();
 
-        let kb_scope = rendered.get(KB_SCOPE_SECTION).unwrap_or("");
+        let hot = load_hot_kb(ctx, &rendered);
 
-        let values = build_placeholder_values(ctx, &skills, &agents, &session_ctx, kb_scope);
+        let values = build_placeholder_values(ctx, &skills, &agents, &session_ctx, &hot);
         replace_placeholders(&ctx.body, &values, true)
     }
 
@@ -235,8 +235,7 @@ impl PromptRenderer {
 
         // ADR-055 D2: the hot kb set loads once per render under its
         // shared byte budget.
-        let hot = HotKb::load(&ctx.workspace, &ctx.role_name)
-            .restricted_to(rendered.get(KB_SCOPE_SECTION).unwrap_or(""));
+        let hot = load_hot_kb(ctx, &rendered);
 
         let mut sections: Vec<String> = Vec::new();
 
@@ -436,7 +435,8 @@ pub const CONVERSATION_FILES_SECTION: &str = "conversation_files";
 
 /// The section that says which hot kb files the run may see (ADR-113
 /// D6). It is never shown to the model: the renderer reads it to narrow
-/// the hot set ([`HotKb::restricted_to`]).
+/// the hot set ([`HotKb::restricted_to`]). Its provider answers for every
+/// run, the owner's included, so an empty one is a filter that failed.
 pub const KB_SCOPE_SECTION: &str = "kb_scope";
 
 impl SectionSlot {
@@ -806,13 +806,47 @@ fn render_current_time() -> String {
     )
 }
 
+/// The hot kb files this run may see, by the [`KB_SCOPE_SECTION`] of
+/// `rendered`.
+///
+/// The filter answers for every run, so no answer means it is missing or
+/// ran out of time. A run that is not the owner's then sees none of those
+/// files: they are the owner's memory. The owner's run still sees them,
+/// since a peko that forgets everything on one slow read serves its owner
+/// worse than one that shows them a file they keep back.
+fn load_hot_kb(ctx: &TurnPromptContext, rendered: &PromptSections) -> HotKb {
+    let scope = rendered.get(KB_SCOPE_SECTION).unwrap_or("").trim();
+    let owner = ctx
+        .acting_for
+        .as_ref()
+        .is_some_and(peko_tools_core::ActingFor::is_owner);
+    if scope.is_empty() {
+        tracing::warn!(
+            principal_id = %ctx.principal_id,
+            session_id = %ctx.session_id,
+            owner,
+            "the memory filter did not answer; {}",
+            if owner {
+                "the owner's run sees all of its memory"
+            } else {
+                "this run sees none of the owner's memory"
+            }
+        );
+    }
+    HotKb::load(&ctx.workspace, &ctx.role_name).restricted_to(if scope.is_empty() && owner {
+        KB_SCOPE_UNRESTRICTED
+    } else {
+        scope
+    })
+}
+
 /// Build the placeholder → value map for one iteration.
 fn build_placeholder_values(
     ctx: &TurnPromptContext,
     skills: &str,
     agents: &str,
     session_ctx: &str,
-    kb_scope: &str,
+    hot: &HotKb,
 ) -> HashMap<Placeholder, String> {
     let mut values = HashMap::new();
 
@@ -835,10 +869,7 @@ fn build_placeholder_values(
     values.insert(Placeholder::Runtime, format_runtime_section(ctx));
     values.insert(Placeholder::Sandbox, format_sandbox_section(ctx));
     values.insert(Placeholder::ModelAliases, format_model_aliases_section(ctx));
-    values.insert(
-        Placeholder::Memory,
-        format_memory_section(&HotKb::load(&ctx.workspace, &ctx.role_name).restricted_to(kb_scope)),
-    );
+    values.insert(Placeholder::Memory, format_memory_section(hot));
     values.insert(
         Placeholder::SessionContext,
         format_session_context_section(ctx, session_ctx),
@@ -1408,6 +1439,8 @@ mod tests {
         Arc::new(core)
     }
 
+    /// An owner's run: these tests register no kb filter, and only an
+    /// owner's run sees memory without one.
     fn empty_ctx() -> TurnPromptContext {
         TurnPromptContext {
             principal_id: "test-principal".to_string(),
@@ -1422,7 +1455,7 @@ mod tests {
             sandbox_enabled: false,
             model_aliases: vec![],
             conversation_channel: None,
-            acting_for: None,
+            acting_for: Some(peko_tools_core::ActingFor::runtime()),
             iteration_budget: None,
             quota_tripped: false,
             soft_cancel_pending: false,
@@ -2201,7 +2234,7 @@ mod tests {
         let system = renderer.render_for_iteration(&ctx).await;
         assert!(!system.contains("Acme"), "got: {system}");
 
-        // Without a scope the same run sees all of it.
+        // Without a scope the same run, the owner's, sees all of it.
         let renderer = PromptRenderer::new(empty_funnel());
         let mut state = RuntimeContextState::default();
         let tail = renderer
@@ -2210,6 +2243,159 @@ mod tests {
             .expect("memory is due on first render");
         assert!(tail.contains("Acme"), "got: {tail}");
         assert!(tail.contains("private notes"), "got: {tail}");
+    }
+
+    /// A workspace with one of each hot kb file a scope decides on.
+    fn full_kb() -> tempfile::TempDir {
+        let ws = tempfile::tempdir().unwrap();
+        let kb = ws.path().join("kb");
+        std::fs::create_dir_all(kb.join("memory")).unwrap();
+        std::fs::write(kb.join("MEMORY.md"), "the owner's bank is Acme").unwrap();
+        std::fs::write(kb.join("index.md"), "people/ holds private notes").unwrap();
+        std::fs::write(kb.join("CONVENTIONS.md"), "answer briefly").unwrap();
+        std::fs::write(
+            kb.join("memory/rent.md"),
+            "---\ndescription: when the rent is due\n---\nthe 3rd\n",
+        )
+        .unwrap();
+        ws
+    }
+
+    const FULL_KB: [&str; 4] = [
+        "bank is Acme",
+        "private notes",
+        "answer briefly",
+        "when the rent is due",
+    ];
+
+    fn visitor_in(channel: &str) -> peko_tools_core::ActingFor {
+        peko_tools_core::ActingFor {
+            actor: "user:hub:alice".into(),
+            trust: peko_tools_core::Trust::Untrusted,
+            compartment: peko_tools_core::Compartment::Conversation {
+                channel: channel.into(),
+            },
+            ..peko_tools_core::ActingFor::unattributed()
+        }
+    }
+
+    /// Without the filter's answer, a run that is not the owner's gets no
+    /// hot kb file; the owner's run gets what an unrestricted one does.
+    #[tokio::test]
+    async fn a_missing_kb_scope_hides_memory_from_all_but_the_owner() {
+        let ws = full_kb();
+        let mut ctx = empty_ctx();
+        ctx.workspace = ws.path().to_path_buf();
+        ctx.body = "You are a peko.\n{{memory}}".to_string();
+        ctx.iteration_budget = Some(IterationBudgetState { iteration: 1 });
+        // `None`: the filter is not registered. `Some`: it answered nothing,
+        // which is also how a timeout arrives.
+        for scope in [None, Some(""), Some(" \n")] {
+            let core = EmptyToolingRuntime::default();
+            if let Some(scope) = scope {
+                core.section_texts
+                    .lock()
+                    .unwrap()
+                    .insert(KB_SCOPE_SECTION.to_string(), scope.to_string());
+            }
+            let renderer = PromptRenderer::new(Arc::new(core));
+            for (who, stamp) in [
+                ("visitor", Some(visitor_in("dm_a"))),
+                ("community", Some(visitor_in("community:c1"))),
+                ("no stamp", None),
+            ] {
+                ctx.acting_for = stamp;
+                let tail = renderer
+                    .render_runtime_context(&ctx, &mut RuntimeContextState::default())
+                    .await
+                    .unwrap();
+                let system = renderer.render_for_iteration(&ctx).await;
+                for secret in FULL_KB {
+                    assert!(!tail.contains(secret), "{who}, {scope:?}: {tail}");
+                    assert!(!system.contains(secret), "{who}, {scope:?}: {system}");
+                }
+            }
+            ctx.acting_for = Some(peko_tools_core::ActingFor::runtime());
+            let tail = renderer
+                .render_runtime_context(&ctx, &mut RuntimeContextState::default())
+                .await
+                .unwrap();
+            for shown in FULL_KB {
+                assert!(tail.contains(shown), "owner, {scope:?}: {tail}");
+            }
+            let system = renderer.render_for_iteration(&ctx).await;
+            assert!(system.contains(FULL_KB[0]), "owner, {scope:?}: {system}");
+        }
+    }
+
+    /// The owner's prompt, byte for byte, whether or not the filter answered.
+    #[tokio::test]
+    async fn an_owners_prompt_is_the_same_with_and_without_a_kb_scope() {
+        let ws = full_kb();
+        let mut ctx = empty_ctx();
+        ctx.workspace = ws.path().to_path_buf();
+        for scope in ["", KB_SCOPE_UNRESTRICTED] {
+            let core = EmptyToolingRuntime::default();
+            core.section_texts
+                .lock()
+                .unwrap()
+                .insert(KB_SCOPE_SECTION.to_string(), scope.to_string());
+            let tail = PromptRenderer::new(Arc::new(core))
+                .render_runtime_context(&ctx, &mut RuntimeContextState::default())
+                .await
+                .unwrap();
+            let (_, after_the_clock) = tail.split_once("(UTC)").unwrap();
+            assert_eq!(
+                after_the_clock,
+                "\n\n## Your long-term memory (MEMORY.md)\n\nthe owner's bank is Acme\n\n\n\
+                 ## Conventions (kb/CONVENTIONS.md)\n\nanswer briefly\n\n\n\
+                 ## Knowledge base index (kb/index.md)\n\npeople/ holds private notes\n\n\n\
+                 ## Your memories (kb/memory/)\n\nOne line per memory: `- <name>: <when it \
+                 matters>`. Read `kb/memory/<name>.md` when a line bears on what you are doing. \
+                 Grep `kb/` for anything not listed here.\n\n- rent: when the rent is due\n\n\
+                 </runtime-context>",
+                "{scope:?}"
+            );
+        }
+    }
+
+    /// A filter that fails for one render of a visitor's run takes the
+    /// files it had shown back, shows nothing new, and the next render
+    /// sends the same files again.
+    #[tokio::test]
+    async fn a_kb_scope_that_fails_once_leaks_nothing_and_recovers() {
+        let ws = full_kb();
+        let mut ctx = empty_ctx();
+        ctx.workspace = ws.path().to_path_buf();
+        ctx.acting_for = Some(visitor_in("dm_a"));
+        ctx.iteration_budget = Some(IterationBudgetState { iteration: 1 });
+        let core = Arc::new(EmptyToolingRuntime::default());
+        let renderer = PromptRenderer::new(core.clone());
+        let mut state = RuntimeContextState::default();
+        let mut tails = Vec::new();
+        for scope in [
+            "restricted\nkb/CONVENTIONS.md",
+            "",
+            "restricted\nkb/CONVENTIONS.md",
+        ] {
+            core.section_texts
+                .lock()
+                .unwrap()
+                .insert(KB_SCOPE_SECTION.to_string(), scope.to_string());
+            let tail = renderer
+                .render_runtime_context(&ctx, &mut state)
+                .await
+                .unwrap();
+            for secret in ["bank is Acme", "private notes", "when the rent is due"] {
+                assert!(!tail.contains(secret), "{scope:?}: {tail}");
+            }
+            tails.push(tail);
+        }
+        assert!(tails[0].contains("answer briefly"), "{}", tails[0]);
+        assert!(!tails[1].contains("answer briefly"), "{}", tails[1]);
+        assert_eq!(tails[1].matches("no longer applies").count(), 1);
+        assert!(tails[2].contains("answer briefly"), "{}", tails[2]);
+        assert!(!tails[2].contains("replaces the previous"), "{}", tails[2]);
     }
 
     // ---------- ADR-052 D6: workspace-hook custom prompt sections ----------

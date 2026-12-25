@@ -138,8 +138,10 @@ export interface ChatLogMessage {
 /**
  * What the runtime says with a post it wrote in a peko's place. `code`
  * is `reply_withheld`, `budget_spent` (`args.until`), `conversation_paused`
- * (`args.until`, optional), `approval_needed`, `secret_requested`, or one
- * a newer runtime added; the post's `text` is the same in English.
+ * (`args.until`, optional), `approval_needed`, `secret_requested`,
+ * `model_unusable` (`args.peko`, `args.reason`, and `args.job` when only
+ * that job cannot use its model), or one a newer runtime added; the
+ * post's `text` is the same in English.
  */
 export interface PostNotice {
   code: string;

@@ -672,6 +672,7 @@ impl BrowserDesk {
             },
             completed_at: Utc::now(),
             parent_session_key: session.clone(),
+            from_memory_run: false,
         };
         let inbox = self
             .inbox

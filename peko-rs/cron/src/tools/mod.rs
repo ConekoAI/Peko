@@ -325,6 +325,13 @@ pub const DEFERRED_STATUS: &str = "deferred";
 /// D5). It neither resets nor counts toward the retry budget.
 pub const STOPPED_STATUS: &str = "stopped";
 
+/// Run status for a fire whose model cannot be used with the present
+/// settings: its key is refused or missing, or the model is not set up. It
+/// counts toward the retry budget, but past it the job is not switched
+/// off, nor is a one-shot deleted: it tries once an hour, and again once
+/// the owner changed the key or the model ([`CronJob::waits_for_model`]).
+pub const MODEL_UNUSABLE_STATUS: &str = "model_unusable";
+
 /// How a run's status moves the job's consecutive-failure count:
 /// `Some(true)` resets it, `Some(false)` bumps it, `None` leaves it.
 #[must_use]
@@ -333,6 +340,43 @@ pub fn status_resets_failures(status: &str) -> Option<bool> {
         "success" => Some(true),
         INTERRUPTED_STATUS | SKIPPED_STATUS | DEFERRED_STATUS | STOPPED_STATUS => None,
         _ => Some(false),
+    }
+}
+
+impl CronJob {
+    /// How many failed runs in a row are the job's limit. A one-shot has
+    /// one fire. (Not genesis: boot arms it again from how it ended.)
+    #[must_use]
+    pub fn retry_budget(&self) -> u32 {
+        if self.delete_after_run && self.id != "genesis" {
+            return 1;
+        }
+        self.max_retries.unwrap_or(DEFAULT_MAX_RETRIES)
+    }
+
+    /// The model the job itself names; `None` when it runs on its peko's.
+    #[must_use]
+    pub fn own_model(&self) -> Option<&str> {
+        match &self.action {
+            CronJobAction::Send { model, .. } => model.as_deref(),
+            CronJobAction::SpawnTool {
+                tool_name,
+                tool_params,
+                ..
+            } if tool_name == "Agent" => tool_params.get("model")?.as_str(),
+            CronJobAction::SpawnTool { .. } => None,
+        }
+        .filter(|model| !model.trim().is_empty())
+    }
+
+    /// Whether the job reached its limit because its model cannot be used
+    /// ([`MODEL_UNUSABLE_STATUS`]), and so tries only once an hour. A
+    /// paused job waits for nothing.
+    #[must_use]
+    pub fn waits_for_model(&self) -> bool {
+        self.enabled
+            && self.last_status.as_deref() == Some(MODEL_UNUSABLE_STATUS)
+            && self.consecutive_failures >= self.retry_budget()
     }
 }
 
@@ -380,8 +424,9 @@ pub struct CronJob {
     #[serde(default)]
     pub consecutive_failures: u32,
     /// How many failed runs in a row pause the job (the engine disables
-    /// it via [`crate::CronScheduler::set_job_enabled`]). `None` means
-    /// [`DEFAULT_MAX_RETRIES`].
+    /// it via [`crate::CronScheduler::set_job_enabled`]), or slow it down
+    /// when its model cannot be used ([`Self::waits_for_model`]). `None`
+    /// means [`DEFAULT_MAX_RETRIES`].
     #[serde(default)]
     pub max_retries: Option<u32>,
     /// The session the job was created from (2026-09-08). At fire
@@ -1059,6 +1104,49 @@ pub fn calculate_next_interval_anchored(
     next
 }
 
+/// When a job whose model cannot be used tries again: on its own
+/// schedule, and no sooner than an hour after the fire that `started` and
+/// `finished` then. `regular` is when the schedule alone would fire it,
+/// which stands for a schedule that has no time (`Idle`, see
+/// [`idle_try_is_too_soon`]). A one-shot has no later time of its own, so
+/// it tries at the hour; fired by hand before it was due, it keeps its
+/// time.
+pub fn next_hourly_try(
+    job: &CronJob,
+    regular: DateTime<Utc>,
+    started: DateTime<Utc>,
+    finished: DateTime<Utc>,
+) -> Result<DateTime<Utc>> {
+    let floor = (started + MODEL_RETRY_GAP).max(finished);
+    match &job.schedule {
+        ScheduleKind::At { .. } if job.next_run > finished => Ok(job.next_run),
+        ScheduleKind::At { .. } => Ok(floor),
+        ScheduleKind::Every { every_ms } => Ok(calculate_next_interval_anchored(
+            job.next_run,
+            *every_ms,
+            floor,
+        )),
+        ScheduleKind::Cron { .. } => calculate_next_run(&job.schedule, floor),
+        ScheduleKind::Idle { .. } => Ok(regular),
+    }
+}
+
+/// Whether an `Idle` job that [waits for a model](CronJob::waits_for_model)
+/// tried less than an hour ago. Its fires come from the idle check, not
+/// from `next_run`.
+#[must_use]
+pub fn idle_try_is_too_soon(job: &CronJob, now: DateTime<Utc>) -> bool {
+    job.waits_for_model()
+        && job
+            .last_run
+            .is_some_and(|last| now < last + MODEL_RETRY_GAP)
+}
+
+/// The hour between tries while a model cannot be used, less a minute: a
+/// fire starts a few seconds after its slot, and an hourly job must not
+/// lose every other one to that.
+const MODEL_RETRY_GAP: chrono::Duration = chrono::Duration::minutes(59);
+
 /// The slot a successful `Every` run that overran fires once more at:
 /// the latest grid slot after `scheduled` and at or before `finished`.
 /// `None` when the run finished before its next slot.
@@ -1087,9 +1175,15 @@ pub fn render_job_list(jobs: Vec<CronJob>) -> serde_json::Value {
         .into_iter()
         .map(|j| {
             let failures = j.consecutive_failures;
-            let status = if j.enabled {
+            let model_unusable = j.last_status.as_deref() == Some(MODEL_UNUSABLE_STATUS);
+            let status = if j.waits_for_model() {
+                "active, but tries only once an hour: its model cannot be used (the key is \
+                 refused or missing, or the model is not set up); it goes on by itself once \
+                 your owner fixes that"
+                    .to_string()
+            } else if j.enabled {
                 "active".to_string()
-            } else if failures >= j.max_retries.unwrap_or(DEFAULT_MAX_RETRIES).max(1) {
+            } else if !model_unusable && failures >= j.retry_budget().max(1) {
                 format!("disabled after {failures} failed runs in a row")
             } else {
                 "disabled".to_string()

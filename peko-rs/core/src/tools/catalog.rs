@@ -352,7 +352,7 @@ impl ToolCatalog {
                 .definitions
                 .retain(|definition| definition.name != crate::computer::COMPUTER_TOOL_NAME);
         }
-        if stamp.is_owner() {
+        if stamp.is_owner() && !crate::security::memory_gate::is_memory_run(stamp) {
             return snapshot;
         }
         let Some(binding) = snapshot

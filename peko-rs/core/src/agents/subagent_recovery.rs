@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use tokio::sync::RwLock;
 use tracing::{info, warn};
 
@@ -27,11 +28,11 @@ pub fn is_quiet(text: &str) -> bool {
 
 impl ResultRecovery {
     /// Attempt to recover a non-empty answer from session history,
-    /// looking only at messages from index `since` on (the run's own).
+    /// looking only at messages written from `since` on (the run's own).
     /// Returns `Some(recovered_text)` if recovery succeeds.
     pub async fn recover_from_session(
         session: &Arc<RwLock<peko_session::Session>>,
-        since: usize,
+        since: DateTime<Utc>,
     ) -> Option<String> {
         match session.read().await.load_history().await {
             Ok(history) => Self::recover_from_history(&history, since),
@@ -43,25 +44,24 @@ impl ResultRecovery {
     }
 
     /// The reply a conversation turn wrote beside its `Ask` or `Suggest`
-    /// call (ADR-114 D2), from messages at index `since` on. Those tools
+    /// call (ADR-114 D2), from messages written from `since` on. Those tools
     /// stage what goes with the reply, and some models write the reply in
     /// the same message as the call, then end with `NO_REPLY`; only the
     /// final message would be posted. `None` when the run made no such
     /// call with text beside it.
     pub async fn reply_beside_reply_tools(
         session: &Arc<RwLock<peko_session::Session>>,
-        since: usize,
+        since: DateTime<Utc>,
     ) -> Option<String> {
         let history = session.read().await.load_history().await.ok()?;
         Self::reply_beside_in(&history, since)
     }
 
-    fn reply_beside_in(history: &[LlmMessage], since: usize) -> Option<String> {
+    fn reply_beside_in(history: &[LlmMessage], since: DateTime<Utc>) -> Option<String> {
         history
-            .get(since..)
-            .unwrap_or_default()
             .iter()
             .rev()
+            .take_while(|msg| msg.timestamp >= since)
             .filter(|msg| matches!(msg.role, MessageRole::Assistant))
             .find_map(|msg| {
                 let calls_reply_tool = msg.content.iter().any(|c| {
@@ -80,8 +80,13 @@ impl ResultRecovery {
     }
 
     /// [`Self::recover_from_session`] over a loaded history.
-    fn recover_from_history(history: &[LlmMessage], since: usize) -> Option<String> {
-        let history = history.get(since..).unwrap_or_default();
+    fn recover_from_history(history: &[LlmMessage], since: DateTime<Utc>) -> Option<String> {
+        let own = history
+            .iter()
+            .rev()
+            .take_while(|msg| msg.timestamp >= since)
+            .count();
+        let history = &history[history.len() - own..];
         // First, try to find the last assistant message with non-empty text
         if let Some(text) = Self::extract_last_assistant(history) {
             info!(
@@ -224,6 +229,14 @@ mod tests {
         }
     }
 
+    fn a_second_apart(mut history: Vec<LlmMessage>) -> Vec<LlmMessage> {
+        let start = Utc::now();
+        for (i, message) in history.iter_mut().enumerate() {
+            message.timestamp = start + chrono::Duration::seconds(i as i64);
+        }
+        history
+    }
+
     /// ADR-114 D2: the text beside this run's `Ask`/`Suggest` call is its
     /// reply; narration beside other tools and earlier runs' text are not.
     #[test]
@@ -234,17 +247,21 @@ mod tests {
             assistant("The merge is done. Two things conflict:", Some("Ask")),
             assistant("NO_REPLY", None),
         ];
+        let history = a_second_apart(history);
         assert_eq!(
-            ResultRecovery::reply_beside_in(&history, 1).as_deref(),
+            ResultRecovery::reply_beside_in(&history, history[1].timestamp).as_deref(),
             Some("The merge is done. Two things conflict:")
         );
         let narration_only = vec![
             assistant("Let me look.", Some("Read")),
             assistant("NO_REPLY", None),
         ];
-        assert_eq!(ResultRecovery::reply_beside_in(&narration_only, 0), None);
         assert_eq!(
-            ResultRecovery::reply_beside_in(&history, 3),
+            ResultRecovery::reply_beside_in(&narration_only, narration_only[0].timestamp),
+            None
+        );
+        assert_eq!(
+            ResultRecovery::reply_beside_in(&history, history[3].timestamp),
             None,
             "earlier runs are not this one"
         );
@@ -300,12 +317,12 @@ mod tests {
             LlmMessage::user("[keepalive] answer if needed"),
             LlmMessage::assistant(""),
         ];
-        assert_eq!(ResultRecovery::recover_from_history(&history, 2), None);
-        assert_eq!(
-            ResultRecovery::recover_from_history(&history, 0).as_deref(),
-            Some("Thanks, @otto.")
-        );
-        assert_eq!(ResultRecovery::recover_from_history(&history, 9), None);
+        let history = a_second_apart(history);
+        let from = |i: usize| ResultRecovery::recover_from_history(&history, history[i].timestamp);
+        assert_eq!(from(2), None);
+        assert_eq!(from(0).as_deref(), Some("Thanks, @otto."));
+        let later = history[3].timestamp + chrono::Duration::seconds(1);
+        assert_eq!(ResultRecovery::recover_from_history(&history, later), None);
     }
 
     #[test]

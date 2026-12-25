@@ -217,10 +217,14 @@ async fn continue_run(
         "continuing a parked run"
     );
     // ADR-078: a continuation resumes the session's own work, under the
-    // session's natural stamp — as a completion wake does.
-    let acting_for = turns
-        .root_stamp(None, session, peko_tools_core::Origin::Wake)
-        .await;
+    // session's natural stamp — as a completion wake does. The nightly
+    // pass goes on as the nightly pass, with its limits.
+    let origin = if run.memory_run {
+        crate::security::memory_gate::memory_run_origin()
+    } else {
+        peko_tools_core::Origin::Wake
+    };
+    let acting_for = turns.root_stamp(None, session, origin).await;
     let sink: AgenticEventSink = Arc::new(|_| {});
     // An empty message continues from the saved history (ADR-089 D3).
     let channel = turns.session_channel(session).await;
@@ -318,5 +322,71 @@ mod tests {
             t.posts().await,
             ["Any rain?", "It is cold out.", "No, no rain."]
         );
+    }
+
+    /// A turn of the nightly pass that waits for its provider goes on later
+    /// from the history it read: still with the pass's limits. Any other
+    /// scheduled turn goes on with everything.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_parked_memory_pass_continues_with_its_limits() {
+        for (job, limited) in [("memory", true), ("keepalive", false)] {
+            let t = Talking::new().await;
+            let session = t
+                .manager
+                .ensure_peer_child_ingress(&t.principal, &t.owner)
+                .await
+                .unwrap()
+                .child_id;
+            let turns = t.manager.peer_child_turns_for(&t.principal).await.unwrap();
+            let origin = peko_tools_core::Origin::Cron { job_id: job.into() };
+            let stamp = turns.root_stamp(None, &session, origin).await;
+            assert!(stamp.is_owner(), "{stamp:?}");
+            t.adapter
+                .queue_error("quota exceeded: requests 1/1 (resets at 2099-01-01 00:00:00 UTC)");
+            let failed = turns
+                .drive_conversation_turn(
+                    None,
+                    &session,
+                    "[pass] go",
+                    Vec::new(),
+                    Arc::new(|_| {}),
+                    None,
+                    None,
+                    stamp,
+                )
+                .await;
+            assert!(failed.is_err(), "{job}");
+            assert!(t.principal.parking.get(&session).is_some(), "{job}");
+            // Its first try again met a provider that was down.
+            t.principal.parking.park(
+                &session,
+                None,
+                "mock",
+                Disrupted {
+                    kind: crate::common::disruption::PROVIDER_UNREACHABLE,
+                    message: "error sending request".into(),
+                    resets_at: None,
+                },
+                Utc::now(),
+            );
+            let run = t.principal.parking.get(&session).expect("not parked");
+            t.adapter.queue_text("Done.");
+            let (inbox, port) = (
+                t.manager.shared_inbox_registry(),
+                t.manager.channel_port().unwrap(),
+            );
+            let continued = continue_run(&t.manager, &inbox, &port, &t.principal, &run).await;
+            assert_eq!(continued, Some(true), "{job}");
+            let asked = t.adapter.recorded_requests();
+            let offered = &asked.last().unwrap().tools;
+            assert!(offered.iter().any(|tool| tool.name == "Read"), "{job}");
+            assert_eq!(
+                offered.iter().any(|tool| tool.name == "Bash"),
+                !limited,
+                "{job}: the turn is offered {:?}",
+                offered.iter().map(|tool| &tool.name).collect::<Vec<_>>()
+            );
+        }
     }
 }

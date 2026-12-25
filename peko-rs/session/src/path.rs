@@ -432,7 +432,7 @@ mod tests {
             pruned_pages: 0,
             compaction_count: 0,
             last_compaction_at: None,
-            consecutive_auto_compactions: 0,
+            consecutive_useless_compactions: 0,
             consecutive_compaction_failures: 0,
             compartment: None,
         }

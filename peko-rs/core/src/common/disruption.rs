@@ -88,6 +88,52 @@ pub fn disrupted(error: &anyhow::Error) -> Option<Disrupted> {
     })
 }
 
+/// Why a model cannot be used until someone changes its key or picks
+/// another model. Waiting does not fix it, as it does a [`Disrupted`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ModelUnusable {
+    /// The provider refused the key, or the sign-in ended.
+    KeyRefused,
+    /// There is no key for it.
+    NoKey,
+    /// No model is chosen, or it is not in the catalog, or the provider
+    /// does not offer it.
+    NoModel,
+}
+
+impl ModelUnusable {
+    /// A stable name, the `reason` of the owner's notice.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::KeyRefused => "key_refused",
+            Self::NoKey => "no_key",
+            Self::NoModel => "no_model",
+        }
+    }
+}
+
+/// Why the model cannot be used, from the text of a turn's error; `None`
+/// for any other failure. Only for errors of model calls: another tool's
+/// output may say the same words about something else.
+#[must_use]
+pub fn model_unusable(error: &str) -> Option<ModelUnusable> {
+    use peko_providers::resolver::{NO_KEY_TEXT, NO_MODEL_TEXT, UNKNOWN_MODEL_TEXT};
+    if error.contains(NO_KEY_TEXT) {
+        return Some(ModelUnusable::NoKey);
+    }
+    if error.contains(NO_MODEL_TEXT) || error.contains(UNKNOWN_MODEL_TEXT) {
+        return Some(ModelUnusable::NoModel);
+    }
+    if error.contains(peko_providers::chatgpt::SIGN_IN_AGAIN) {
+        return Some(ModelUnusable::KeyRefused);
+    }
+    peko_provider_api::refusal(&anyhow::anyhow!("{error}")).map(|refusal| match refusal {
+        peko_provider_api::Refusal::Key => ModelUnusable::KeyRefused,
+        peko_provider_api::Refusal::Model => ModelUnusable::NoModel,
+    })
+}
+
 /// How a [`peko_quota::BudgetSpent`] reads (its text survives a stream).
 const VISITOR_BUDGET_TEXT: &str = "visitor budget spent: ";
 
@@ -230,6 +276,63 @@ mod tests {
             PROVIDER_UNREACHABLE
         );
         assert_eq!(kind("HTTP error 400: invalid_request_error"), FAILED);
+    }
+
+    /// The resolver's own errors, as it words them, and a provider's.
+    #[tokio::test]
+    async fn a_model_that_cannot_be_used_is_told_from_other_failures() {
+        use peko_providers::resolver::ResolveRequest;
+        let tmp = tempfile::tempdir().unwrap();
+        let (resolver, _) = peko_providers::LlmResolver::mock(
+            peko_providers::MockAdapter::new(),
+            tmp.path().join("models.toml"),
+        )
+        .await;
+        let mut keyless = resolver.catalog().get("mock").await.unwrap();
+        keyless.id = "keyless".into();
+        keyless.requires_key = true;
+        resolver.catalog().upsert(keyless).await.unwrap();
+        let asked = |request| {
+            let resolver = &resolver;
+            async move {
+                let error = resolver.build(request).await.err().expect("no provider");
+                // The outermost words, and the whole chain: both arrive.
+                let why = model_unusable(&error.to_string());
+                assert_eq!(why, model_unusable(&format!("{error:?}")));
+                why
+            }
+        };
+        let pinned = |id| ResolveRequest {
+            agent_model: Some(id),
+            ..Default::default()
+        };
+        assert_eq!(asked(pinned("keyless")).await, Some(ModelUnusable::NoKey));
+        assert_eq!(asked(pinned("gone")).await, Some(ModelUnusable::NoModel));
+        assert_eq!(
+            asked(ResolveRequest {
+                override_model: Some("gone"),
+                ..Default::default()
+            })
+            .await,
+            Some(ModelUnusable::NoModel)
+        );
+        assert_eq!(
+            model_unusable(
+                &peko_providers::chatgpt::RenewError::SignedOut("a@b.c".into()).to_string()
+            ),
+            Some(ModelUnusable::KeyRefused)
+        );
+        assert_eq!(
+            model_unusable("Scheduled turn failed: HTTP error 401: bad key"),
+            Some(ModelUnusable::KeyRefused)
+        );
+        for other in [
+            "HTTP error 400: invalid_request_error",
+            "HTTP error 503: Service Unavailable",
+            "stopped while waiting for a free run",
+        ] {
+            assert_eq!(model_unusable(other), None, "{other}");
+        }
     }
 
     #[test]

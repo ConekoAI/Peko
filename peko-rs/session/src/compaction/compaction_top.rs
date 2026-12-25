@@ -187,6 +187,48 @@ fn content_block_token_estimate(content: &[ContentBlock]) -> usize {
         + 4
 }
 
+/// What a picture, a sound or a video counts for in [`sent_tokens`] when
+/// its size on the model's side is not known.
+const MEDIA_TOKENS: usize = 1_500;
+
+/// Roughly what the model is sent for `messages`, to say what a summary
+/// saved and how much of the recent part to keep. [`Compactor::estimate_tokens`] cannot: it counts any tool result
+/// as 50 characters, so a summary that removed long ones looks like it
+/// saved nothing, and a picture by its data, so one that stays hides what
+/// went. Thinking is not sent back to a model.
+pub(super) fn sent_tokens(messages: &[LlmMessage]) -> usize {
+    fn tokens(content: &[ContentBlock]) -> usize {
+        content
+            .iter()
+            .map(|block| match block {
+                ContentBlock::Text { text } => text.len() / CHARS_PER_TOKEN,
+                ContentBlock::ToolCall {
+                    name, arguments, ..
+                } => (name.len() + arguments.to_string().len()) / CHARS_PER_TOKEN,
+                ContentBlock::ToolResult { content, .. } => tokens(content),
+                ContentBlock::Image {
+                    source:
+                        peko_message::ImageSource::Base64 {
+                            dimensions: Some(size),
+                            ..
+                        }
+                        | peko_message::ImageSource::Url {
+                            dimensions: Some(size),
+                            ..
+                        },
+                    ..
+                } => size.high_detail_tokens(),
+                ContentBlock::Image { .. }
+                | ContentBlock::Audio { .. }
+                | ContentBlock::Video { .. } => MEDIA_TOKENS,
+                ContentBlock::Thinking { .. } => 0,
+            })
+            .sum()
+    }
+    // +4 for what surrounds each message, as in the estimate above.
+    messages.iter().map(|m| tokens(&m.content) + 4).sum()
+}
+
 /// Compaction audit fix #6 (Codex `build_compacted_history` pattern):
 /// collect the verbatim user messages from the compacted-away region
 /// for the summary message's `<user-messages>` block, so the user's
@@ -201,15 +243,13 @@ fn content_block_token_estimate(content: &[ContentBlock]) -> usize {
 /// for hand-rolled transcripts). Empty / whitespace-only user messages
 /// are skipped.
 ///
-/// Selection walks the region newest-first under
-/// [`PRESERVED_USER_MESSAGES_TOKEN_BUDGET`], so the most recent user
+/// Selection walks the region newest-first under `budget` tokens, so the most recent user
 /// intent always survives; the oldest message that would overflow the
 /// budget is truncated to fit (Codex behaviour) and everything older is
 /// dropped. Each message is capped at
 /// [`PRESERVED_USER_MESSAGE_MAX_CHARS`] first. The returned vec is
 /// oldest-first for rendering.
-fn collect_preserved_user_messages(region: &[LlmMessage]) -> Vec<String> {
-    let mut budget = PRESERVED_USER_MESSAGES_TOKEN_BUDGET;
+fn collect_preserved_user_messages(region: &[LlmMessage], mut budget: usize) -> Vec<String> {
     let mut kept: Vec<String> = Vec::new();
 
     for msg in region.iter().rev() {
@@ -565,7 +605,7 @@ impl Compactor {
             ));
         }
 
-        let tokens_before = Self::estimate_tokens(messages);
+        let tokens_before = sent_tokens(messages);
 
         // Extract ONLY the initial system prompt (first message if it's system)
         // Runtime-injected system messages (compaction summaries, interceptors) are treated as conversation
@@ -580,7 +620,9 @@ impl Compactor {
         let (to_compact, to_keep_conversation, is_split_turn) =
             self.select_messages(&conversation_msgs);
 
-        if to_compact.is_empty() && !is_split_turn {
+        // Everything fits in the recent part. A summary of nothing would
+        // still take the chat's place the next time it is loaded.
+        if to_compact.is_empty() {
             return Err(anyhow::anyhow!(
                 "No messages selected for compaction (conversation too short)"
             ));
@@ -594,7 +636,7 @@ impl Compactor {
 
         // Generate LLM summary (cumulative if previous exists)
         // For split turns, generate two summaries and merge them
-        let summary = if is_split_turn && !to_compact.is_empty() {
+        let summary = if is_split_turn {
             // Split turn: generate history summary + turn prefix summary
             let turn_prefix = crate::compaction::turn_boundaries::extract_turn_prefix(
                 &conversation_msgs,
@@ -654,7 +696,12 @@ impl Compactor {
         // both `to_compact` and the summarized turn prefix.
         let dropped_region =
             &conversation_msgs[..conversation_msgs.len() - to_keep_conversation.len()];
-        let preserved_user_messages = collect_preserved_user_messages(dropped_region);
+        // No more of them than of the recent messages: on a model with a
+        // small window both have to fit.
+        let preserved_user_messages = collect_preserved_user_messages(
+            dropped_region,
+            PRESERVED_USER_MESSAGES_TOKEN_BUDGET.min(self.config.keep_recent_tokens),
+        );
         if !preserved_user_messages.is_empty() {
             cumulative_details.user_messages = Some(preserved_user_messages);
         }
@@ -690,7 +737,7 @@ impl Compactor {
         compacted.push(summary_message);
         compacted.extend(to_keep_conversation.clone());
 
-        let tokens_after = Self::estimate_tokens(&compacted);
+        let tokens_after = sent_tokens(&compacted);
         let tokens_saved = tokens_before.saturating_sub(tokens_after);
 
         // Update state
@@ -972,7 +1019,7 @@ mod tests {
             LlmMessage::user("second ask"),
             LlmMessage::assistant("answer 2"),
         ];
-        let kept = collect_preserved_user_messages(&region);
+        let kept = collect_preserved_user_messages(&region, PRESERVED_USER_MESSAGES_TOKEN_BUDGET);
         assert_eq!(
             kept,
             vec!["first ask".to_string(), "second ask".to_string()]
@@ -991,7 +1038,7 @@ mod tests {
             LlmMessage::user("[Conversation Summary - 5 messages]:\nold summary"),
             LlmMessage::user("real message"),
         ];
-        let kept = collect_preserved_user_messages(&region);
+        let kept = collect_preserved_user_messages(&region, PRESERVED_USER_MESSAGES_TOKEN_BUDGET);
         assert_eq!(kept, vec!["real message".to_string()]);
     }
 
@@ -1000,7 +1047,7 @@ mod tests {
     #[test]
     fn test_collect_preserved_user_messages_caps_long_message() {
         let region = vec![LlmMessage::user("x".repeat(10_000))];
-        let kept = collect_preserved_user_messages(&region);
+        let kept = collect_preserved_user_messages(&region, PRESERVED_USER_MESSAGES_TOKEN_BUDGET);
         assert_eq!(kept.len(), 1);
         assert!(kept[0].ends_with("... [truncated]"));
         assert_eq!(
@@ -1020,7 +1067,7 @@ mod tests {
         let region: Vec<LlmMessage> = (0..45)
             .map(|i| LlmMessage::user(format!("msg {i}: {}", "x".repeat(1990))))
             .collect();
-        let kept = collect_preserved_user_messages(&region);
+        let kept = collect_preserved_user_messages(&region, PRESERVED_USER_MESSAGES_TOKEN_BUDGET);
 
         assert!(
             kept.len() < 45,
@@ -1115,7 +1162,8 @@ mod tests {
         // (single source of truth). To keep user TOMLs that still
         // carry a `[compaction.model_limits]` block from breaking,
         // `CompactionConfig` deserialization accepts and silently
-        // ignores the section.
+        // ignores the section. The same goes for the retired
+        // `max_compactions_per_session`.
         let toml_str = r#"
 [compaction]
 enabled = true
@@ -1138,7 +1186,6 @@ example = { "model-a" = 4000 }
         assert_eq!(cfg.auto_threshold_percent, 5);
         assert_eq!(cfg.reserve_tokens, 500);
         assert_eq!(cfg.keep_recent_tokens, 1000);
-        assert_eq!(cfg.max_compactions_per_session, 100);
         assert_eq!(cfg.cooldown_seconds, 0);
     }
 
@@ -1174,7 +1221,11 @@ example = { "model-a" = 4000 }
         // actually call the LLM (needs ≥4 messages and a non-empty
         // `to_compact` slice).
         let messages = create_test_messages(30);
-        let mut compactor = Compactor::new();
+        let config = CompactionConfig {
+            keep_recent_tokens: 50,
+            ..Default::default()
+        };
+        let mut compactor = Compactor::with_config(config, None);
         let result = compactor
             .compact(
                 &messages,
@@ -1232,7 +1283,11 @@ example = { "model-a" = 4000 }
 
         // Build messages long enough to trigger compaction.
         let messages = create_test_messages(30);
-        let mut compactor = Compactor::new();
+        let config = CompactionConfig {
+            keep_recent_tokens: 50,
+            ..Default::default()
+        };
+        let mut compactor = Compactor::with_config(config, None);
         let result = compactor
             .compact(
                 &messages,
@@ -1295,7 +1350,7 @@ example = { "model-a" = 4000 }
         // user messages land in the dropped region while the newest
         // ones stay in the kept tail.
         let config = CompactionConfig {
-            keep_recent_tokens: 50,
+            keep_recent_tokens: 100,
             ..Default::default()
         };
         let messages = create_test_messages(30);

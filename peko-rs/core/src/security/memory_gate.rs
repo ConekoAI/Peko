@@ -21,8 +21,9 @@
 //! The genesis turn is not screened ([`is_screened`]): it reads no one's
 //! conversation, and its brief asks for no sources.
 //!
-//! The memory run itself gets no `Bash`, so the file tools are its only
-//! way to the file.
+//! The memory run itself has no tool that runs a command
+//! (`floor::MEMORY_RUN_TOOLS`), so the file tools are its only way to the
+//! file.
 //!
 //! An entry whose sources all pass is then checked against what it cites
 //! (ADR-085): excerpts of each source go to a reviewer model with the
@@ -136,10 +137,30 @@ pub fn is_screened(stamp: &ActingFor) -> bool {
         && !matches!(&stamp.origin, Origin::Cron { job_id } if job_id == GENESIS_JOB_ID)
 }
 
-/// Whether `stamp` is the nightly memory pass, or an agent it spawned.
+/// Whether `stamp` is the nightly memory pass, or an agent it spawned. What
+/// it may call and write is limited in `security::floor`
+/// (`MEMORY_RUN_TOOLS`); what goes on from it, a turn its agents' answers
+/// start or its own continuation, runs under [`memory_run_origin`].
 #[must_use]
 pub fn is_memory_run(stamp: &ActingFor) -> bool {
     stamp.is_owner() && matches!(&stamp.origin, Origin::Cron { job_id } if job_id == MEMORY_JOB_ID)
+}
+
+/// Whether what `stamp`'s run writes to others is marked as the owner's
+/// word (ADR-134 D9). The nightly pass acts for the owner, but what it has
+/// to say comes from what it read, strangers' text included.
+#[must_use]
+pub fn writes_for_owner(stamp: &ActingFor) -> bool {
+    stamp.writes_for_owner() && !is_memory_run(stamp)
+}
+
+/// The origin of a turn that goes on from the nightly pass, so the turn is
+/// still held to the pass's limits.
+#[must_use]
+pub fn memory_run_origin() -> Origin {
+    Origin::Cron {
+        job_id: MEMORY_JOB_ID.into(),
+    }
 }
 
 /// Where a cited source stands.

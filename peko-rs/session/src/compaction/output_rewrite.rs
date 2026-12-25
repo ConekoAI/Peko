@@ -71,7 +71,9 @@ impl RewriteStats {}
 /// can't swallow the entire conversation. The caller passes the
 /// raw numbers and we compute the threshold inside.
 fn overflow_threshold(context_window: usize, reserve_tokens: usize) -> usize {
-    let working_budget = context_window.saturating_sub(reserve_tokens);
+    // At most half the window, as in `should_auto_compact`: a reserve as
+    // large as a small window would make every result oversized.
+    let working_budget = context_window - reserve_tokens.min(context_window / 2);
     working_budget / 2
 }
 
@@ -143,8 +145,9 @@ fn truncation_sentinel(original_tokens: usize, tool_call_id: &ToolCallId) -> Vec
 /// touched, never the matching `ToolCall`.
 ///
 /// The rewriter is **idempotent**: running it twice on the same
-/// messages leaves them unchanged the second time (the sentinel
-/// body is short enough to fall under the threshold).
+/// messages leaves them unchanged the second time, whatever the
+/// threshold. Its caller repeats a request for as long as this finds
+/// something to rewrite.
 pub fn rewrite_oversized_tool_results(
     messages: &mut [LlmMessage],
     context_window: usize,
@@ -171,11 +174,13 @@ pub fn rewrite_oversized_tool_results(
                 continue;
             }
 
-            // Rewrite in place. Sentinel is a single Text block so
-            // the rewritten ToolResult.content is a 1-element Vec
-            // well below the threshold on the next pass.
             let original_tokens = tokens;
-            *content = truncation_sentinel(original_tokens, tool_call_id);
+            let sentinel = truncation_sentinel(original_tokens, tool_call_id);
+            // Too short to gain by it, a sentinel above all.
+            if tool_result_tokens(&sentinel) * 2 > tokens {
+                continue;
+            }
+            *content = sentinel;
             // Distinguish a tool that errored from a tool whose
             // output peko truncated. The model should still see
             // is_error=true for true failures.
@@ -382,6 +387,21 @@ mod tests {
             messages[3].content[0].approx_text_len(),
             "Here's the contents...".len()
         );
+    }
+
+    /// The request is sent again for as long as something was rewritten.
+    #[test]
+    fn a_small_window_does_not_rewrite_forever() {
+        for window in [0, 200, 8_192, 16_384] {
+            let mut messages = vec![
+                tool_result_msg("tc1", &"x".repeat(250_000)),
+                tool_result_msg("tc2", &"y".repeat(300)),
+            ];
+            let first = rewrite_oversized_tool_results(&mut messages, window, 16_384);
+            assert_eq!(first.rewritten_count, 1, "window {window}");
+            let again = rewrite_oversized_tool_results(&mut messages, window, 16_384);
+            assert_eq!(again.rewritten_count, 0, "window {window}");
+        }
     }
 
     #[test]

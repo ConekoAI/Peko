@@ -214,7 +214,13 @@
     "replyWithheld": "Eine Antwort wurde zurückgehalten: Die Regeln des Besitzers erlauben sie nicht.",
     "budgetSpent": "Dieser Peko hat aufgebraucht, was er für diese Unterhaltung ausgeben darf. Er antwortet wieder am {{when}}.",
     "pausedUntil": "Diese Unterhaltung ist bis {{when}} pausiert.",
-    "paused": "Diese Unterhaltung ist pausiert."
+    "paused": "Diese Unterhaltung ist pausiert.",
+    "modelKeyRefused": "{{peko}} kann sein Modell nicht nutzen: Der Anbieter hat den Schlüssel abgelehnt. Bis das behoben ist, versuchen es die geplanten Aufgaben etwa einmal pro Stunde. Speichere einen gültigen Schlüssel oder wähle ein anderes Modell, dann laufen sie von selbst weiter.",
+    "modelNoKey": "{{peko}} kann sein Modell nicht nutzen: Es gibt keinen Schlüssel dafür. Bis das behoben ist, versuchen es die geplanten Aufgaben etwa einmal pro Stunde. Speichere einen gültigen Schlüssel oder wähle ein anderes Modell, dann laufen sie von selbst weiter.",
+    "modelNotSetUp": "{{peko}} kann sein Modell nicht nutzen: Das Modell ist hier nicht eingerichtet, oder der Anbieter hat es nicht. Bis das behoben ist, versuchen es die geplanten Aufgaben etwa einmal pro Stunde. Speichere einen gültigen Schlüssel oder wähle ein anderes Modell, dann laufen sie von selbst weiter.",
+    "jobKeyRefused": "Die geplante Aufgabe „{{job}}“ von {{peko}} kann das für sie festgelegte Modell nicht nutzen: Der Anbieter hat den Schlüssel abgelehnt. Bis das behoben ist, versucht sie es etwa einmal pro Stunde. Speichere einen gültigen Schlüssel oder bitte {{peko}}, der Aufgabe ein anderes Modell zu geben, dann läuft sie von selbst weiter.",
+    "jobNoKey": "Die geplante Aufgabe „{{job}}“ von {{peko}} kann das für sie festgelegte Modell nicht nutzen: Es gibt keinen Schlüssel dafür. Bis das behoben ist, versucht sie es etwa einmal pro Stunde. Speichere einen gültigen Schlüssel oder bitte {{peko}}, der Aufgabe ein anderes Modell zu geben, dann läuft sie von selbst weiter.",
+    "jobNotSetUp": "Die geplante Aufgabe „{{job}}“ von {{peko}} kann das für sie festgelegte Modell nicht nutzen: Das Modell ist hier nicht eingerichtet, oder der Anbieter hat es nicht. Bis das behoben ist, versucht sie es etwa einmal pro Stunde. Speichere einen gültigen Schlüssel oder bitte {{peko}}, der Aufgabe ein anderes Modell zu geben, dann läuft sie von selbst weiter."
   },
   "select": {
     "select": "Auswählen",

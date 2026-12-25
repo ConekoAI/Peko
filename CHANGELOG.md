@@ -17,6 +17,14 @@ All notable changes to Peko.
   computer. Visitors still get the rest of the skill. If one of yours runs
   commands for visitors on purpose, tell your peko "visitors may use the
   standup skill".
+- **The nightly memory pass can no longer run code.** It reads what other
+  people wrote to your peko, and it now has only the tools its steps need: no
+  shell, workflows, connected tools or browser. Skills open without running
+  their command lines, it cannot make or change scheduled jobs, and it writes
+  only notes and plain skills, and does not edit `POLICY.md` or a
+  conversation's brief. What it sends to another conversation, and a brief it
+  sends along, is no longer marked as your word. Your peko's other scheduled
+  turns keep all their tools.
 
 ### Fixed
 
@@ -41,6 +49,52 @@ All notable changes to Peko.
   guide describes the setup as it is. The app and the guides now
   say where a model key is kept: in an encrypted file on your computer, locked
   with the system keychain.
+- **A wrong or missing model key no longer switches a peko's scheduled jobs
+  off for good.** The jobs slow down to about one try an hour, the peko tells
+  you once what is wrong, and they start again on their own when you fix the
+  key or choose another model. A provider outage or a used-up quota no longer
+  counts towards switching a scheduled message off either. After you update,
+  a heartbeat or nightly memory job that a bad key had switched off comes back
+  on, and jobs you paused stay paused. Other jobs an earlier version switched
+  off stay off until you turn them on.
+- **A one-time reminder that falls due while the model can't be used is kept**
+  and sent once the model works again. It was deleted without a word.
+- **A note your peko sends you while serving a visitor stays marked as
+  theirs.** The message you saw said whom it came from, but the peko's own
+  record of it did not, so in its next turn with you it could take a visitor's
+  words for its own. A visitor's text cannot imitate the mark, and what your
+  peko tells a client for you is kept exactly as it was sent.
+- **A visitor's name can no longer pass a note off as your word.** A name that
+  contained the words marking your own briefs could make the peko treat a note
+  as approved by you. A message with line breaks could also add a false line
+  to the peko's list of new messages.
+- **A visitor's conversation no longer shows the peko's memory when the check
+  that decides what they may read gives no answer.** Such a turn now gets none
+  of `kb/MEMORY.md`, `kb/CONVENTIONS.md`, `kb/index.md` and the list of
+  memories. Your own turns are unchanged.
+- **A long conversation no longer stops being summarized for good after five
+  summaries.** Only summaries that did not help count now, because the
+  conversation was still too long or hardly smaller, or the summary took too
+  long. After five of those in a row the engine leaves it alone for a day, then
+  tries again. Conversations that were already stuck recover by themselves. The
+  `max_compactions_per_session` setting is gone; a `config.toml` that still
+  has it loads as before.
+- **Conversations go by their model's real context window.** They assumed
+  300,000 tokens whatever the model, so on a smaller one, such as a
+  200,000-token model, a long conversation was not summarized before it
+  overflowed, and its oldest messages were cut instead. On larger models a
+  conversation is still summarized at the size it was before.
+- **A summary no longer loses messages or goes to waste.** The recent messages
+  a summary leaves out were missing from the next turn, and in a plain chat the
+  summary was often thrown away and paid for again on the next message. The
+  turn that makes a summary now waits for it, 30 seconds at most, before its
+  answer is posted.
+- When a conversation is too long for the model after all, its oldest messages
+  are left out of the request. Before, the peko's own instructions were cut
+  first.
+- Conversations full of tool results are now really shortened, a short
+  conversation is no longer replaced by an empty summary, and the
+  `keep_recent_tokens` setting in `config.toml` takes effect.
 
 ## [0.20.0] - 2026-12-24
 

@@ -251,6 +251,12 @@ where
     // one-shot fire here would be redundant and stale.
 
     let history: Vec<LlmMessage> = session.read().await.load_history().await?;
+    use crate::agents::subagent_executor::{is_cron_fire, waits_at_the_end};
+    let user_text = if is_cron_fire(ctx.acting_for()) && waits_at_the_end(&history, &user_text) {
+        String::new()
+    } else {
+        user_text
+    };
 
     // Cold-start the root agent. After the Phase-2 redo there is one
     // daemon-global `ToolingRuntime`; the agent picks it up internally.

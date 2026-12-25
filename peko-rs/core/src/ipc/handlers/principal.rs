@@ -4349,6 +4349,14 @@ async fn run_principal_send(
         other => other,
     };
 
+    // A turn stopped just after its answer was complete still has one.
+    let user_stopped = {
+        let runs_registry = host.streaming_runs();
+        let runs = runs_registry.lock().unwrap();
+        runs.get(&session_id)
+            .is_some_and(|h| h.cancel.is_cancelled())
+    };
+
     match turn_result {
         Ok(outcome) => {
             let content = outcome.final_text;
@@ -4425,7 +4433,14 @@ async fn run_principal_send(
             // — a Steer push that arrived before the predecessor's
             // first drain would already have been consumed by the
             // loop.
-            let pending_steering = drain_pending_steering(host, &session_id).await;
+            //
+            // After a stop, only what was written after it; its note and
+            // completions wait for the next run, as when it ended early.
+            let pending_steering = if user_stopped {
+                drain_written_after_stop(host.inbox_registry(), &session_id).await
+            } else {
+                drain_pending_steering(host, &session_id).await
+            };
             for msg in pending_steering {
                 run_steering_successor(
                     host,
@@ -4461,7 +4476,7 @@ async fn run_principal_send(
                     Some(inbox) => !inbox.is_empty().await,
                     None => false,
                 };
-                if !inbox_nonempty || chained >= MAX_POST_RUN_WAKE_CHAIN {
+                if user_stopped || !inbox_nonempty || chained >= MAX_POST_RUN_WAKE_CHAIN {
                     break;
                 }
                 chained += 1;
@@ -4490,12 +4505,6 @@ async fn run_principal_send(
             // and surface a clean "stopped by user" instead of the
             // executor's internal "Subagent was cancelled". The registry entry is still
             // present here (`_run_guard` drops at function end).
-            let user_stopped = {
-                let runs_registry = host.streaming_runs();
-                let runs = runs_registry.lock().unwrap();
-                runs.get(&session_id)
-                    .is_some_and(|h| h.cancel.is_cancelled())
-            };
             let message = if user_stopped {
                 "stopped by user".to_string()
             } else {
@@ -6405,10 +6414,7 @@ async fn setup_status(
             let skip = steps.len().saturating_sub(SETUP_STATUS_STEPS);
             steps.drain(..skip);
             let scheduler = peko_cron::CronScheduler::new(&schedule).ok();
-            let scheduled = scheduler.as_ref().is_some_and(|s| {
-                s.get_job(crate::principal::genesis::SETUP_JOB_ID)
-                    .is_ok_and(|job| job.is_some())
-            });
+            let scheduled = scheduler.as_ref().is_some_and(setup_status::is_under_way);
             let first_turn_error = scheduler
                 .as_ref()
                 .filter(|_| !organized)

@@ -152,19 +152,19 @@ pub struct SessionEntry {
     /// Successful compactions recorded for this session (compaction
     /// audit fix #4). This is the per-session sequence the JSONL
     /// boundary event's `compaction_number` derives from; the per-run
-    /// `BackgroundCompactor` hydrates from it so
-    /// `max_compactions_per_session` is a per-session limit, not a
-    /// per-run one.
+    /// `BackgroundCompactor` hydrates from it.
     #[serde(default)]
     pub compaction_count: u32,
     /// Last compaction attempt (success or failure) as epoch
     /// milliseconds; drives the cross-run cooldown / failure backoff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_compaction_at: Option<u64>,
-    /// Consecutive auto-compactions; the per-session gate behind
-    /// `max_consecutive_auto`.
+    /// Summaries in a row that did not make the conversation smaller;
+    /// after a few, it is left alone for a day. Not the older
+    /// `consecutive_auto_compactions`, which counted every summary and
+    /// is ignored when a file still has it.
     #[serde(default)]
-    pub consecutive_auto_compactions: u32,
+    pub consecutive_useless_compactions: u32,
     /// Consecutive failed compaction attempts; drives the escalating
     /// failure backoff across runs.
     #[serde(default)]
@@ -214,7 +214,7 @@ impl SessionEntry {
             pruned_pages: 0,
             compaction_count: 0,
             last_compaction_at: None,
-            consecutive_auto_compactions: 0,
+            consecutive_useless_compactions: 0,
             consecutive_compaction_failures: 0,
             compartment: None,
         }
@@ -293,7 +293,7 @@ impl SessionEntry {
         crate::compaction::CompactionLimitsState {
             compaction_count: self.compaction_count,
             last_compaction_at_ms: self.last_compaction_at,
-            consecutive_auto: self.consecutive_auto_compactions,
+            consecutive_useless: self.consecutive_useless_compactions,
             consecutive_failures: self.consecutive_compaction_failures,
         }
     }
@@ -304,7 +304,7 @@ impl SessionEntry {
     pub fn set_compaction_limits_state(&mut self, state: crate::compaction::CompactionLimitsState) {
         self.compaction_count = state.compaction_count;
         self.last_compaction_at = state.last_compaction_at_ms;
-        self.consecutive_auto_compactions = state.consecutive_auto;
+        self.consecutive_useless_compactions = state.consecutive_useless;
         self.consecutive_compaction_failures = state.consecutive_failures;
     }
 
@@ -1198,7 +1198,7 @@ mod tests {
     /// (the `archived` flag itself removed 2026-09-26 — serde's
     /// unknown-field tolerance keeps old files readable) and the
     /// compaction-audit-fix-#4 quota fields (`compaction_count` /
-    /// `last_compaction_at` / `consecutive_auto_compactions` /
+    /// `last_compaction_at` / `consecutive_useless_compactions` /
     /// `consecutive_compaction_failures`) existed must deserialize
     /// with all flags = false and all quota fields defaulted
     /// (`#[serde(default)]`). The retired `compact_requested` flag
@@ -1241,14 +1241,14 @@ mod tests {
         entry.set_compaction_limits_state(crate::compaction::CompactionLimitsState {
             compaction_count: 2,
             last_compaction_at_ms: Some(42),
-            consecutive_auto: 1,
+            consecutive_useless: 1,
             consecutive_failures: 3,
         });
         let json = serde_json::to_value(&entry).unwrap();
         let reloaded: SessionEntry = serde_json::from_value(json).unwrap();
         assert_eq!(reloaded.compaction_count, 2);
         assert_eq!(reloaded.last_compaction_at, Some(42));
-        assert_eq!(reloaded.consecutive_auto_compactions, 1);
+        assert_eq!(reloaded.consecutive_useless_compactions, 1);
         assert_eq!(reloaded.consecutive_compaction_failures, 3);
     }
 

@@ -34,7 +34,6 @@ async fn test_dual_threshold_ratio_fires() {
         reserve_tokens: 16_384,
         keep_recent_tokens: 20_000,
         cooldown_seconds: 60,
-        max_compactions_per_session: 10,
     };
 
     let catalog = catalog_with_known_models().await;
@@ -185,6 +184,7 @@ fn test_find_cut_points_excludes_tool_results() {
 fn test_structured_summary_with_read_files() {
     let summary = "## Goal\nTest";
     let details = CompactionDetails {
+        summarized_through: None,
         read_files: vec!["src/main.rs".to_string()],
         modified_files: vec![],
         image_token_count: 0,
@@ -201,6 +201,7 @@ fn test_structured_summary_with_read_files() {
 fn test_structured_summary_with_modified_files() {
     let summary = "## Goal\nTest";
     let details = CompactionDetails {
+        summarized_through: None,
         read_files: vec![],
         modified_files: vec!["src/main.rs".to_string()],
         image_token_count: 0,
@@ -263,6 +264,7 @@ fn test_compaction_entry_with_details() {
     // concrete details into JSON so the wire shape round-trips for
     // hooks + on-disk compaction entries.
     let details_value = serde_json::to_value(CompactionDetails {
+        summarized_through: None,
         read_files: vec!["a.rs".to_string()],
         modified_files: vec!["b.rs".to_string()],
         image_token_count: 0,

@@ -1476,6 +1476,7 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial(core)]
     async fn loop_restores_current_runtime_context_after_compaction() {
+        use peko_providers::{MockResponse, StopReason, StreamEvent};
         use peko_session::compaction::{
             BackgroundCompactorFactory, CompactionConfig, CompactionEntry, CompactionPhase,
             CompactionRequest, CompactionResponse, CompactionResult, CompactionState,
@@ -1579,11 +1580,31 @@ mod tests {
             )
             .unwrap();
             let (provider, mock) = mock_provider();
-            mock.queue_tool_call(
-                "read-1",
-                "Read",
-                serde_json::json!({ "file_path": temp.path().join("kb/index.md") }),
-            );
+            // The provider counts the long message, as a real one does.
+            mock.queue_stream_response(MockResponse::Stream(vec![
+                StreamEvent::ToolCallStart { content_index: 0 },
+                StreamEvent::ToolCallEnd {
+                    content_index: 0,
+                    tool_call: ContentBlock::ToolCall {
+                        id: "read-1".to_string(),
+                        name: "Read".to_string(),
+                        arguments: serde_json::json!({
+                            "file_path": temp.path().join("kb/index.md")
+                        }),
+                    },
+                },
+                StreamEvent::Usage {
+                    input: 26_000,
+                    output: 20,
+                    total: 26_020,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
+                    reasoning_output_tokens: 0,
+                },
+                StreamEvent::Done {
+                    stop_reason: StopReason::ToolUse,
+                },
+            ]));
             mock.queue_text("Checked the release evidence.");
             let agent = Arc::new(
                 Agent::new_for_test(
@@ -1597,10 +1618,10 @@ mod tests {
             );
             let phases = Arc::new(Mutex::new(Vec::new()));
             let config = CompactionConfig {
-                // Force mid-turn compaction after the first tool result;
+                // The message is over this after the first tool result;
                 // the backend separately gates pre-turn compaction.
                 enabled: phase == CompactionPhase::MidTurn,
-                auto_threshold_percent: 0,
+                auto_threshold_percent: 5,
                 ..Default::default()
             };
             let loop_ = AgenticLoop::new(
@@ -1616,7 +1637,13 @@ mod tests {
             .await;
             let session = test_session("context-recovery", temp.path()).await;
             loop_
-                .run_with_resume("Check the release", Vec::new(), |_| {}, &session, None)
+                .run_with_resume(
+                    &format!("Check the release {}", "x".repeat(100_000)),
+                    Vec::new(),
+                    |_| {},
+                    &session,
+                    None,
+                )
                 .await
                 .unwrap();
 
@@ -2070,6 +2097,7 @@ mod tests {
             },
             completed_at: Utc::now(),
             parent_session_key: session_id.clone(),
+            from_memory_run: false,
         });
 
         let result = loop_
@@ -2216,6 +2244,7 @@ mod tests {
             },
             completed_at: chrono::Utc::now(),
             parent_session_key: session_id.clone(),
+            from_memory_run: false,
         });
 
         let result = loop_
@@ -4165,5 +4194,371 @@ mod tests {
         // No assertion on a sink — the run simply doesn't emit
         // audit events. The test passes as long as the loop
         // succeeds without panicking on the missing sink.
+    }
+
+    // ===================================================================
+    // Summaries in a plain chat: one model call a turn, so the loop is at
+    // the top of an iteration only once.
+    // ===================================================================
+
+    /// A model that answers every turn at length and writes a summary when
+    /// asked for one. It keeps what it was sent.
+    struct ChattyModel {
+        /// Whether a summary is finished only after the reply it runs
+        /// beside, as with a real model.
+        slow_summaries: bool,
+        /// The context window its catalog entry gives.
+        window: Option<u32>,
+        /// Never finishes a summary.
+        stuck: std::sync::atomic::AtomicBool,
+        replies: tokio::sync::watch::Sender<usize>,
+        chats: Mutex<Vec<Vec<LlmMessage>>>,
+        summary_prompts: Mutex<Vec<String>>,
+    }
+
+    impl ChattyModel {
+        fn new(slow_summaries: bool) -> Arc<Self> {
+            Self::with_window(slow_summaries, None)
+        }
+
+        fn with_window(slow_summaries: bool, window: Option<u32>) -> Arc<Self> {
+            Arc::new(Self {
+                slow_summaries,
+                window,
+                stuck: false.into(),
+                replies: tokio::sync::watch::channel(0).0,
+                chats: Mutex::default(),
+                summary_prompts: Mutex::default(),
+            })
+        }
+    }
+
+    const SUMMARY_USAGE: u64 = 1_000_000;
+
+    fn texts(messages: &[LlmMessage]) -> Vec<&str> {
+        messages
+            .iter()
+            .flat_map(|m| &m.content)
+            .filter_map(|b| match b {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn said(who: &str, turn: usize) -> String {
+        let chars = if who == "user" { 40_000 } else { 4_000 };
+        format!("[{who}-{turn}] {}", "x".repeat(chars))
+    }
+
+    #[async_trait::async_trait]
+    impl peko_engine::ProviderView for ChattyModel {
+        fn name(&self) -> &str {
+            "chatty"
+        }
+        fn model_id(&self) -> String {
+            "chatty-1".into()
+        }
+        fn context_window(&self) -> Option<u32> {
+            self.window
+        }
+        fn supports_native_tools(&self) -> bool {
+            true
+        }
+        fn supports_prompt_cache_control(&self) -> bool {
+            false
+        }
+        fn spec(&self) -> Option<peko_providers::spec::ModelSpec> {
+            None
+        }
+        async fn chat_with_tools(
+            &self,
+            _: &str,
+            messages: &[LlmMessage],
+            _: &[peko_provider_api::ToolDefinition],
+            _: &peko_provider_api::ChatOptions,
+        ) -> anyhow::Result<peko_provider_api::ChatResponse> {
+            let mut replies = self.replies.subscribe();
+            let number = {
+                let mut prompts = self.summary_prompts.lock().unwrap();
+                prompts.push(texts(messages).concat());
+                prompts.len()
+            };
+            if self.stuck.load(std::sync::atomic::Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
+            if self.slow_summaries {
+                replies.changed().await?;
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            Ok(peko_provider_api::ChatResponse {
+                content: vec![ContentBlock::Text {
+                    text: format!("Summary number {number}."),
+                }],
+                tool_calls: vec![],
+                stop_reason: StopReason::Stop,
+                usage: peko_message::TokenUsage {
+                    input: SUMMARY_USAGE,
+                    ..Default::default()
+                },
+                provider: "chatty".into(),
+                model: "chatty-1".into(),
+            })
+        }
+        async fn stream_with_tools(
+            &self,
+            _: &str,
+            messages: &[LlmMessage],
+            _: &[peko_provider_api::ToolDefinition],
+            _: &peko_provider_api::ChatOptions,
+        ) -> anyhow::Result<
+            std::pin::Pin<
+                Box<
+                    dyn futures::Stream<Item = anyhow::Result<peko_provider_api::StreamEvent>>
+                        + Send,
+                >,
+            >,
+        > {
+            let turn = {
+                let mut chats = self.chats.lock().unwrap();
+                chats.push(messages.to_vec());
+                chats.len()
+            };
+            self.replies.send_modify(|n| *n += 1);
+            let delta = said("reply", turn);
+            let input = texts(messages).iter().map(|t| t.len() as u64 / 4).sum();
+            let output = delta.len() as u64 / 4;
+            Ok(Box::pin(futures::stream::iter(
+                [
+                    peko_provider_api::StreamEvent::TextDelta {
+                        content_index: 0,
+                        delta,
+                    },
+                    peko_provider_api::StreamEvent::Usage {
+                        input,
+                        output,
+                        total: input + output,
+                        cache_creation_input_tokens: 0,
+                        cache_read_input_tokens: 0,
+                        reasoning_output_tokens: 0,
+                    },
+                    peko_provider_api::StreamEvent::Done {
+                        stop_reason: StopReason::Stop,
+                    },
+                ]
+                .map(Ok),
+            )))
+        }
+    }
+
+    async fn chatty_loop(model: &Arc<ChattyModel>, home: &std::path::Path) -> AgenticLoop {
+        peko_identity::init_test_env();
+        let tooling = test_tooling().await;
+        let agent = Agent::new_for_test(test_agent_config("chatty"), home, tooling.clone())
+            .await
+            .unwrap();
+        AgenticLoop::new(
+            Arc::new(agent),
+            model.clone(),
+            tooling,
+            Arc::new(BackgroundCompactorFactoryAdapter::new(model.clone())),
+            peko_engine::CompactionConfig {
+                // About four turns of `said` in the assumed window.
+                auto_threshold_percent: 20,
+                cooldown_seconds: 0,
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    /// One turn, loading the chat from its file as every turn does.
+    async fn chat_turn(
+        loop_: &AgenticLoop,
+        session: &Arc<RwLock<Session>>,
+        turn: usize,
+    ) -> peko_engine::AgenticResult {
+        let history = session.read().await.load_history().await.unwrap();
+        loop_
+            .run_with_resume(&said("user", turn), vec![], |_| {}, session, Some(history))
+            .await
+            .unwrap()
+    }
+
+    /// The summary a request carries, by its number.
+    fn summary_in(request: &[LlmMessage]) -> usize {
+        texts(request)
+            .iter()
+            .filter(|t| t.starts_with("[Conversation Summary"))
+            .find_map(|t| {
+                let (_, rest) = t.split_once("Summary number ")?;
+                rest.split_once('.')?.0.parse().ok()
+            })
+            .unwrap_or(0)
+    }
+
+    async fn plain_chat_is_summarized_without_losing_anything(slow_summaries: bool) {
+        let model = ChattyModel::new(slow_summaries);
+        let home = TempDir::new().unwrap();
+        let loop_ = chatty_loop(&model, home.path()).await;
+        let session = test_session("chatty", home.path()).await;
+
+        // Seven summaries, then on from the 100th.
+        let mut turn = 0;
+        for (counter, until) in [(0, 7), (99, 102)] {
+            session
+                .write()
+                .await
+                .store_compaction_limits_state(peko_session::compaction::CompactionLimitsState {
+                    compaction_count: counter,
+                    ..Default::default()
+                })
+                .await;
+            let first_turn = turn;
+            loop {
+                turn += 1;
+                assert!(turn - first_turn < 60, "summaries are not installed");
+                let prompts_before = model.summary_prompts.lock().unwrap().len();
+                let result = chat_turn(&loop_, &session, turn).await;
+                assert!(result.success);
+                assert_eq!(result.final_answer, said("reply", turn));
+                let asked = model.summary_prompts.lock().unwrap().len() - prompts_before;
+                assert_eq!(
+                    result.usage.input / SUMMARY_USAGE,
+                    asked as u64,
+                    "turn {turn}: what its summary used is counted"
+                );
+                let state = session.write().await.compaction_limits_state().await;
+                if state.compaction_count >= until {
+                    break;
+                }
+            }
+        }
+
+        let chats = model.chats.lock().unwrap();
+        let prompts = model.summary_prompts.lock().unwrap();
+        let mut installed = 0;
+        for (i, request) in chats.iter().enumerate().skip(1) {
+            let turn = i + 1;
+            let sent = texts(request);
+            let number = summary_in(request);
+            if number != summary_in(&chats[i - 1]) {
+                installed += 1;
+                let size = |r: &[LlmMessage]| texts(r).iter().map(|t| t.len()).sum::<usize>();
+                assert!(
+                    size(request) < size(&chats[i - 1]),
+                    "turn {turn}: shorter after summary {number}"
+                );
+            }
+            for earlier in 1..turn {
+                for who in ["user", "reply"] {
+                    let whole = said(who, earlier);
+                    let present = sent.contains(&whole.as_str());
+                    let mark = format!("[{who}-{earlier}]");
+                    let summarized = prompts[..number].iter().any(|p| p.contains(&mark));
+                    assert!(
+                        present || summarized,
+                        "turn {turn}: {mark} is neither sent nor in summary {number}"
+                    );
+                    // A summary made before this turn's own reply already
+                    // counts the new message among the recent ones.
+                    let new_summary = number != summary_in(&chats[i - 1]);
+                    if earlier == turn - 1 && (who == "reply" || slow_summaries || !new_summary) {
+                        assert!(present, "turn {turn}: {mark} is sent as it was");
+                    }
+                    assert!(
+                        sent.iter().filter(|t| **t == whole).count() < 2,
+                        "turn {turn}: {mark} is sent once"
+                    );
+                }
+            }
+        }
+        assert!(installed >= 9, "only {installed} summaries were used");
+        // A chat just summarized is not summarized again at once.
+        assert!(
+            prompts.len() * 2 < chats.len(),
+            "{} summaries in {} turns",
+            prompts.len(),
+            chats.len()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial(core)]
+    async fn a_summary_finished_after_the_reply_shortens_a_plain_chat() {
+        plain_chat_is_summarized_without_losing_anything(true).await;
+    }
+
+    /// A conversation's agent runs on the model it was handed and carries
+    /// no resolver. It still goes by that model's own window, and never by
+    /// more than what is assumed for a model that names none.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial(core)]
+    async fn a_conversation_goes_by_its_models_window() {
+        for (window, used) in [
+            (Some(100_000), 100_000),
+            (Some(1_000_000), 300_000),
+            (None, 300_000),
+        ] {
+            let model = ChattyModel::with_window(false, window);
+            let home = TempDir::new().unwrap();
+            let loop_ = chatty_loop(&model, home.path()).await;
+            let session = test_session("chatty", home.path()).await;
+            for turn in 1..=4 {
+                chat_turn(&loop_, &session, turn).await;
+            }
+            assert_eq!(session.read().await.model_context_limit, Some(used));
+            // Three turns are over a fifth of the small window only.
+            assert_eq!(
+                !model.summary_prompts.lock().unwrap().is_empty(),
+                used == 100_000,
+                "window {window:?}"
+            );
+        }
+    }
+
+    /// The reply is out and saved: a stop ends only the wait for the
+    /// summary.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial(core)]
+    async fn a_stop_while_waiting_for_a_summary_keeps_the_reply() {
+        let model = ChattyModel::new(false);
+        let home = TempDir::new().unwrap();
+        let stop = tokio_util::sync::CancellationToken::new();
+        let loop_ = chatty_loop(&model, home.path())
+            .await
+            .with_cancel_token(stop.clone());
+        let session = test_session("chatty", home.path()).await;
+        model.stuck.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut turn = 0;
+        let started = loop {
+            turn += 1;
+            assert!(turn < 40, "no summary was asked for");
+            let next = chat_turn(&loop_, &session, turn);
+            tokio::pin!(next);
+            tokio::select! {
+                _ = &mut next => {}
+                () = tokio::time::sleep(std::time::Duration::from_secs(2)) => {
+                    let started = std::time::Instant::now();
+                    stop.cancel();
+                    let result = next.await;
+                    assert!(result.success);
+                    assert_eq!(result.final_answer, said("reply", turn));
+                    break started;
+                }
+            }
+        };
+        assert!(started.elapsed().as_secs() < 5);
+        assert_eq!(model.summary_prompts.lock().unwrap().len(), 1);
+        let history = session.read().await.load_history().await.unwrap();
+        let reply = said("reply", turn);
+        assert!(texts(&history).contains(&reply.as_str()));
+        assert_eq!(summary_in(&history), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial(core)]
+    async fn a_summary_finished_before_the_reply_shortens_a_plain_chat() {
+        plain_chat_is_summarized_without_losing_anything(false).await;
     }
 }

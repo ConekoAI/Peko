@@ -101,6 +101,13 @@ impl SessionInbox {
             .count()
     }
 
+    /// Whether an answer to the nightly memory pass is waiting.
+    pub async fn memory_run_waiting(&self) -> bool {
+        self.lock()
+            .iter()
+            .any(|i| matches!(i, InboxItem::Completion(e) if e.from_memory_run))
+    }
+
     /// Total number of items in the inbox (for testing/metrics).
     pub async fn len(&self) -> usize {
         self.lock().len()
@@ -153,6 +160,7 @@ impl AsyncInboxLike for SessionInbox {
                 status: e.status,
                 completed_at: e.completed_at,
                 parent_session_key: e.parent_session_key,
+                from_memory_run: e.from_memory_run,
             }),
             AsyncInboxItem::Steering(m) => InboxItem::Steering(SteeringMessage {
                 id: m.id,
@@ -166,6 +174,10 @@ impl AsyncInboxLike for SessionInbox {
 
     async fn peer_messages_waiting(&self) -> usize {
         SessionInbox::peer_messages_waiting(self).await
+    }
+
+    async fn memory_run_waiting(&self) -> bool {
+        SessionInbox::memory_run_waiting(self).await
     }
 
     async fn len(&self) -> usize {
@@ -188,6 +200,7 @@ mod tests {
             },
             completed_at: chrono::Utc::now(),
             parent_session_key: session.to_string(),
+            from_memory_run: false,
         }
     }
 

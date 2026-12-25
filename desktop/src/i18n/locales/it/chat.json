@@ -218,7 +218,13 @@
     "replyWithheld": "Una risposta è stata trattenuta: le regole del proprietario non la consentono.",
     "budgetSpent": "Questo peko ha speso quanto può spendere per questa conversazione. Risponderà di nuovo il {{when}}.",
     "pausedUntil": "Questa conversazione è in pausa fino al {{when}}.",
-    "paused": "Questa conversazione è in pausa."
+    "paused": "Questa conversazione è in pausa.",
+    "modelKeyRefused": "{{peko}} non può usare il suo modello: il fornitore ha rifiutato la chiave. Finché non si risolve, le sue attività pianificate riprovano circa una volta all'ora. Salva una chiave valida o scegli un altro modello e riprenderanno da sole.",
+    "modelNoKey": "{{peko}} non può usare il suo modello: non c'è una chiave per questo modello. Finché non si risolve, le sue attività pianificate riprovano circa una volta all'ora. Salva una chiave valida o scegli un altro modello e riprenderanno da sole.",
+    "modelNotSetUp": "{{peko}} non può usare il suo modello: il modello non è configurato qui o il suo fornitore non lo offre. Finché non si risolve, le sue attività pianificate riprovano circa una volta all'ora. Salva una chiave valida o scegli un altro modello e riprenderanno da sole.",
+    "jobKeyRefused": "L'attività pianificata \"{{job}}\" di {{peko}} non può usare il modello che le è assegnato: il fornitore ha rifiutato la chiave. Finché non si risolve, riprova circa una volta all'ora. Salva una chiave valida o chiedi a {{peko}} di assegnare un altro modello all'attività e riprenderà da sola.",
+    "jobNoKey": "L'attività pianificata \"{{job}}\" di {{peko}} non può usare il modello che le è assegnato: non c'è una chiave per questo modello. Finché non si risolve, riprova circa una volta all'ora. Salva una chiave valida o chiedi a {{peko}} di assegnare un altro modello all'attività e riprenderà da sola.",
+    "jobNotSetUp": "L'attività pianificata \"{{job}}\" di {{peko}} non può usare il modello che le è assegnato: il modello non è configurato qui o il suo fornitore non lo offre. Finché non si risolve, riprova circa una volta all'ora. Salva una chiave valida o chiedi a {{peko}} di assegnare un altro modello all'attività e riprenderà da sola."
   },
   "select": {
     "select": "Seleziona",

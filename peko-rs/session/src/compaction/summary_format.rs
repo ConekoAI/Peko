@@ -46,6 +46,12 @@ pub struct CompactionDetails {
     /// rendered exactly as before).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_messages: Option<Vec<String>>,
+    /// The last event of the session the summary covers. What was said
+    /// after it, up to the compaction itself, was kept as it was, and the
+    /// next run has to load it. `None` in older files, where a run loads
+    /// only what follows the compaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summarized_through: Option<String>,
 }
 
 impl Default for CompactionDetails {
@@ -56,6 +62,7 @@ impl Default for CompactionDetails {
             image_token_count: 0,
             phase: CompactionPhase::PreTurn,
             user_messages: None,
+            summarized_through: None,
         }
     }
 }
@@ -235,6 +242,7 @@ pub fn extract_file_ops_from_messages(messages: &[peko_message::LlmMessage]) -> 
         // Fix #6's preserved user messages are collected by
         // `Compactor::compact` (budget-aware), not by this scan.
         user_messages: None,
+        summarized_through: None,
     }
 }
 
@@ -278,6 +286,7 @@ mod tests {
     fn test_format_summary_with_file_ops() {
         let summary = "## Goal\nTest goal".to_string();
         let details = CompactionDetails {
+            summarized_through: None,
             read_files: vec!["src/main.rs".to_string(), "src/lib.rs".to_string()],
             modified_files: vec!["src/main.rs".to_string()],
             image_token_count: 0,
@@ -391,6 +400,7 @@ mod tests {
     #[test]
     fn test_cumulative_details_merge() {
         let prev = CompactionDetails {
+            summarized_through: None,
             read_files: vec!["a.rs".to_string()],
             modified_files: vec!["b.rs".to_string()],
             image_token_count: 0,
@@ -417,6 +427,7 @@ mod tests {
     #[test]
     fn test_details_merge_deduplicates() {
         let mut d1 = CompactionDetails {
+            summarized_through: None,
             read_files: vec!["a.rs".to_string()],
             modified_files: vec![],
             image_token_count: 0,
@@ -424,6 +435,7 @@ mod tests {
             user_messages: None,
         };
         let d2 = CompactionDetails {
+            summarized_through: None,
             read_files: vec!["a.rs".to_string(), "b.rs".to_string()],
             modified_files: vec![],
             image_token_count: 1500,

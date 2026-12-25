@@ -33,12 +33,13 @@ use tracing::info;
 // All cron-related code (root, daemon, integration tests, CLI commands,
 // IPC handlers) imports from `peko_cron::*` directly.
 pub use tools::{
-    calculate_next_interval_anchored, calculate_next_run, global_runtime, interval_catch_up_slot,
-    normalize_cron_expr, render_job_list, resolve_schedule_kind, seeded_job_refusal,
-    set_global_runtime, status_resets_failures, CronJob, CronJobAction, CronRuntime, CronTool,
-    FireWhen, JobPatch, ScheduleKind, ATTENTION_MAX_QUIET_MS, DEFAULT_MAX_RETRIES, DEFERRED_STATUS,
-    INTERRUPTED_STATUS, QUIET_MAX_WAIT_MS, QUIET_STATUS, QUIET_STRETCH_MS, SEEDED_JOB_IDS,
-    SKIPPED_STATUS, STOPPED_STATUS,
+    calculate_next_interval_anchored, calculate_next_run, global_runtime, idle_try_is_too_soon,
+    interval_catch_up_slot, next_hourly_try, normalize_cron_expr, render_job_list,
+    resolve_schedule_kind, seeded_job_refusal, set_global_runtime, status_resets_failures, CronJob,
+    CronJobAction, CronRuntime, CronTool, FireWhen, JobPatch, ScheduleKind, ATTENTION_MAX_QUIET_MS,
+    DEFAULT_MAX_RETRIES, DEFERRED_STATUS, INTERRUPTED_STATUS, MODEL_UNUSABLE_STATUS,
+    QUIET_MAX_WAIT_MS, QUIET_STATUS, QUIET_STRETCH_MS, SEEDED_JOB_IDS, SKIPPED_STATUS,
+    STOPPED_STATUS,
 };
 
 pub use idle::IdleDetector;
@@ -299,17 +300,140 @@ impl CronScheduler {
             let Some(job) = db.jobs.iter_mut().find(|j| j.id == job_id) else {
                 return Ok(((), false));
             };
-            job.last_run = Some(Utc::now());
-            job.last_status = Some(status.to_string());
-            job.next_run = next_run;
-            job.run_count += 1;
             // Retry-budget accounting: a success resets the counter; a
             // failure (failed, timed out, …) bumps it; an interrupted or
             // skipped run leaves it. The engine consults
             // `consecutive_failures` after this call to decide whether to
             // disable the job.
-            count_failure(job, status);
+            settle_run(job, status, next_run);
             Ok(((), true))
+        })
+    }
+
+    /// [`Self::update_job_after_run`] for a run whose model cannot be used
+    /// ([`MODEL_UNUSABLE_STATUS`]). At its retry budget the job is not
+    /// switched off: its next fire is `hourly` instead of `next_run`.
+    ///
+    /// Returns whether the owner is to be told: this fire is what slowed
+    /// the job, and no other of the peko's jobs on the same model
+    /// ([`CronJob::own_model`]) was slowed already. Read and written in one
+    /// step, so jobs that fail together tell them once.
+    pub fn record_model_unusable(
+        &self,
+        job_id: &str,
+        next_run: DateTime<Utc>,
+        hourly: DateTime<Utc>,
+    ) -> Result<bool> {
+        self.mutate(|db| {
+            let Some(at) = db.jobs.iter().position(|j| j.id == job_id) else {
+                return Ok((false, false));
+            };
+            let model = db.jobs[at].own_model();
+            let waited = db
+                .jobs
+                .iter()
+                .any(|j| j.waits_for_model() && j.own_model() == model);
+            let job = &mut db.jobs[at];
+            settle_run(job, MODEL_UNUSABLE_STATUS, next_run);
+            if job.waits_for_model() {
+                job.next_run = hourly;
+            }
+            Ok((job.waits_for_model() && !waited, true))
+        })
+    }
+
+    /// Bring a job that waits for a model forward, because the owner
+    /// changed the key or the model. An interval job fires now, at the
+    /// latest slot of its grid, so the grid stays, and so does a one-shot
+    /// whose time has come. A calendar job goes back to its next regular
+    /// time: the hour is part of what it was asked for. An idle job, which
+    /// its peko's idleness starts, is left alone, like any job that does
+    /// not wait for a model. Returns whether the job moved.
+    pub fn retry_model_now(&self, job_id: &str, now: DateTime<Utc>) -> Result<bool> {
+        self.mutate(|db| {
+            let Some(job) = db
+                .jobs
+                .iter_mut()
+                .find(|j| j.id == job_id && j.waits_for_model() && j.next_run > now)
+            else {
+                return Ok((false, false));
+            };
+            job.next_run = match &job.schedule {
+                ScheduleKind::Every { every_ms } if *every_ms > 0 => {
+                    let ahead = (job.next_run - now).num_milliseconds();
+                    let step = i64::try_from(*every_ms).unwrap_or(i64::MAX);
+                    let slots = ahead / step + 1;
+                    job.next_run - chrono::Duration::milliseconds(slots.saturating_mul(step))
+                }
+                ScheduleKind::At { at }
+                    if chrono::DateTime::parse_from_rfc3339(at).is_ok_and(|at| at <= now) =>
+                {
+                    now
+                }
+                ScheduleKind::Cron { .. } => {
+                    let regular = calculate_next_run(&job.schedule, now)?;
+                    if regular >= job.next_run {
+                        return Ok((false, false));
+                    }
+                    regular
+                }
+                _ => return Ok((false, false)),
+            };
+            Ok((true, true))
+        })
+    }
+
+    /// Turn on a job that its failed runs switched off (0.20.0 and earlier
+    /// did that to a job whose model could not be used), if one of the runs
+    /// that did it failed for a reason that no longer does: `forgiven` is
+    /// given what the run recorded. Not a job its owner paused, which stops
+    /// before it reaches its limit, and not one with a
+    /// [`MODEL_UNUSABLE_STATUS`], which only a pause stops. Its failure
+    /// count starts again, so a later pause is told apart too. It fires at
+    /// its next regular time. Returns whether the job was turned on.
+    pub fn resume_switched_off(
+        &self,
+        job_id: &str,
+        now: DateTime<Utc>,
+        forgiven: impl Fn(&str) -> bool,
+    ) -> Result<bool> {
+        self.mutate(|db| {
+            let Some(job) = db.jobs.iter_mut().find(|j| {
+                j.id == job_id
+                    && !j.enabled
+                    && j.last_status.as_deref() == Some("failed")
+                    && j.consecutive_failures >= j.retry_budget().max(1)
+            }) else {
+                return Ok((false, false));
+            };
+            let mut runs: Vec<&CronRun> = db
+                .runs
+                .iter()
+                .filter(|run| run.job_id == job_id && run.finished_at.is_some())
+                .collect();
+            runs.sort_by_key(|run| std::cmp::Reverse(run.started_at));
+            let undone = runs
+                .iter()
+                .take(job.retry_budget() as usize)
+                .filter(|run| run.status == "failed")
+                .any(|run| {
+                    [&run.output, &run.error]
+                        .into_iter()
+                        .flatten()
+                        .any(|s| forgiven(s))
+                });
+            if !undone {
+                return Ok((false, false));
+            }
+            job.enabled = true;
+            job.consecutive_failures = 0;
+            job.next_run = match &job.schedule {
+                ScheduleKind::Every { every_ms } => {
+                    calculate_next_interval_anchored(job.next_run, *every_ms, now)
+                }
+                schedule => calculate_next_run(schedule, now)?,
+            };
+            Ok((true, true))
         })
     }
 
@@ -323,7 +447,7 @@ impl CronScheduler {
                 return Ok((false, false));
             };
             job.next_run = next_run;
-            job.last_status = Some(QUIET_STATUS.to_string());
+            note_status(job, QUIET_STATUS);
             Ok((true, true))
         })
     }
@@ -338,7 +462,7 @@ impl CronScheduler {
                 return Ok((false, false));
             };
             job.next_run = next_run;
-            job.last_status = Some(DEFERRED_STATUS.to_string());
+            note_status(job, DEFERRED_STATUS);
             Ok((true, true))
         })
     }
@@ -376,8 +500,8 @@ impl CronScheduler {
                 return Ok((false, false));
             };
             job.last_run = Some(Utc::now());
-            job.last_status = Some(status.to_string());
             count_failure(job, status);
+            note_status(job, status);
             Ok((true, true))
         })
     }
@@ -541,14 +665,43 @@ impl CronScheduler {
     }
 }
 
+/// Write a finished run onto its `job`.
+fn settle_run(job: &mut CronJob, status: &str, next_run: DateTime<Utc>) {
+    job.last_run = Some(Utc::now());
+    job.next_run = next_run;
+    job.run_count += 1;
+    count_failure(job, status);
+    note_status(job, status);
+}
+
 /// Move `job`'s consecutive-failure count for a run that ended `status`
-/// ([`tools::status_resets_failures`]).
+/// ([`tools::status_resets_failures`]). Called before [`note_status`].
 fn count_failure(job: &mut CronJob, status: &str) {
     match tools::status_resets_failures(status) {
         Some(true) => job.consecutive_failures = 0,
+        // Runs that never got a model are not part of the row that
+        // switches the job off: one ordinary failure after a week of a bad
+        // key would.
+        Some(false)
+            if status != MODEL_UNUSABLE_STATUS
+                && job.last_status.as_deref() == Some(MODEL_UNUSABLE_STATUS) =>
+        {
+            job.consecutive_failures = 1;
+        }
         Some(false) => job.consecutive_failures += 1,
         None => {}
     }
+}
+
+/// Set `job`'s `last_status`. A fire that was held back or cut short says
+/// nothing about a model that cannot be used, so that stays on the job
+/// until a run gets further: the owner is told once per spell by it.
+fn note_status(job: &mut CronJob, status: &str) {
+    let says_nothing = status == QUIET_STATUS || tools::status_resets_failures(status).is_none();
+    if says_nothing && job.last_status.as_deref() == Some(MODEL_UNUSABLE_STATUS) {
+        return;
+    }
+    job.last_status = Some(status.to_string());
 }
 
 /// Apply `patch` to `job`, validating the result the way `add_job`
@@ -1141,6 +1294,267 @@ mod tests {
         let job = scheduler.get_job("a").unwrap().unwrap();
         assert_eq!(job.consecutive_failures, 2);
         assert_eq!(job.run_count, 2);
+    }
+
+    /// A model that cannot be used slows the job at its limit, and the
+    /// owner is told by the first job it slows only.
+    #[test]
+    fn a_job_without_a_usable_model_slows_down_instead_of_stopping() {
+        let temp_dir = TempDir::new().unwrap();
+        let scheduler = CronScheduler::new(temp_dir.path().join("cron.json")).unwrap();
+        scheduler.add_job(&make_job("a", Some(2))).unwrap();
+        scheduler.add_job(&make_job("b", Some(1))).unwrap();
+        let now = Utc::now();
+        let (next, hourly) = (
+            now + chrono::Duration::minutes(10),
+            now + chrono::Duration::hours(1),
+        );
+        let fail = |id: &str| scheduler.record_model_unusable(id, next, hourly).unwrap();
+        let job = |id: &str| scheduler.get_job(id).unwrap().unwrap();
+        assert!(!fail("a"));
+        assert_eq!(
+            (job("a").next_run, job("a").waits_for_model()),
+            (next, false)
+        );
+        assert!(fail("a"), "the first job slowed");
+        assert_eq!((job("a").next_run, job("a").enabled), (hourly, true));
+        assert!(!fail("a"), "slowed already");
+        assert!(!fail("b"), "another job of the same peko");
+        assert!(job("b").waits_for_model());
+
+        // Held back or cut short, it still waits for its model.
+        scheduler.record_quiet("a", hourly).unwrap();
+        scheduler.record_deferred("a", hourly).unwrap();
+        scheduler
+            .set_job_last_status("a", INTERRUPTED_STATUS)
+            .unwrap();
+        assert!(job("a").waits_for_model());
+
+        // An ordinary failure starts its own row; it is not the fourth.
+        scheduler.update_job_after_run("a", "failed", next).unwrap();
+        assert_eq!(job("a").consecutive_failures, 1);
+        scheduler
+            .update_job_after_run("b", "success", next)
+            .unwrap();
+        assert!(!job("b").waits_for_model());
+        assert!(fail("b"), "a new spell");
+        scheduler.set_job_enabled("b", false).unwrap();
+        assert!(!job("b").waits_for_model(), "paused by its owner");
+    }
+
+    #[test]
+    fn a_changed_model_fires_only_the_jobs_that_wait_for_it() {
+        let temp_dir = TempDir::new().unwrap();
+        let scheduler = CronScheduler::new(temp_dir.path().join("cron.json")).unwrap();
+        let now = Utc::now();
+        let slot = now + chrono::Duration::minutes(47);
+        let every = |minutes: u64| ScheduleKind::Every {
+            every_ms: minutes * 60_000,
+        };
+        let daily = ScheduleKind::Cron {
+            expr: "0 9 * * *".into(),
+            tz: None,
+        };
+        for (id, schedule, slowed, enabled) in [
+            ("grid", every(10), true, true),
+            ("daily", daily.clone(), true, true),
+            ("idle", ScheduleKind::Idle { minutes: 5 }, true, true),
+            ("healthy", every(10), false, true),
+            ("paused", every(10), true, false),
+        ] {
+            let mut job = make_job(id, None);
+            job.schedule = schedule;
+            job.next_run = slot;
+            job.enabled = enabled;
+            if slowed {
+                job.last_status = Some(MODEL_UNUSABLE_STATUS.into());
+                job.consecutive_failures = 3;
+            }
+            scheduler.add_job(&job).unwrap();
+        }
+        let after = |id: &str| {
+            let moved = scheduler.retry_model_now(id, now).unwrap();
+            (moved, scheduler.get_job(id).unwrap().unwrap().next_run)
+        };
+        assert_eq!(
+            after("grid"),
+            (true, slot - chrono::Duration::minutes(50)),
+            "due, and on its own grid"
+        );
+        assert_eq!(
+            after("daily").1,
+            calculate_next_run(&daily, now).unwrap().min(slot),
+            "a calendar job waits for its own hour"
+        );
+        for id in ["idle", "healthy", "paused"] {
+            assert_eq!(after(id), (false, slot), "{id}");
+        }
+    }
+
+    /// The hourly try pushed a job that runs every five minutes an hour
+    /// away; a changed key brings back its next regular time, not this
+    /// minute.
+    #[test]
+    fn a_changed_model_gives_a_calendar_job_its_next_regular_time() {
+        let temp_dir = TempDir::new().unwrap();
+        let scheduler = CronScheduler::new(temp_dir.path().join("cron.json")).unwrap();
+        let at = |time: &str| {
+            chrono::DateTime::parse_from_rfc3339(time)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        let now = at("2026-12-25T22:03:00Z");
+        for (id, expr, held, expected) in [
+            (
+                "often",
+                "*/5 * * * *",
+                "2026-12-25T23:00:00Z",
+                "2026-12-25T22:05:00Z",
+            ),
+            (
+                "daily",
+                "0 9 * * *",
+                "2026-12-26T09:00:00Z",
+                "2026-12-26T09:00:00Z",
+            ),
+        ] {
+            let mut job = make_job(id, None);
+            job.schedule = ScheduleKind::Cron {
+                expr: expr.into(),
+                tz: Some("UTC".into()),
+            };
+            job.next_run = at(held);
+            job.last_status = Some(MODEL_UNUSABLE_STATUS.into());
+            job.consecutive_failures = 3;
+            scheduler.add_job(&job).unwrap();
+            let moved = scheduler.retry_model_now(id, now).unwrap();
+            assert_eq!(moved, held != expected, "{id}");
+            let next = scheduler.get_job(id).unwrap().unwrap().next_run;
+            assert_eq!(next, at(expected), "{id}");
+        }
+    }
+
+    /// A job pinned to a model of its own says nothing about the peko's.
+    #[test]
+    fn a_job_with_its_own_model_does_not_hide_another_problem() {
+        let temp_dir = TempDir::new().unwrap();
+        let scheduler = CronScheduler::new(temp_dir.path().join("cron.json")).unwrap();
+        let pinned = |id: &str, model: &str| {
+            let mut job = make_job(id, Some(1));
+            job.action = CronJobAction::Send {
+                message: "x".into(),
+                target: None,
+                model: Some(model.into()),
+                when: None,
+            };
+            job
+        };
+        let mut agent = make_job("agent", Some(1));
+        agent.action = CronJobAction::SpawnTool {
+            tool_name: "Agent".into(),
+            tool_params: serde_json::json!({"prompt": "x", "model": "gone"}),
+            wake_on_completion: None,
+            timeout_secs: None,
+        };
+        for job in [
+            pinned("a", "gone"),
+            agent,
+            pinned("other", "gone-too"),
+            make_job("plain", Some(1)),
+            make_job("plain-too", Some(1)),
+        ] {
+            scheduler.add_job(&job).unwrap();
+        }
+        let now = Utc::now();
+        let told = |id: &str| scheduler.record_model_unusable(id, now, now).unwrap();
+        assert!(told("a"));
+        assert!(!told("agent"), "the same model");
+        assert!(told("other"), "another model of its own");
+        assert!(told("plain"), "the peko's model");
+        assert!(!told("plain-too"));
+    }
+
+    /// A one-shot has one fire, so its first refused try already waits.
+    /// Genesis does not: boot arms it again from how it ended.
+    #[test]
+    fn a_one_shot_waits_for_its_model_and_tries_each_hour() {
+        let temp_dir = TempDir::new().unwrap();
+        let scheduler = CronScheduler::new(temp_dir.path().join("cron.json")).unwrap();
+        let slot = Utc::now() + chrono::Duration::minutes(5);
+        for id in ["reminder", "genesis"] {
+            let mut job = make_job(id, None);
+            job.schedule = ScheduleKind::At {
+                at: slot.to_rfc3339(),
+            };
+            job.next_run = slot;
+            job.delete_after_run = true;
+            scheduler.add_job(&job).unwrap();
+        }
+        let job = |id: &str| scheduler.get_job(id).unwrap().unwrap();
+        let started = slot + chrono::Duration::seconds(9);
+        let finished = started + chrono::Duration::seconds(5);
+        let hour = chrono::Duration::hours(1);
+        let regular = calculate_next_run(&job("reminder").schedule, finished).unwrap();
+        let hourly = next_hourly_try(&job("reminder"), regular, started, finished).unwrap();
+        assert!(
+            hourly > slot + hour - chrono::Duration::minutes(2),
+            "{hourly}"
+        );
+        assert!(hourly <= slot + hour, "{hourly}");
+        // Fired by hand before its time, it keeps its time.
+        let early = slot - chrono::Duration::minutes(3);
+        let regular = calculate_next_run(&job("reminder").schedule, early).unwrap();
+        assert_eq!(
+            next_hourly_try(&job("reminder"), regular, early, early).unwrap(),
+            slot
+        );
+        scheduler
+            .record_model_unusable("reminder", slot, slot)
+            .unwrap();
+        assert!(!scheduler.retry_model_now("reminder", early).unwrap());
+        assert_eq!(job("reminder").next_run, slot);
+
+        assert!(!scheduler
+            .record_model_unusable("reminder", regular, hourly)
+            .unwrap());
+        assert!(job("reminder").waits_for_model());
+        assert_eq!(job("reminder").next_run, hourly);
+        assert!(scheduler.retry_model_now("reminder", finished).unwrap());
+        assert_eq!(job("reminder").next_run, finished);
+        scheduler
+            .record_model_unusable("genesis", slot, hourly)
+            .unwrap();
+        assert!(!job("genesis").waits_for_model());
+    }
+
+    #[test]
+    fn an_hourly_try_keeps_to_the_jobs_own_times() {
+        let slot = chrono::DateTime::parse_from_rfc3339("2026-12-25T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let minutes = chrono::Duration::minutes;
+        let started = slot + chrono::Duration::seconds(9);
+        let finished = started + chrono::Duration::seconds(5);
+        let try_at = |schedule: ScheduleKind| {
+            let mut job = make_job("j", None);
+            job.next_run = slot;
+            job.schedule = schedule;
+            let regular = calculate_next_run(&job.schedule, finished).unwrap();
+            next_hourly_try(&job, regular, started, finished).unwrap()
+        };
+        let every = |m: u64| ScheduleKind::Every {
+            every_ms: m * 60_000,
+        };
+        let cron = |expr: &str| ScheduleKind::Cron {
+            expr: expr.into(),
+            tz: Some("UTC".into()),
+        };
+        assert_eq!(try_at(every(10)), slot + minutes(60));
+        assert_eq!(try_at(every(60)), slot + minutes(60), "loses no slot");
+        assert_eq!(try_at(every(180)), slot + minutes(180));
+        assert_eq!(try_at(cron("*/5 * * * *")), slot + minutes(60));
+        // Never outside the hours the job was given.
+        assert_eq!(try_at(cron("*/5 9-12 * * *")), slot + minutes(21 * 60));
     }
 
     #[test]

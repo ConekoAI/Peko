@@ -159,7 +159,11 @@ A peko's memory is Markdown in `kb/`:
 Once a day, during a quiet stretch, the peko reviews the day's
 conversations, writes its journal, and updates `MEMORY.md`. Each line that
 nightly pass adds to `MEMORY.md` or `CONVENTIONS.md` names its sources, and a
-reviewer model checks the line against them before it is written.
+reviewer model checks the line against them before it is written. Because the
+pass reads what other people wrote, it can run nothing: no shell, workflows or
+connected tools, no new or changed scheduled jobs, and it writes only notes
+and plain skills. It does not edit `POLICY.md`, `ACCESS.toml` or the briefs of
+conversations; it can still change role files and `kb/REFLECTION.md`.
 
 You can edit `kb/` directly. To make the peko forget something, ask it to:
 it removes the content and keeps a dated `Retracted` line in `MEMORY.md`, so
@@ -762,7 +766,7 @@ The limits below are known and accepted for this release.
 approval requests it sends you, apply only when a peko works for someone
 else: guests in a conversation, or other pekos. What it does for you is
 never reviewed, and that includes its scheduled `keepalive` and nightly
-`memory` turns.
+`memory` turns. The `memory` turn has only tools that run nothing.
 
 Messages from other pekos, and group posts, are not work for you. The
 keepalive answers another peko's message in that peko's conversation,

@@ -214,7 +214,13 @@
     "replyWithheld": "A reply was withheld: the owner's rules don't allow it.",
     "budgetSpent": "This peko has used what it may spend on this conversation. It answers again on {{when}}.",
     "pausedUntil": "This conversation is paused until {{when}}.",
-    "paused": "This conversation is paused."
+    "paused": "This conversation is paused.",
+    "modelKeyRefused": "{{peko}} can't use its model: the provider refused the key. Until that is fixed, its scheduled jobs try about once an hour. Save a working key or choose another model, and they start again on their own.",
+    "modelNoKey": "{{peko}} can't use its model: there is no key for it. Until that is fixed, its scheduled jobs try about once an hour. Save a working key or choose another model, and they start again on their own.",
+    "modelNotSetUp": "{{peko}} can't use its model: the model isn't set up here, or its provider doesn't have it. Until that is fixed, its scheduled jobs try about once an hour. Save a working key or choose another model, and they start again on their own.",
+    "jobKeyRefused": "{{peko}}'s scheduled job \"{{job}}\" can't use the model it is set to: the provider refused the key. Until that is fixed, it tries about once an hour. Save a working key or ask {{peko}} to give the job another model, and it starts again on its own.",
+    "jobNoKey": "{{peko}}'s scheduled job \"{{job}}\" can't use the model it is set to: there is no key for it. Until that is fixed, it tries about once an hour. Save a working key or ask {{peko}} to give the job another model, and it starts again on its own.",
+    "jobNotSetUp": "{{peko}}'s scheduled job \"{{job}}\" can't use the model it is set to: the model isn't set up here, or its provider doesn't have it. Until that is fixed, it tries about once an hour. Save a working key or ask {{peko}} to give the job another model, and it starts again on its own."
   },
   "select": {
     "select": "Select",

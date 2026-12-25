@@ -37,6 +37,7 @@ use crate::async_exec::executor::{
 };
 
 use peko_auth::ActorRef;
+use peko_message::{ContentBlock, LlmMessage, MessageRole};
 use peko_observability::Observability;
 use peko_session::manager::SessionManager;
 use peko_subject::PrincipalId;
@@ -2246,6 +2247,8 @@ impl SubagentExecutor {
             principal_id: self.principal_id.clone(),
             // Not listed as a task: the call that started the run is.
             compartment: peko_tools_core::Compartment::Detached,
+            // It delivers nothing itself (above).
+            from_memory_run: false,
             deliver_completion: false,
             progress: None,
         };
@@ -2479,10 +2482,14 @@ impl SubagentExecutor {
                     // `AgenticResult { interrupted: true }` —
                     // surface that as `Cancelled` instead of
                     // `Failed` so the parent's `peko async-list`
-                    // shows the right state.
-                    let cancelled = child_cancel_for_closure
-                        .as_ref()
-                        .is_some_and(tokio_util::sync::CancellationToken::is_cancelled);
+                    // shows the right state. A stop that came after the
+                    // answer was complete, while the run waited for a
+                    // summary, does not take the answer back.
+                    let answered = matches!(&result, Ok(output) if !output.interrupted);
+                    let cancelled = !answered
+                        && child_cancel_for_closure
+                            .as_ref()
+                            .is_some_and(tokio_util::sync::CancellationToken::is_cancelled);
                     let (status, output, error, token_usage): (
                         AsyncTaskStatus,
                         Option<String>,
@@ -2772,6 +2779,8 @@ impl SubagentExecutor {
 struct SubagentTaskOutput {
     final_answer: String,
     token_usage: Option<(usize, usize, usize)>,
+    /// A stop ended the run before its answer was complete.
+    interrupted: bool,
 }
 
 /// ADR-052 D3: apply the spawned role's Markdown body as the child
@@ -2792,6 +2801,26 @@ fn apply_role_prompt_override(
             config.role = role_name;
         }
     }
+}
+
+/// Whether a run is a scheduled job's fire.
+pub(crate) fn is_cron_fire(acting_for: Option<&peko_tools_core::ActingFor>) -> bool {
+    acting_for.is_some_and(|stamp| matches!(stamp.origin, peko_tools_core::Origin::Cron { .. }))
+}
+
+/// Whether `message` waits unanswered at the end of a session: an earlier
+/// try of the same scheduled job failed before it began. The next one goes
+/// on from there (an empty message), or a job that waits days for its model
+/// would leave a copy each hour and be asked as many times. Another job's
+/// message, or a person's, may have come after it.
+pub(crate) fn waits_at_the_end(history: &[LlmMessage], message: &str) -> bool {
+    let message = peko_tools_core::neutralize_runtime_tags(message);
+    history
+        .iter()
+        .rev()
+        .take_while(|m| m.role == MessageRole::User)
+        .flat_map(|m| &m.content)
+        .any(|block| matches!(block, ContentBlock::Text { text } if *text == message))
 }
 
 /// Execute a subagent task
@@ -2932,6 +2961,9 @@ async fn execute_subagent_task(
                     "# Subagent Task\n\n**Task:** {task_message}\n\n**Status:** Completed (no provider configured)\n\nThe subagent executed without an LLM provider."
                 ),
                 token_usage: None,
+                interrupted: cancel
+                    .as_ref()
+                    .is_some_and(tokio_util::sync::CancellationToken::is_cancelled),
             });
         }
     };
@@ -3131,6 +3163,7 @@ async fn execute_subagent_task(
         subagent = subagent.with_conversation_channel(channel);
     }
     // ADR-078: the stamp rides the agent; every tool call carries it.
+    let cron_fire = conversation && is_cron_fire(acting_for.as_ref());
     if let Some(stamp) = acting_for {
         subagent = subagent.with_acting_for(stamp);
     }
@@ -3198,6 +3231,9 @@ async fn execute_subagent_task(
     } else {
         None
     };
+    if cron_fire && waits_at_the_end(history.as_deref().unwrap_or_default(), &combined_prompt) {
+        combined_prompt.clear();
+    }
 
     // F39: subagent runs inside `QuotaScope::with(parent_quota_meter, ...)`
     // so the spawned `tokio::task`'s `StackedMeteredProvider::from_current_scope`
@@ -3246,11 +3282,12 @@ async fn execute_subagent_task(
     let mut prompt = combined_prompt;
     let mut run_media = user_media;
     let mut run_history = history;
-    // Where this run's own messages begin in the session: an empty answer
-    // is recovered only from them. A conversation's earlier turns are not
+    // When this run's own messages begin: an empty answer is recovered only
+    // from them. By time, not by place: a summary made during the run
+    // shortens the history. A conversation's earlier turns are not
     // this run's answer (2026-11-09: an empty keepalive reply re-posted
     // the previous turn's, and two pekos thanked each other in a loop).
-    let recover_from = run_history.as_ref().map_or(0, Vec::len);
+    let recover_from = chrono::Utc::now();
     let mut attempts: u32 = 0;
     let result = loop {
         let run_fut: std::pin::Pin<
@@ -3376,6 +3413,7 @@ async fn execute_subagent_task(
             Ok(SubagentTaskOutput {
                 final_answer,
                 token_usage,
+                interrupted: agentic_result.interrupted,
             })
         }
         Err(e) => {

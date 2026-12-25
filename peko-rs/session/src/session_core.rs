@@ -159,6 +159,18 @@ pub trait SessionCore: Send + Sync + 'static {
         let _ = session;
         None
     }
+
+    /// For each of `messages`, the id of the last stored event it holds,
+    /// or `None` when it is not in the session. The compaction driver
+    /// records with a summary how far the summary goes. Default: nothing
+    /// is known — implementors without storage compile unchanged.
+    async fn locate_messages(
+        session: &Self,
+        messages: &[peko_message::LlmMessage],
+    ) -> Result<Vec<Option<String>>> {
+        let _ = (session, messages);
+        Ok(Vec::new())
+    }
 }
 
 /// Caller-facing facade: takes `&self` (lock-encapsulated).
@@ -255,6 +267,14 @@ pub trait SessionView: Send + Sync + 'static {
     /// [`SessionCore::archived_pages_footer`].
     async fn archived_pages_footer(&self) -> Option<String> {
         None
+    }
+
+    /// See [`SessionCore::locate_messages`].
+    async fn locate_messages(
+        &self,
+        _messages: &[peko_message::LlmMessage],
+    ) -> Result<Vec<Option<String>>> {
+        Ok(Vec::new())
     }
 }
 
@@ -384,5 +404,13 @@ where
     async fn archived_pages_footer(&self) -> Option<String> {
         let guard = self.read().await;
         T::archived_pages_footer(&*guard).await
+    }
+
+    async fn locate_messages(
+        &self,
+        messages: &[peko_message::LlmMessage],
+    ) -> Result<Vec<Option<String>>> {
+        let guard = self.read().await;
+        T::locate_messages(&*guard, messages).await
     }
 }

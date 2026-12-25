@@ -128,6 +128,8 @@ impl AsyncExecutorRuntime {
             // principal so other principals' Async* surfaces can't see it.
             principal_id: self.principal_id.clone(),
             compartment: caller.map_or(Compartment::Detached, |c| c.acting_for().compartment),
+            from_memory_run: caller
+                .is_some_and(|c| crate::security::memory_gate::is_memory_run(&c.acting_for())),
             ..Default::default()
         };
 

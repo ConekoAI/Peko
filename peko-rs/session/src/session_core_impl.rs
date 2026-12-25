@@ -157,4 +157,11 @@ impl SessionCore for Session {
     async fn archived_pages_footer(session: &Self) -> Option<String> {
         Session::archived_pages_footer(session).await
     }
+
+    async fn locate_messages(
+        session: &Self,
+        messages: &[peko_message::LlmMessage],
+    ) -> anyhow::Result<Vec<Option<String>>> {
+        Session::locate_messages(session, messages).await
+    }
 }
