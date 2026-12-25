@@ -2513,7 +2513,12 @@ impl ChannelBindingSupervisor {
         // turn that posted its whole answer with `ChannelSend` posted it
         // again as its final text, and one that overlapped another
         // session's posts was never asked again (`drive_conversation_turn`).
-        let turns = Arc::new(turns.with_channel_port(Some(Arc::clone(&self.port))));
+        // The usage log is what a visitor's budget is checked against.
+        let turns = Arc::new(
+            turns
+                .with_channel_port(Some(Arc::clone(&self.port)))
+                .with_usage_log(Some(Arc::clone(self.principal_manager.usage_log()))),
+        );
         let turn_driver = Arc::new(PeerTurnDriver::new(
             Arc::clone(&turns),
             self.streaming_runs.clone(),
@@ -5561,6 +5566,89 @@ mod tests {
             assert!(text.contains(expected), "{text}");
             assert_eq!(sent, ask);
         }
+    }
+
+    /// A visitor's budget holds in a group too: over it, their post gets
+    /// no model call, they are told once, and everyone else is still
+    /// answered.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn a_visitors_spent_budget_holds_in_a_group_and_only_for_them() {
+        let t = crate::daemon::cron_engine::tests::Talking::new().await;
+        let port = t.manager.channel_port().unwrap();
+        std::fs::write(
+            t.principal.workspace_path.join("ACCESS.toml"),
+            "version = 2\n[visitors]\nbudget = \"0.50/day\"\n",
+        )
+        .unwrap();
+        let me = t.principal.id.clone();
+        let channel = port
+            .create(&me, CreateOpts::runtime("bakery"))
+            .await
+            .unwrap();
+        let ada = ActorRef::Visitor("ada".into());
+        let bob = ActorRef::Visitor("bob".into());
+        for person in [&ada, &bob] {
+            port.invite(&channel, &me, person).await.unwrap();
+        }
+        t.manager.usage_log().append(&crate::usage::UsageLine {
+            v: crate::usage::LINE_VERSION,
+            at: chrono::Utc::now(),
+            peko: me.0.clone(),
+            model: "mock".into(),
+            usage: peko_message::TokenUsage::default(),
+            cost: Some(0.75),
+            acting_for: Some(serde_json::json!({
+                "actor": port.actor_info(&ada).await.address, "trust": "untrusted"
+            })),
+        });
+        let supervisor = ChannelBindingSupervisor::new(
+            Arc::clone(&port),
+            Arc::new(peko_channel::NoopChannelMeter),
+            t.principal.workspace_path.join("../runtime"),
+            Arc::clone(&t.manager),
+            t.manager.llm_resolver().unwrap(),
+            Arc::new(Observability::new("test")),
+        );
+        let (turn, groups) = supervisor.driver_for(&t.principal).await.unwrap();
+        let session = groups.resolve(channel.as_str()).await.unwrap();
+        for _ in 0..6 {
+            t.adapter.queue_text("we open at nine");
+        }
+        let told = || async {
+            port.peek(&channel, &peko_channel::Checkpoint::default())
+                .await
+                .unwrap()
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e,
+                        ChannelEvent::Posted {
+                            notice: Some(_),
+                            ..
+                        }
+                    )
+                })
+                .count()
+        };
+
+        let refused = turn
+            .drive_turn(&session, "when do you open?", Some(&ada))
+            .await;
+        let error = refused.expect_err("her budget is spent").to_string();
+        assert!(error.contains("visitor budget spent"), "{error}");
+        assert!(t.adapter.recorded_requests().is_empty(), "no model call");
+        assert_eq!(told().await, 1);
+
+        // Bob is answered, and she is not told again after that.
+        let answer = turn
+            .drive_turn(&session, "and on Sunday?", Some(&bob))
+            .await;
+        assert_eq!(answer.unwrap(), "we open at nine");
+        turn.drive_turn(&session, "hello?", Some(&ada))
+            .await
+            .unwrap_err();
+        assert_eq!(told().await, 1);
     }
 
     /// A turn another peko's post started posts no reply, so what was

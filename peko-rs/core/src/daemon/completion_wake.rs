@@ -163,7 +163,10 @@ async fn handle_completion_wake(ctx: Arc<WakeContext>, notice: CompletionWakeNot
     )
     .await
     {
-        Ok(t) => t,
+        // A visitor's budget holds what their finished work starts too.
+        Ok(t) => t
+            .with_channel_port(Some(Arc::clone(&ctx.channel_port)))
+            .with_usage_log(Some(Arc::clone(pm.usage_log()))),
         Err(e) => {
             warn!(
                 session = %session_key,

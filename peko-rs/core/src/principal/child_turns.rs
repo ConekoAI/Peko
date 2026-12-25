@@ -320,6 +320,10 @@ fn entry_print(config: &peko_providers::ModelConfig) -> Option<serde_json::Value
     serde_json::to_value(config).ok()
 }
 
+/// How many of a group's latest lines are looked through for a notice that
+/// was already posted.
+const NOTICE_LOOKBACK: usize = 200;
+
 impl PeerChildTurns {
     /// Build the bundle for one principal. Fails when the principal
     /// has no resolvable model — the same configuration error that
@@ -654,17 +658,44 @@ impl PeerChildTurns {
         ) else {
             return;
         };
-        let text = crate::usage::budget::visitor_notice(run.next_attempt_at, chrono::Utc::now());
+        let (until, now) = (run.next_attempt_at, chrono::Utc::now());
+        // In a group it holds only them: the others are still answered, and
+        // their turns end this park, so the notice says whom it is for and
+        // is looked for before it is posted again.
+        let (text, notice) = if self.in_group(run.conversation.as_deref()).await {
+            let who = match stamp.actor.parse::<ActorRef>() {
+                Ok(actor) => port.actor_info(&actor).await.address,
+                Err(_) => stamp.actor.clone(),
+            };
+            let name = stamp.name.clone().unwrap_or_else(|| who.clone());
+            let notice = peko_protocol::channel::Notice::new(
+                peko_protocol::channel::NOTICE_MEMBER_BUDGET_SPENT,
+            )
+            .with("until", until.to_rfc3339())
+            .with("who", who);
+            let recent = port.peek_tail(&channel, NOTICE_LOOKBACK, None).await;
+            let told = recent.is_ok_and(|page| {
+                page.events.iter().any(|(_, event)| {
+                    matches!(event, peko_channel::ChannelEvent::Posted { notice: Some(n), .. }
+                        if *n == notice)
+                })
+            });
+            if told {
+                return;
+            }
+            let text = crate::usage::budget::member_notice(&name, until, now);
+            (text, notice)
+        } else {
+            let notice =
+                peko_protocol::channel::Notice::new(peko_protocol::channel::NOTICE_BUDGET_SPENT)
+                    .with("until", until.to_rfc3339());
+            (crate::usage::budget::visitor_notice(until, now), notice)
+        };
         if let Err(e) = port
             .post(
                 &channel,
                 &peko_subject::ActorRef::from(&self.principal_id),
-                peko_channel::PostMsg::root(text).with_notice(Some(
-                    peko_protocol::channel::Notice::new(
-                        peko_protocol::channel::NOTICE_BUDGET_SPENT,
-                    )
-                    .with("until", run.next_attempt_at.to_rfc3339()),
-                )),
+                peko_channel::PostMsg::root(text).with_notice(Some(notice)),
             )
             .await
         {

@@ -1192,6 +1192,7 @@ registered to, while the computer is on their device list; the answer is
 - A `posted` channel event may carry `notice: {"code": …, "args": {…}}`
   (ADR-148): the post is the runtime's own notice, written in the author's
   place. Codes: `reply_withheld`, `budget_spent` (`until`),
+  `member_budget_spent` (`until`, `who`; in a group, for that member only),
   `conversation_paused` (`until`, when it is a timeout), `approval_needed`
   (`id`, `peko`), `secret_requested` (`id`, `peko`), `model_unusable` (`peko`,
   `reason`: `key_refused`, `no_key` or `no_model`; its scheduled jobs try once

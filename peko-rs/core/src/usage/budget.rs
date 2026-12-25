@@ -295,18 +295,33 @@ impl super::UsageLog {
 /// `budget_spent`), with no amounts.
 #[must_use]
 pub fn visitor_notice(until: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    format!(
+        "This peko has used what it may spend on this conversation for now. It answers again \
+         {}; anything you send meanwhile is kept and answered then.",
+        in_about(until, now)
+    )
+}
+
+/// What a group reads, once, when the budget of one of its members is
+/// spent: the peko still answers the others.
+#[must_use]
+pub fn member_notice(name: &str, until: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    format!(
+        "This peko has used what it may spend on {name}'s messages for now. It answers them \
+         again {}.",
+        in_about(until, now)
+    )
+}
+
+fn in_about(until: DateTime<Utc>, now: DateTime<Utc>) -> String {
     let hours = (until - now).num_minutes().max(0) as f64 / 60.0;
-    let when = if hours < 1.0 {
+    if hours < 1.0 {
         "in under an hour".to_string()
     } else if hours < 36.0 {
         format!("in about {} hours", hours.round().max(1.0) as i64)
     } else {
         format!("in about {} days", (hours / 24.0).round().max(1.0) as i64)
-    };
-    format!(
-        "This peko has used what it may spend on this conversation for now. It answers again \
-         {when}; anything you send meanwhile is kept and answered then."
-    )
+    }
 }
 
 /// Asked before each model call of a run acting for someone other than
