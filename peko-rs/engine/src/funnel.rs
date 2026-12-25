@@ -82,6 +82,7 @@ pub async fn execute_tool_via_core_with_invocation(
         abort_signal,
         background_progress: None,
         parent: None,
+        awaited: false,
     };
     core.execute(spec).await
 }

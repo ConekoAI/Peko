@@ -493,11 +493,12 @@ mod tests {
             .await
             .expect("bundled skills listed");
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 4, "got: {text}");
+        assert_eq!(lines.len(), 5, "got: {text}");
         assert!(lines[0].starts_with("- coding-agents: "), "got: {text}");
         assert!(lines[1].starts_with("- computer-use: "), "got: {text}");
-        assert!(lines[2].starts_with("- peko: "), "got: {text}");
-        assert!(lines[3].starts_with("- triage: "), "got: {text}");
+        assert!(lines[2].starts_with("- cross-check: "), "got: {text}");
+        assert!(lines[3].starts_with("- peko: "), "got: {text}");
+        assert!(lines[4].starts_with("- triage: "), "got: {text}");
         assert!(
             lines
                 .iter()

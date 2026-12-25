@@ -738,6 +738,7 @@ impl AsyncExecutor {
                     abort_signal: Some(rx),
                     background_progress: Some(progress),
                     parent: Some(parent),
+                    awaited: true,
                 };
                 let (text, json, success) =
                     peko_engine::ToolFunnel::execute(&*tooling_for_closure, spec).await?;

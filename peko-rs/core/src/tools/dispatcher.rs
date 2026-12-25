@@ -1760,7 +1760,10 @@ impl ToolDispatcher {
         // task's timeout and cancellation: run it inline. Routing it would
         // register a second task and impose the foreground timeout, which
         // detached the work and completed the task with a mere receipt.
-        let result = if call.background_progress.is_some() {
+        // A script's call is waited for however long it takes. Routed, it
+        // would also hold one of the principal's 8 task slots, which the
+        // tools of the workers it waits for need.
+        let result = if call.background_progress.is_some() || call.awaited {
             exec(params).await
         } else {
             self.router
@@ -3125,6 +3128,36 @@ mod tests {
             tx.send(true).unwrap();
         });
         assert_eq!(result.unwrap(), "written");
+    }
+
+    /// A script gets its call's own result, however long that takes; an
+    /// agent's call that outlasts the wait moves to the background.
+    #[tokio::test]
+    async fn a_scripts_call_is_never_moved_to_the_background() {
+        let catalog = Arc::new(ToolCatalog::new());
+        catalog
+            .register_system(
+                Arc::new(Interruptible {
+                    ignore_abort: false,
+                    ms: 300,
+                    reports: false,
+                }),
+                ToolSource::BuiltIn,
+            )
+            .await;
+        let router = Arc::new(AsyncExecutionRouter::new().tool_timeout(0));
+        let dispatcher = ToolDispatcher::new(catalog, router, None);
+        for awaited in [true, false] {
+            let mut call = ToolCallSpec::new("Interruptible", serde_json::json!({}))
+                .with_acting_for(peko_tools_core::ActingFor::runtime());
+            call.awaited = awaited;
+            let (_, value, _) = dispatcher.execute(call).await.unwrap();
+            if awaited {
+                assert_eq!(value, serde_json::json!("finished"));
+            } else {
+                assert_eq!(value["status"], "running", "{value}");
+            }
+        }
     }
 
     /// A receipt for work that goes on in the background is not a finished

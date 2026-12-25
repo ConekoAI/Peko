@@ -217,7 +217,7 @@ audience: owner        # or `all`, the default
 
 ## Skills that ship with the runtime
 
-Four skills are compiled into the runtime (`peko-rs/core/src/resources/skills/`,
+Five skills are compiled into the runtime (`peko-rs/core/src/resources/skills/`,
 `extensions/skill/bundled.rs`): they describe the running version, work
 offline, and are listed in the catalog as `(ships with the runtime)`.
 `peko seed` and snapshots never carry them.
@@ -227,6 +227,7 @@ offline, and are listed in the catalog as `(ships with the runtime)`.
 | `peko` | every run | The peko's own manual (ADR-127): how it works, its standing, changing itself, operating Peko, groups, hooks, schedules, seeds, PekoHub and more. One page a subject, each `all` or `owner` |
 | `coding-agents` | owner runs | Handing coding work to a coding agent CLI |
 | `computer-use` | owner runs | Using the owner's computer (`Computer`) |
+| `cross-check` | owner runs | Several agents on one large question, others that try to refute what they find, and a judge |
 | `triage` | owner runs | Diagnosing Peko itself and drafting an issue |
 
 "Listed for" is a catalog filter only: `Skill` runs any of them for any

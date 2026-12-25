@@ -235,6 +235,8 @@ impl ToolHandler {
         let mut token_parent: Option<peko_tools_core::CallParent> = None;
         // ADR-143 D10: a turn hook's calls fire no hooks.
         let mut token_hook = false;
+        // Fires when the workflow that holds the token is stopped.
+        let mut token_stop = None;
         if let Some(token) = run_token.as_deref() {
             let caller_principal = parse_session_key(&session_key).agent.to_string();
             let validated = self
@@ -267,6 +269,7 @@ impl ToolHandler {
                         }
                     }
                     token_hook = entry.hook.is_some();
+                    token_stop = self.host.run_token_registry().stop_signal(token);
                     token_depth = Some(entry.workflow_depth);
                     token_caller_session_id = entry.caller_session_id;
                     token_acting_for = entry.acting_for;
@@ -361,6 +364,7 @@ impl ToolHandler {
             attribution.principal_name,
             acting_for,
             token_parent,
+            token_stop,
         );
         let triplet = crate::principal::turn_hooks::IN_HOOK
             .scope(token_hook, call)
@@ -1252,6 +1256,83 @@ mod tests {
         assert_eq!(result["dangling"], json!(false));
         assert_eq!(result["is_base"], json!(false));
         assert_eq!(result["ancestors"], json!([trunk_id]));
+    }
+
+    /// Runs until it is stopped.
+    struct UntilStopped;
+
+    #[async_trait]
+    impl peko_tools_core::Tool for UntilStopped {
+        fn name(&self) -> &str {
+            "UntilStopped"
+        }
+        fn description(&self) -> String {
+            "runs until it is stopped".to_string()
+        }
+        async fn execute(&self, _params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+            anyhow::bail!("needs a context")
+        }
+        async fn execute_with_context(
+            &self,
+            _params: serde_json::Value,
+            ctx: &peko_tools_core::ToolContext,
+        ) -> anyhow::Result<serde_json::Value> {
+            let mut abort = ctx.abort_signal();
+            abort.wait_for(|stopped| *stopped).await?;
+            Ok(json!("stopped"))
+        }
+    }
+
+    /// A workflow that is stopped takes the calls it waits for with it; one
+    /// that ended by itself leaves them running.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn stopping_a_workflow_stops_the_calls_it_waits_for() {
+        let fx = fixture("stopper").await;
+        fx.tool_runtime
+            .tooling()
+            .catalog()
+            .register(
+                Arc::new(UntilStopped),
+                crate::tools::metadata::ToolSource::BuiltIn,
+                peko_subject::PrincipalId::system(),
+            )
+            .await;
+        for stopped in [true, false] {
+            let key = "agent:stopper:workflow:run";
+            let token = fx.run_tokens.mint(
+                "stopper",
+                key,
+                1,
+                None,
+                Some(peko_tools_core::ActingFor::runtime()),
+                None,
+                std::time::Duration::from_mins(1),
+            );
+            let call = execute_tool_with_token(
+                &fx.handler,
+                30,
+                "UntilStopped",
+                json!({}),
+                key,
+                &fx.workspace,
+                Some(token.clone()),
+            );
+            tokio::pin!(call);
+            let wait = std::time::Duration::from_millis(500);
+            assert!(tokio::time::timeout(wait, &mut call).await.is_err());
+            if stopped {
+                fx.run_tokens.stop(&token);
+                let wait = std::time::Duration::from_secs(10);
+                tokio::time::timeout(wait, call)
+                    .await
+                    .expect("the call was stopped");
+            } else {
+                fx.run_tokens.revoke(&token);
+                assert!(tokio::time::timeout(wait, call).await.is_err());
+            }
+            assert!(fx.run_tokens.verify(&token).is_none());
+        }
     }
 
     /// A token WITHOUT a caller node keeps the pre-fix behavior: the

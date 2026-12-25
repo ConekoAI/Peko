@@ -25,9 +25,43 @@ except peko.ToolError as e:
     print(f"refused or failed: {e.content}")
 ```
 
+## Running agents
+
+```python
+from peko_workflow import agent, parallel
+
+summary = agent("Read docs/plan.md and summarize it in five lines.")
+
+RISKS = {"type": "object", "required": ["risks"],
+         "properties": {"risks": {"type": "array", "items": {"type": "string"}}}}
+
+def review(path):
+    return agent(f"Review {path} for security problems.", schema=RISKS)["risks"]
+
+found = parallel(review, ["src/auth.py", "src/api.py", "src/db.py"])
+```
+
+`agent` runs one agent with the `Agent` tool and waits for its answer: its
+final text, or with a JSON Schema the parsed JSON. An answer that does not fit
+is sent back to the same agent with the reason, twice at most. `type`, `enum`,
+`required`, `properties` and `items` are checked. It also takes `role`, `model`
+and `path` (the same path continues a session). When the peko is at its limit
+of live runs, `agent` waits up to 10 minutes for a free one.
+
+`parallel(work, items, limit=6)` calls `work(item)` for every item, `limit` at
+a time, and returns the results in order. Where a call failed the result is
+`None` and the reason goes to stderr; when all failed the first error is
+raised. The limit of live runs (20 unless changed) is shared with the peko's
+conversations, so leave them room.
+
+An agent without a usable answer raises `AgentError`. Each agent is a full run
+and costs like one. Their sessions stay, under the calling session, as
+`wf-<run>-<n>`.
+
 ## How long a call waits
 
-`tools.call` waits until the tool is done, however long that takes; the
+`tools.call` waits until the tool is done, however long that takes, and
+each thread's calls run beside the others'; the
 workflow's or hook's own time limit still ends the script. While a call is
 quiet the SDK checks that the engine is still there, and raises `DaemonError`
 when it has stopped or restarted. To wait less, pass `_timeout` in seconds:

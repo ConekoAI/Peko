@@ -63,6 +63,13 @@ pub const BUNDLED_SKILLS: &[BundledSkill] = &[
         owner_only: true,
         pages: &[],
     },
+    // Runs on the `agent` and `parallel` of the workflow library.
+    BundledSkill {
+        name: "cross-check",
+        text: include_str!("../../resources/skills/cross-check/SKILL.md"),
+        owner_only: true,
+        pages: &[],
+    },
     // ADR-127: the peko's own manual. Listed for every run; each page
     // says whom it is for, and a run's map lists only its own.
     BundledSkill {

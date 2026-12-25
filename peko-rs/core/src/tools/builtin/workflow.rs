@@ -159,8 +159,9 @@ impl Tool for WorkflowTool {
     fn description(&self) -> String {
         "Run a Python script from your `workflows/` folder, with your workspace as its working \
          directory. It can call your tools: `from peko_workflow import tools; \
-         tools.call(\"ModelCall\", prompt=\"…\")` (on Windows this raises an error: not possible \
-         there yet). Returns the exit code and the last 16 KiB each of stdout and stderr. A long \
+         tools.call(\"ModelCall\", prompt=\"…\")`, and run many agents at once with \
+         `agent` and `parallel` from the same library (see the `cross-check` skill). On Windows \
+         these raise an error: not possible there yet. Returns the exit code and the last 16 KiB each of stdout and stderr. A long \
          call may move to the background (see Async)."
             .to_string()
     }
@@ -299,10 +300,12 @@ impl Tool for WorkflowTool {
             }),
         );
         // The token dies with the run it was minted for, however the
-        // call ends (exit, timeout, abort, spawn error, or a drop).
-        let _revoke = RevokeOnDrop {
+        // call ends (exit, timeout, abort, spawn error, or a drop). Unless
+        // the script ended by itself, the calls it was waiting for stop too.
+        let mut run_guard = RunTokenGuard {
             registry: &self.run_tokens,
             token: &run_token,
+            script_ended: false,
         };
         let env = build_workflow_env(
             &workspace,
@@ -400,7 +403,9 @@ impl Tool for WorkflowTool {
             let _ = child.wait().await;
         } else {
             tree.disarm();
+            run_guard.script_ended = true;
         }
+        drop(run_guard);
 
         let (stdout_tail, stdout_truncated) = stdout_task.await.unwrap_or_default();
         let (stderr_tail, stderr_truncated) = stderr_task.await.unwrap_or_default();
@@ -436,15 +441,22 @@ impl Tool for WorkflowTool {
     }
 }
 
-/// Revokes a run token when the run that holds it ends.
-struct RevokeOnDrop<'a> {
+/// Ends a run token with the run that holds it. A script that was killed
+/// (stopped, timed out, or its call dropped) takes the calls it was waiting
+/// for with it: workers would otherwise go on, at a cost, for no one.
+struct RunTokenGuard<'a> {
     registry: &'a RunTokenRegistry,
     token: &'a str,
+    script_ended: bool,
 }
 
-impl Drop for RevokeOnDrop<'_> {
+impl Drop for RunTokenGuard<'_> {
     fn drop(&mut self) {
-        self.registry.revoke(self.token);
+        if self.script_ended {
+            self.registry.revoke(self.token);
+        } else {
+            self.registry.stop(self.token);
+        }
     }
 }
 
@@ -623,6 +635,10 @@ const SDK_FILES: &[(&str, &str)] = &[
     (
         "tools.py",
         include_str!("../../resources/python/peko_workflow/tools.py"),
+    ),
+    (
+        "agents.py",
+        include_str!("../../resources/python/peko_workflow/agents.py"),
     ),
 ];
 
@@ -1933,6 +1949,12 @@ print("argv:" + ",".join(sys.argv[1:]))
     /// with what `tool(params)` returns (`None`: never).
     #[cfg(unix)]
     async fn run_sdk_script(body: &str) {
+        run_sdk_script_with(body, &[]).await;
+    }
+
+    /// [`run_sdk_script`] with `files` beside the script, in `sys.argv[1]`.
+    #[cfg(unix)]
+    async fn run_sdk_script_with(body: &str, files: &[(&str, &str)]) {
         let (python, args) = match find_python().await {
             Ok(python) => python,
             Err(_) => {
@@ -1993,6 +2015,9 @@ def refused(client, **kw):
         return str(e)
     raise AssertionError("the call returned")
 "#;
+        for (name, text) in files {
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
         let script = dir.path().join("check.py");
         std::fs::write(&script, format!("{engine}\n{body}")).unwrap();
         let output = tokio::time::timeout(
@@ -2046,6 +2071,134 @@ assert got == {0.5: 0.5, 0.3: 0.3, 0.1: 0.1}, got
 "#,
         )
         .await;
+    }
+
+    /// `agent` gives a worker's text, or JSON that fits the schema, asking
+    /// the same session again when it does not; `parallel` runs calls side
+    /// by side, up to its limit, and keeps the order.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_workflow_runs_agents_side_by_side_and_gets_checked_json() {
+        run_sdk_script(
+            r#"
+import contextlib, io
+from peko_workflow import AgentError, ToolError, agent, agents, parallel
+os.environ.update(PEKO_DAEMON_SOCK=PATH, PEKO_SESSION_KEY="s", PEKO_WORKSPACE="/tmp")
+agents._BUSY_RETRY_SECS = 0.05
+calls, live, most, lock = [], 0, 0, threading.Lock()
+answers = {}
+def worker(params):
+    global live, most
+    with lock:
+        calls.append(params); live += 1; most = max(most, live)
+    time.sleep(0.2)
+    with lock: live -= 1
+    given = answers.get(params["prompt"].split("\n")[0])
+    if callable(given): return given(params)
+    return {"status": "completed", "output": given or params["prompt"].upper()}
+engine = Engine(worker)
+
+# Text; the call waits for its result, in a session of its own.
+assert agent("hi") == "HI"
+assert calls[0]["wait"] is True and calls[0]["action"] == "new", calls
+assert agent("again") == "AGAIN" and calls[0]["path"] != calls[1]["path"]
+
+# Side by side, never over the limit, in order.
+started = time.monotonic()
+assert parallel(agent, ["a", "b", "c", "d", "e", "f"], limit=3) == list("ABCDEF")
+assert most == 3, most
+assert time.monotonic() - started < 1.0, "one after another"
+assert parallel(agent, []) == []
+
+# JSON in a fence is read; one that does not fit is asked for again.
+schema = {"type": "object", "required": ["n"], "properties": {"n": {"type": "integer"}}}
+answers["count"] = "Sure [1]:\n```json\n{\"n\": 3}\n```"
+assert agent("count", schema=schema) == {"n": 3}
+del calls[:]
+answers["bad"] = '{"n": "three"}'
+answers['Your last answer cannot be used: the answer\'s "n" must be of type integer. Give it again as only a JSON value that fits this JSON Schema:'] = '{"n": 4}'
+assert agent("bad", schema=schema) == {"n": 4}
+assert len(calls) == 2 and calls[0]["path"] == calls[1]["path"], calls
+answers["never"] = "no"
+answers['Your last answer cannot be used: it holds no JSON. Give it again as only a JSON value that fits this JSON Schema:'] = "no"
+try: agent("never", schema=schema)
+except AgentError as e: assert "no JSON" in str(e), e
+else: raise AssertionError("accepted")
+
+# A question back, and an answer too long to pass on, are errors.
+answers["asks"] = lambda p: {"status": "completed", "output": "?", "needs_input": True, "questions": ["which?"]}
+# One failure leaves a gap and a line on stderr; all failing raises.
+err = io.StringIO()
+with contextlib.redirect_stderr(err):
+    assert parallel(agent, ["x", "asks", "y"]) == ["X", None, "Y"]
+assert "item 2 of 3 failed" in err.getvalue() and "which?" in err.getvalue(), err.getvalue()
+with contextlib.redirect_stderr(err):
+    try: parallel(agent, ["asks", "asks"])
+    except AgentError: pass
+    else: raise AssertionError("all failed, none said")
+
+# At the limit of live runs the agent waits its turn.
+busy = [ToolError("Agent", '{"error_type": "ConcurrentLimitExceeded"}')] * 2
+real = tools.call
+def call(name, **params):
+    if busy: raise busy.pop()
+    return real(name, **params)
+tools.call = call
+assert agent("late") == "LATE" and not busy
+"#,
+        )
+        .await;
+    }
+
+    /// The script the `cross-check` skill has a peko save runs as written:
+    /// it merges the claims, sets two skeptics on each, tells the judge what
+    /// each claim came to, and leaves the report in a file.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_cross_check_skills_script_runs_as_written() {
+        let skill =
+            include_str!("../../resources/skills/cross-check/SKILL.md").replace("\r\n", "\n");
+        let script = skill
+            .split_once("```python\n")
+            .and_then(|(_, rest)| rest.split_once("\n```"))
+            .expect("the skill holds its script")
+            .0;
+        let body = r#"
+import io
+os.chdir(sys.argv[1])
+os.environ.update(PEKO_DAEMON_SOCK=PATH, PEKO_SESSION_KEY="s", PEKO_WORKSPACE=sys.argv[1])
+seen, lock = [], threading.Lock()
+def claims(*names): return json.dumps({"claims": [{"claim": n, "evidence": "e"} for n in names]})
+def worker(params):
+    prompt = params["prompt"]
+    with lock:
+        seen.append(params)
+        nth = sum("Someone claims: split" in p["prompt"] for p in seen)
+    if "Your angle" in prompt:
+        if "only this: broken" in prompt: out = "no answer"
+        else: out = claims("true", "false", "split")
+    elif "cannot be used" in prompt: out = "still none"
+    elif prompt.startswith("Merge"): out = claims("true", "false", "split")
+    elif "Try to prove them wrong" in prompt:
+        wrong = "claims: false" in prompt or ("claims: split" in prompt and nth == 1)
+        out = json.dumps({"refuted": wrong, "reason": "looked"})
+    else: out = "THE REPORT"
+    return {"status": "completed", "output": out}
+engine = Engine(worker)
+out, sys.stdout = sys.stdout, io.StringIO()
+sys.stdin = io.StringIO(json.dumps({"task": "T", "angles": ["one", "two", "broken"], "skeptic_model": "small"}))
+exec(compile(open(os.path.join(sys.argv[1], "cross-check.py")).read(), "cross-check.py", "exec"), {"__name__": "__main__"})
+summary = json.loads(sys.stdout.getvalue())
+sys.stdout = out
+assert open(summary["report"]).read() == "THE REPORT", summary
+assert (summary["holds"], summary["refuted"], summary["disputed"]) == (1, 1, 1), summary
+assert summary["failed_angles"] == ["broken"], summary
+skeptics = [p for p in seen if "Try to prove" in p["prompt"]]
+assert len(skeptics) == 6 and all(p["model"] == "small" for p in skeptics), skeptics
+judge = seen[-1]["prompt"]
+assert '"status": "disputed"' in judge and '["broken"]' in judge, judge
+"#;
+        run_sdk_script_with(body, &[("cross-check.py", script)]).await;
     }
 
     /// An engine that is gone, came back as a new run, or no longer
