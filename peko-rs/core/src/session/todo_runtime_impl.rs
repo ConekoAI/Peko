@@ -71,4 +71,34 @@ impl TodoRuntime for TodoStorageRuntime {
             .update_todo(session_key, task_id, status, owner)
             .await
     }
+
+    async fn set_check_at(
+        &self,
+        session_key: &str,
+        task_id: &str,
+        check_at: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> anyhow::Result<Option<Todo>> {
+        self.storage
+            .set_check_at(session_key, task_id, check_at)
+            .await
+    }
+
+    async fn is_conversation(&self, session_key: &str) -> bool {
+        peko_session::SessionManager::new()
+            .with_sessions_dir_internal(self.storage.storage_dir().to_path_buf())
+            .list_all_sessions(false)
+            .await
+            .unwrap_or_default()
+            .iter()
+            .any(|m| m.session_id.as_str() == session_key && m.channel_id.is_some())
+    }
+
+    fn keep_stamp(&self, session_key: &str, task_id: &str, stamp: &peko_tools_core::ActingFor) {
+        crate::principal::board_stamps::record(
+            &crate::principal::board_stamps::path_in_sessions_parent(self.storage.storage_dir()),
+            session_key,
+            task_id,
+            stamp,
+        );
+    }
 }

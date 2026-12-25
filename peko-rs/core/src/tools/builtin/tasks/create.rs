@@ -4,7 +4,9 @@ use async_trait::async_trait;
 use peko_tools_core::{Tool, ToolContext};
 use serde_json::json;
 
-use crate::tools::builtin::tasks::{missing_session_error, require_session_id, SharedTodoRuntime};
+use crate::tools::builtin::tasks::{
+    follow_up, missing_session_error, require_session_id, SharedTodoRuntime,
+};
 
 /// Create a planning todo in the current session.
 pub struct TaskCreateAction {
@@ -44,6 +46,10 @@ impl Tool for TaskCreateAction {
                 "activeForm": {
                     "type": "string",
                     "description": "Optional; kept with the todo"
+                },
+                "checkAt": {
+                    "type": "string",
+                    "description": follow_up::CHECK_AT_TEXT
                 }
             },
             "required": ["subject"]
@@ -80,10 +86,23 @@ impl Tool for TaskCreateAction {
             .and_then(|v| v.as_str())
             .map(String::from);
 
-        let todo = self
+        let check_at = follow_up::asked(&*self.runtime, &session_id, None, &params)
+            .await?
+            .time();
+
+        let mut todo = self
             .runtime
             .create_todo(&session_id, subject.to_string(), description, active_form)
             .await?;
+
+        if check_at.is_some() {
+            let id = todo.task_id.clone();
+            if let Some(set) =
+                follow_up::set(&*self.runtime, &session_id, &id, check_at, ctx).await?
+            {
+                todo = set;
+            }
+        }
 
         Ok(serde_json::to_value(todo)?)
     }

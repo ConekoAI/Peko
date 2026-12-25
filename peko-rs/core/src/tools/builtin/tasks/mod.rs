@@ -2,6 +2,7 @@
 
 pub mod common;
 mod create;
+mod follow_up;
 mod get;
 mod list;
 mod update;
@@ -67,6 +68,22 @@ pub trait TodoRuntime: Send + Sync {
         status: Option<TodoStatus>,
         owner: Option<String>,
     ) -> Result<Option<Todo>>;
+
+    /// Set when to come back to a todo, or clear it with `None`. Returns
+    /// the updated record, or `None` when no todo with that id exists.
+    async fn set_check_at(
+        &self,
+        session_key: &str,
+        task_id: &str,
+        check_at: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<Option<Todo>>;
+
+    /// Whether `session_key` holds a conversation, where a turn can come
+    /// back to a todo.
+    async fn is_conversation(&self, session_key: &str) -> bool;
+
+    /// Keep whom the turn that comes back to a todo acts for.
+    fn keep_stamp(&self, session_key: &str, task_id: &str, stamp: &peko_tools_core::ActingFor);
 }
 
 /// Type alias for the shared runtime handle threaded through every
@@ -131,6 +148,23 @@ impl TodoRuntime for TestTodoRuntime {
         self.inner
             .update_todo(session_key, task_id, status, owner)
             .await
+    }
+    async fn set_check_at(
+        &self,
+        session_key: &str,
+        task_id: &str,
+        check_at: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<Option<Todo>> {
+        self.inner
+            .set_check_at(session_key, task_id, check_at)
+            .await
+    }
+    /// Every session but one named for a worker.
+    async fn is_conversation(&self, session_key: &str) -> bool {
+        !session_key.contains("worker")
+    }
+    fn keep_stamp(&self, session_key: &str, task_id: &str, stamp: &peko_tools_core::ActingFor) {
+        self.inner.keep_stamp(session_key, task_id, stamp);
     }
 }
 
