@@ -292,7 +292,7 @@ pub async fn without_commands(body: &str, frontmatter: &SkillFrontmatter) -> Res
 
 /// Stands where a skill's command line would have put its output.
 pub const COMMANDS_NOT_RUN: &str =
-    "[command not run: this skill's commands run only for your owner (not in the nightly memory pass), or for someone your owner opened this skill to by name]";
+    "[command not run: this skill's commands run only for your owner (not in the nightly memory pass or a round), or for someone your owner opened this skill to by name]";
 
 /// Whether `text`, saved as a `SKILL.md`, could hold a command line. Any
 /// `` !` `` or `` ```! `` counts, wherever it stands: a skill that only

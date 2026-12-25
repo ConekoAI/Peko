@@ -1291,7 +1291,7 @@ impl PeerChildTurns {
                             principal
                                 .parking
                                 .park(session_id, conversation, lane, disruption, now);
-                        if crate::security::memory_gate::is_memory_run(stamp) {
+                        if crate::security::memory_gate::is_limited_run(stamp) {
                             principal.parking.note_memory_run(session_id);
                         }
                         tracing::info!(
@@ -1469,6 +1469,9 @@ impl PeerChildTurns {
             crate::principal::sit_in::session_channel(&self.principal_id.0, session_id).is_some();
         let binding_role = if sits_in {
             None
+        } else if session_id == super::routers::root::round_session_id() {
+            // A round is root's work in a session of its own.
+            Some("root".to_string())
         } else {
             self.binding_role(conversation_channel.as_deref()).await
         };

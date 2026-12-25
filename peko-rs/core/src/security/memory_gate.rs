@@ -140,10 +140,28 @@ pub fn is_screened(stamp: &ActingFor) -> bool {
 /// Whether `stamp` is the nightly memory pass, or an agent it spawned. What
 /// it may call and write is limited in `security::floor`
 /// (`MEMORY_RUN_TOOLS`); what goes on from it, a turn its agents' answers
-/// start or its own continuation, runs under [`memory_run_origin`].
+/// start or its own continuation, runs under [`limited_run_origin`].
 #[must_use]
 pub fn is_memory_run(stamp: &ActingFor) -> bool {
     stamp.is_owner() && matches!(&stamp.origin, Origin::Cron { job_id } if job_id == MEMORY_JOB_ID)
+}
+
+/// Job id of the runtime-seeded round: root's look at what changed in the
+/// peko's other conversations, sessions and files.
+pub const ROUND_JOB_ID: &str = "round";
+
+/// Whether `stamp` is a round, or an agent it spawned.
+#[must_use]
+pub fn is_round(stamp: &ActingFor) -> bool {
+    stamp.is_owner() && matches!(&stamp.origin, Origin::Cron { job_id } if job_id == ROUND_JOB_ID)
+}
+
+/// Whether `stamp` is a run that acts for the owner over what anyone wrote
+/// to the peko: the nightly memory pass or a round. Both are held to
+/// `floor::MEMORY_RUN_TOOLS` and what goes with it.
+#[must_use]
+pub fn is_limited_run(stamp: &ActingFor) -> bool {
+    is_memory_run(stamp) || is_round(stamp)
 }
 
 /// Whether what `stamp`'s run writes to others is marked as the owner's
@@ -151,15 +169,17 @@ pub fn is_memory_run(stamp: &ActingFor) -> bool {
 /// to say comes from what it read, strangers' text included.
 #[must_use]
 pub fn writes_for_owner(stamp: &ActingFor) -> bool {
-    stamp.writes_for_owner() && !is_memory_run(stamp)
+    stamp.writes_for_owner() && !is_limited_run(stamp)
 }
 
-/// The origin of a turn that goes on from the nightly pass, so the turn is
-/// still held to the pass's limits.
+/// The origin of a turn in `session` that goes on from a limited run
+/// ([`is_limited_run`]), so the turn is still held to its limits. Rounds
+/// have a session of their own; any other one is the nightly pass's.
 #[must_use]
-pub fn memory_run_origin() -> Origin {
+pub fn limited_run_origin(session: &str) -> Origin {
+    let round = session == crate::principal::routers::root::round_session_id();
     Origin::Cron {
-        job_id: MEMORY_JOB_ID.into(),
+        job_id: if round { ROUND_JOB_ID } else { MEMORY_JOB_ID }.into(),
     }
 }
 
@@ -1396,6 +1416,13 @@ mod tests {
             job_id: MEMORY_JOB_ID.into(),
         };
         assert!(is_memory_run(&stamp) && is_screened(&stamp));
+        // What goes on from a limited run keeps saying which one it was.
+        let round = crate::principal::routers::root::round_session_id();
+        for (session, is_a_round) in [(round.as_str(), true), ("s", false)] {
+            stamp.origin = limited_run_origin(session);
+            assert!(is_limited_run(&stamp) && !writes_for_owner(&stamp));
+            assert_eq!(is_round(&stamp), is_a_round);
+        }
         let guest = stamp.clone().capped(peko_tools_core::Trust::Untrusted);
         assert!(!is_scheduled_owner(&guest) && !is_memory_run(&guest));
         // The genesis turn reads no one's conversation: not screened.

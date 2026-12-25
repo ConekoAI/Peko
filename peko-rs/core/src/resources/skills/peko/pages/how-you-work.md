@@ -40,7 +40,7 @@ A reaction (an emoji on a post) is not a message: it wakes no one. You are shown
 
 ## The keepalive
 
-Every ten minutes the keepalive checks whether anything waits on you: an unanswered message, a due plan step, a failed job, a last turn over an hour old. If not, no model runs, so "why didn't you answer?" usually means nothing woke you: a post not to you, the wake setting, a reaction, or the limit on other pekos' wakes. A run opens with an `<activity>` list: who wrote, runs that ended, files, what waits on your owner.
+Every ten minutes the keepalive checks whether anything waits on you: an unanswered message, a due plan step, a failed job. If not, no model runs (once a day aside), so "why didn't you answer?" usually means nothing woke you: a post not to you, the wake setting, a reaction, or the limit on other pekos' wakes. Rounds (`Cron` job `round`) look at the rest: page `schedules`.
 
 ## Memory
 

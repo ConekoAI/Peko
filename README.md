@@ -87,7 +87,8 @@ then share it. People talk to the peko, and you step in only when it asks.
 - **It keeps its promises.** Reminders, scheduled check-ins and open plans
   survive restarts. It follows up on its own instead of waiting to be asked.
 - **It costs nothing while idle.** When nothing is waiting, its background
-  check calls no model at all.
+  check calls no model; an idle day costs one short turn and the nightly
+  write-up.
 - **It's built to be shared.** Each conversation is kept apart: the engine
   doesn't let a conversation with one person open another's messages or
   notes. Other people reach only the tools and files you list, can't change

@@ -107,6 +107,39 @@ pub async fn seed_default_nodes(
     Ok(created)
 }
 
+/// The session `principal`'s rounds run in (`/round`), opened when it is
+/// not there: unlike the nodes above, it comes back while rounds run.
+pub(crate) async fn ensure_round_session(
+    principal: &crate::principal::Principal,
+) -> Result<String> {
+    let id = crate::principal::routers::root::round_session_id();
+    let mut sessions =
+        SessionManager::new().with_sessions_dir_internal(principal.memory.sessions_dir());
+    let metas = sessions.list_all_sessions(false).await?;
+    if metas.iter().any(|m| m.session_id.as_str() == id) {
+        return Ok(id);
+    }
+    let agent_name = {
+        let config = principal.config.read().await;
+        crate::principal::child_turns::peer_child_session_agent_name(
+            &config,
+            &principal.workspace_path,
+        )
+    };
+    let mut options = SessionCreateOptions::new()
+        .with_parent(trunk_session_id())
+        .with_trigger("spawn")
+        .with_title("Rounds: what changed, and what happens next");
+    options.session_id = Some(peko_session::SessionId::from(id.as_str()));
+    let peer = ActorRef::Principal("default_nodes_round".into());
+    sessions.create_session(&agent_name, &peer, options).await?;
+    // Another session may have the name; this one works without it.
+    if let Err(e) = sessions.set_session_slug(&id, Some("round".into())).await {
+        tracing::warn!("the session for rounds has no name: {e:#}");
+    }
+    Ok(id)
+}
+
 /// A node counts as present when ANY session under `trunk` (standing
 /// or not) already carries the slug — a plain session squatting on
 /// `tmp` must never be adopted or collided with.

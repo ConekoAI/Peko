@@ -80,7 +80,7 @@ pub(crate) async fn what_waits(
 /// principal again: unchanged ready steps would otherwise wake every
 /// tick (observed on MiMo: genesis plans woke 18 of 18 ticks while the
 /// turns found nothing to do). They stay in the plans section, and the
-/// hourly floor still brings them back. A check-in that was already due
+/// daily floor still brings them back. A check-in that was already due
 /// at the last turn has had its turn the same way (ADR-084).
 fn plan_work(
     plans: &[peko_plan::PlanRecord],
@@ -131,12 +131,43 @@ fn failed_since(job: &CronJob, jobs: &[CronJob]) -> Vec<String> {
 }
 
 /// Whether a fire with nothing waiting may stay quiet: the job's last
-/// turn is younger than [`peko_cron::ATTENTION_MAX_QUIET_MS`]. A job that
+/// turn is younger than [`peko_cron::ATTENTION_MAX_QUIET_MS`], or than
+/// [`peko_cron::KEEPALIVE_MAX_QUIET_MS`] for the seeded keepalive. A job that
 /// never ran a turn runs one.
 #[must_use]
 pub(crate) fn may_stay_quiet(job: &CronJob, now: chrono::DateTime<chrono::Utc>) -> bool {
+    let longest = if crate::principal::genesis::carries_keepalive_tick(job) {
+        peko_cron::KEEPALIVE_MAX_QUIET_MS
+    } else {
+        peko_cron::ATTENTION_MAX_QUIET_MS
+    };
     job.last_run
-        .is_some_and(|last| (now - last).num_milliseconds() < peko_cron::ATTENTION_MAX_QUIET_MS)
+        .is_some_and(|last| (now - last).num_milliseconds() < longest)
+}
+
+/// Rounds are at least this far apart.
+const ROUND_GAP_MINUTES: i64 = 30;
+/// A round waits until nothing has happened for this long...
+const ROUND_SETTLED_MINUTES: i64 = 10;
+/// ...but no longer than this after the first thing it has not seen.
+const ROUND_LATEST_MINUTES: i64 = 30;
+
+/// Whether a round is due: something happened that root has not looked at
+/// (`news`, when each thing did), it has settled or gone on for long
+/// enough, and the last round is long enough ago. Without news there is no
+/// round, however long ago the last one was.
+#[must_use]
+pub(crate) fn round_due(
+    job: &CronJob,
+    news: &[chrono::DateTime<chrono::Utc>],
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    let past = |at: chrono::DateTime<chrono::Utc>, minutes| (now - at).num_minutes() >= minutes;
+    let (Some(first), Some(last)) = (news.iter().min(), news.iter().max()) else {
+        return false;
+    };
+    job.last_run.is_none_or(|at| past(at, ROUND_GAP_MINUTES))
+        && (past(*last, ROUND_SETTLED_MINUTES) || past(*first, ROUND_LATEST_MINUTES))
 }
 
 /// Until when a due `when: quiet` fire is held (ADR-080 D9); `None`
@@ -195,6 +226,30 @@ mod tests {
             origin_session: None,
             created_by: None,
         }
+    }
+
+    /// A busy hour is two rounds at most, and an idle day none.
+    #[test]
+    fn rounds_follow_activity() {
+        let start = Utc::now();
+        let mut round = job("round", None, None);
+        assert!(!round_due(&round, &[], start + Duration::days(9)));
+
+        let at = |minutes| start + Duration::minutes(minutes);
+        assert!(!round_due(&round, &[at(0)], at(5)), "still going on");
+        assert!(round_due(&round, &[at(0)], at(10)), "settled");
+
+        // Someone writes every minute for an hour.
+        let (mut seen, mut rounds) = (0, 0);
+        for tick in (0..=60).step_by(10) {
+            let news: Vec<_> = (seen..tick).map(at).collect();
+            if round_due(&round, &news, at(tick)) {
+                rounds += 1;
+                seen = tick;
+                round.last_run = Some(at(tick));
+            }
+        }
+        assert_eq!(rounds, 2);
     }
 
     #[test]

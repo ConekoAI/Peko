@@ -1558,8 +1558,8 @@ forward once after a restart): an interval job and a one-shot past its time fire
 at once, a cron job at its next regular time. Peer posts
 do not bring a slowed keepalive forward.
 
-Up to 0.20.0 such a job was disabled instead. The boot pass turns `keepalive`
-and `memory` on again, with `consecutive_failures` 0, when the job is disabled
+Up to 0.20.0 such a job was disabled instead. The boot pass turns `keepalive`,
+`memory` and `round` on again, with `consecutive_failures` 0, when the job is disabled
 at its limit with `last_status` `failed` and one of the runs that got it there
 met a model that could not be used, or an outage. It leaves a job off whose last
 `Cron` `update` of `enabled` in the tool ledger paused it, and every other job.
@@ -1606,6 +1606,15 @@ job with no `when` is read as `quiet` (rev 3). The job's turn, the agents it
 starts, and the turns that go on from them may call only a fixed list of tools
 (`MEMORY_RUN_TOOLS` in `security/floor.rs`), none of which runs a command.
 
+**Rounds.** The boot pass seeds one `round` job (every 10 minutes, `when:
+"attention"`, a marker message the engine replaces with the brief) the same way,
+recorded in `seeded_jobs.json`. A due fire runs a turn only when something
+happened that `activity.json` has not seen, it has been calm for 10 minutes (or
+30 have passed since the first of it), and the last round is 30 minutes old;
+other fires are recorded as quiet ticks. It runs in its own session, id
+`root:round`, `/round` in the tree, with root's role and the limits of the
+`memory` job's turn.
+
 **Welcome.** When a new principal's first turns are done (its `genesis` turn,
 or the `setup` turn after it when its definition lists setup steps), the cron
 engine seeds a one-shot `welcome` job (trunk `Send`, runtime stamp, deleted
@@ -1621,7 +1630,7 @@ unchanged.
 
 **Quiet ticks (ADR-083).** A `Send` action may carry `when` (`always` |
 `attention` | `quiet`, omitted when unset). A due `attention` fire with nothing waiting and
-a last turn under an hour old writes no run row: it sets the job's `next_run`
+a last turn under an hour old (a day for the seeded keepalive) writes no run row: it sets the job's `next_run`
 and `last_status: "quiet"` and leaves `last_run` (the last turn), `run_count`
 and `consecutive_failures` alone. A `keepalive` job with the runtime's tick text
 and no `when` is read as `attention`. The seeded keepalive now stores
@@ -3610,11 +3619,13 @@ names the engine process, so a run still `running` under another one reads as
 stopped partway. Written when a run starts and when it ends; removed with its
 session.
 
-`activity.json` is up to where the main session has looked: `{ looked_at,
-lines: { <channel id>: <line id> }, running?: [<run id>] }`. The keepalive's
-trunk turn is handed what changed after it in an `<activity>` section (at most
-4 KiB: names, counts and times, no message text), and the file moves only when
-that turn went through. Without the file the last 24 hours are listed. Either
+`activity.json` is up to where root has looked: `{ looked_at,
+lines: { <channel id>: <line id> }, running?: [<run id>], edited?: [<path>] }`.
+A round is handed what changed after it in an `<activity>` section (at most
+4 KiB: names, counts and times, no message text); the keepalive's trunk turn is
+where the `round` job is off. The file moves only when that turn went through.
+`edited` is the workspace files listed as changed outside any turn: one that
+changes again starts no further round. Without the file the last 24 hours are listed. Either
 file missing or unreadable reads as nothing known.
 
 ### 5¾.2⅞ Cross-runtime delivery files (2026-10-12, ADR-072)
