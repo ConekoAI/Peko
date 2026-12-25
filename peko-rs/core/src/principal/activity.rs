@@ -537,6 +537,11 @@ impl Scene<'_> {
         if let Some((_, oldest)) = asked.first() {
             talk.questions = Some((asked.len(), *oldest));
         }
+        if let Some(session) = self.session_of(channel) {
+            let open = self.open_tasks(&session.session_id.as_str()).await;
+            talk.owner
+                .extend(open.map(|open| format!("{open} in your conversation with them")));
+        }
     }
 
     async fn group(
@@ -587,15 +592,16 @@ impl Scene<'_> {
                 }
             }
         }
-        let trouble = self
-            .session_of(channel)
-            .and_then(|m| self.trouble(&m.session_id.as_str()));
-        if let Some(trouble) = trouble {
+        let session = self.session_of(channel).map(|m| m.session_id.as_str());
+        if let Some(trouble) = session.as_deref().and_then(|id| self.trouble(id)) {
             self.news.extend(trouble.at);
             facts.push(trouble.what);
         }
         if facts.is_empty() {
             return None;
+        }
+        if let Some(session) = &session {
+            facts.extend(self.open_tasks(session).await);
         }
         let name = port
             .membership(channel)

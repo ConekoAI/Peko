@@ -7289,7 +7289,9 @@ pub(crate) mod tests {
         };
         fire().await;
         assert_eq!(posts().await, 1, "she hears back");
-        assert_eq!(transcript().matches("tell Ada about her order").count(), 1);
+        let turn = transcript();
+        assert_eq!(turn.matches("[keepalive] Nobody wrote.").count(), 1);
+        assert!(turn.contains("Open tasks in this conversation"), "{turn}");
         assert!(waiting().await.is_empty(), "it comes back once");
         fire().await;
         assert_eq!(posts().await, 1);
@@ -7417,6 +7419,22 @@ pub(crate) mod tests {
             .await
             .unwrap();
         let id = |literal: &str| peko_session::SessionId::from(literal).to_string();
+        // What is open in the owner's conversation and in the group's.
+        let todos = peko_session::TodoStorage::new(sessions_dir.clone());
+        for (slug, channel, open) in [("user-test-owner", &dm, 2), ("stats", &group, 1)] {
+            session(slug, Some(slug)).await;
+            peko_session::SessionManager::new()
+                .with_sessions_dir_internal(&sessions_dir)
+                .bind_session_channel(&id(slug), channel.as_str())
+                .await
+                .unwrap();
+            for _ in 0..open {
+                todos
+                    .create_todo(&id(slug), "SECRET-TASK".into(), None, None)
+                    .await
+                    .unwrap();
+            }
+        }
         RunRecord::begin(Some(&sessions_dir), &id("worker-failed"), "r1").end(RunState::Failed);
         RunRecord::begin(Some(&sessions_dir), &id("worker-fine"), "r2").end(RunState::Finished);
         std::fs::write(principal.workspace_path.join("prices.md"), "SECRET-FILE").unwrap();
@@ -7440,6 +7458,8 @@ pub(crate) mod tests {
             "/tidy: finished just now",
             "prices.md (changed just now outside any turn)",
             "1 question you asked them, the oldest just now",
+            "2 open tasks in your conversation with them",
+            "1 new post by 1 member, last just now, 1 open task",
         ] {
             assert!(section.contains(expected), "{expected}: {section}");
         }

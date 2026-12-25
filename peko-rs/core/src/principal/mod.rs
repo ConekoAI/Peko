@@ -75,6 +75,7 @@ pub mod seen_models;
 pub(crate) mod sit_in;
 pub mod stopped_view;
 pub mod stops;
+pub(crate) mod tasks_prompt;
 pub(crate) mod trust;
 pub mod turn_hooks;
 pub(crate) mod typed_secrets;

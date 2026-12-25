@@ -594,6 +594,11 @@ async fn install_principal_tool_bag(
             crate::principal::reactions_prompt::ReactionsSessionContextHandler,
         ));
 
+        // A conversation turn reads what is still open there.
+        core.register_prompt_section(Arc::new(
+            crate::principal::tasks_prompt::TasksSessionContextHandler,
+        ));
+
         core.mark_tool_bag_installed();
     }
 
