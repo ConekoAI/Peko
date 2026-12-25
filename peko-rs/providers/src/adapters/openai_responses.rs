@@ -1,7 +1,8 @@
 //! OpenAI Responses API adapter (`POST /v1/responses`).
 //!
 //! The Responses API is the successor surface to Chat Completions:
-//! - system prompt lives on a top-level `instructions` field
+//! - system prompt is the first `developer` message on OpenAI's own
+//!   endpoint, and the top-level `instructions` field elsewhere
 //! - the conversation is an `input: [...]` array of typed items
 //!   (`message`, `function_call`, `function_call_output`)
 //! - tool-call arguments are a JSON **string**, not a parsed object
@@ -43,6 +44,11 @@ pub struct OpenAiResponsesAdapter {
     /// differs from OpenAI's — see
     /// https://learn.microsoft.com/en-us/azure/ai-services/openai/reference.
     is_azure: bool,
+    /// Whether the endpoint is OpenAI's own, which takes the system prompt
+    /// as the first `developer` message. Newer models there read
+    /// `instructions` after `input`, where it is never cached. Other
+    /// endpoints may not know the role, so they keep `instructions`.
+    is_openai: bool,
     /// Accumulates tool-call arguments across streaming deltas.
     tool_call_accumulator: ToolCallAccumulator,
     /// Events a frame produced beyond the first, for `take_pending_events`.
@@ -60,6 +66,7 @@ impl OpenAiResponsesAdapter {
         Self {
             base_url: "https://api.openai.com/v1".to_string(),
             is_azure: false,
+            is_openai: true,
             tool_call_accumulator: ToolCallAccumulator::new(),
             pending: PendingEvents::default(),
             held_finish: HeldFinish::default(),
@@ -76,8 +83,14 @@ impl OpenAiResponsesAdapter {
     pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
         let url = base_url.into();
         self.is_azure = Self::is_azure_endpoint(&url);
+        self.is_openai = Self::is_openai_endpoint(&url);
         self.base_url = url;
         self
+    }
+
+    /// Whether the URL is OpenAI's own API.
+    fn is_openai_endpoint(url: &str) -> bool {
+        reqwest::Url::parse(url).is_ok_and(|url| url.host_str() == Some("api.openai.com"))
     }
 
     /// Return `true` when the URL points at an Azure Responses
@@ -118,7 +131,8 @@ impl OpenAiResponsesAdapter {
     /// has the system prompt in some other form (e.g. peko's engine
     /// loop puts it on `messages[0]`), we follow the convention of
     /// reading `messages[0]` as the system prompt and emitting it on
-    /// the top-level `instructions` field — never as an input item.
+    /// the top-level `instructions` field, or first in the input on
+    /// OpenAI's own endpoint (`build_request`).
     fn convert_messages(&self, messages: &[LlmMessage]) -> (String, Vec<ResponsesInputItem>) {
         let mut iter = messages.iter().peekable();
         let mut instructions = String::new();
@@ -369,14 +383,24 @@ impl super::ApiAdapter for OpenAiResponsesAdapter {
         options: &ChatOptions,
         stream: bool,
     ) -> Result<(String, Value)> {
-        let (instructions, input) = self.convert_messages(messages);
+        let (instructions, mut input) = self.convert_messages(messages);
 
         let mut body = json!({
             "model": model_id,
-            "instructions": instructions,
-            "input": input,
             "stream": stream,
         });
+        if !self.is_openai {
+            body["instructions"] = json!(instructions);
+        } else if !instructions.is_empty() {
+            input.insert(
+                0,
+                ResponsesInputItem::Message {
+                    role: "developer".to_string(),
+                    content: vec![ResponsesContentPart::InputText { text: instructions }],
+                },
+            );
+        }
+        body["input"] = json!(input);
 
         if let Some(max_tokens) = options.max_tokens {
             body["max_output_tokens"] = json!(max_tokens);
@@ -1287,8 +1311,31 @@ mod tests {
     }
 
     #[test]
-    fn build_request_system_lifted_to_instructions() {
+    fn build_request_system_prompt_comes_first_on_openai() {
         let adapter = make_adapter();
+        let messages = vec![system_msg("You are helpful."), user_msg("hi")];
+        let (_, body) = adapter
+            .build_request("gpt-test", &messages, None, &options_default(), false)
+            .unwrap();
+        assert!(body.get("instructions").is_none());
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(input.len(), 2);
+        assert_eq!(input[0]["role"], "developer");
+        assert_eq!(input[0]["content"][0]["text"], "You are helpful.");
+        assert_eq!(input[1]["role"], "user");
+
+        // Only the host counts, not a proxy that names it in its path.
+        for url in [
+            "https://proxy.example/api.openai.com/v1",
+            "https://api.openai.com.example/v1",
+        ] {
+            assert!(!OpenAiResponsesAdapter::is_openai_endpoint(url));
+        }
+    }
+
+    #[test]
+    fn build_request_system_lifted_to_instructions_elsewhere() {
+        let adapter = make_adapter().with_base_url("https://openrouter.ai/api/v1");
         let messages = vec![system_msg("You are helpful."), user_msg("hi")];
         let options = ChatOptions::default();
         let (_, body) = adapter
@@ -1303,7 +1350,7 @@ mod tests {
 
     #[test]
     fn build_request_instructions_empty_when_no_system_message() {
-        let adapter = make_adapter();
+        let adapter = make_adapter().with_base_url("https://openrouter.ai/api/v1");
         let messages = vec![user_msg("hi")];
         let (_, body) = adapter
             .build_request("gpt-test", &messages, None, &options_default(), false)

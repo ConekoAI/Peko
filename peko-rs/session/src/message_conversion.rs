@@ -123,8 +123,8 @@ pub fn messages_beside_summary(events: &[SessionEvent], boundary_idx: usize) -> 
 /// or `None` when it is not among them. A summary stands for what it
 /// covers.
 ///
-/// Messages and events do not pair up one to one: loading merges messages
-/// of one role and drops results without a call, and some of what a run
+/// Messages and events do not pair up one to one: loading merges replies
+/// in a row and drops results without a call, and some of what a run
 /// sends is never saved. So both are walked from the newest back, and a
 /// message that is not found leaves the place unchanged. The first message
 /// always gets an id, so that "everything before this is summarized" can
