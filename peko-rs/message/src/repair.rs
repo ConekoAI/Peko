@@ -31,9 +31,13 @@ const INTERRUPTED_RESULT: &str =
 ///    `is_error: true` result so the wire shape stays valid.
 /// 2. **No orphans** — `ToolResult` blocks whose call id matches no
 ///    assistant `ToolCall` are dropped.
-/// 3. **Alternation** — consecutive same-role messages are merged
-///    (content concatenated), except that the synthesized
-///    assistant → tool pairing is always preserved.
+/// 3. **No runs of replies** — consecutive messages of one role are
+///    merged (content concatenated), except that the synthesized
+///    assistant → tool pairing is always preserved, and except user
+///    messages. A run sends a person's message and its own
+///    `<runtime-context>` as two user messages; merged here, the next run
+///    would send different bytes from that point on, and a provider's
+///    prompt cache would miss everything after it.
 /// 4. **No empty messages** — messages with no content blocks are
 ///    dropped.
 ///
@@ -41,11 +45,11 @@ const INTERRUPTED_RESULT: &str =
 /// no-op (aside from the no-op merge pass).
 #[must_use]
 pub fn repair_history(messages: Vec<LlmMessage>) -> Vec<LlmMessage> {
-    // Pass 1: merge consecutive same-role messages.
+    // Pass 1: merge consecutive same-role messages, but for user ones.
     let mut merged: Vec<LlmMessage> = Vec::with_capacity(messages.len());
     for msg in messages {
         if let Some(last) = merged.last_mut() {
-            if last.role == msg.role {
+            if last.role == msg.role && msg.role != MessageRole::User {
                 last.content.extend(msg.content);
                 if last.usage.is_none() {
                     last.usage = msg.usage;
@@ -282,16 +286,18 @@ mod tests {
     }
 
     #[test]
-    fn consecutive_same_role_merges() {
+    fn only_user_messages_stay_apart() {
         let out = repair_history(vec![
             text(MessageRole::User, "a"),
             text(MessageRole::User, "b"),
             text(MessageRole::Assistant, "c"),
             text(MessageRole::Assistant, "d"),
         ]);
-        assert_eq!(roles(&out), vec![MessageRole::User, MessageRole::Assistant]);
-        assert_eq!(out[0].content.len(), 2);
-        assert_eq!(out[1].content.len(), 2);
+        assert_eq!(
+            roles(&out),
+            vec![MessageRole::User, MessageRole::User, MessageRole::Assistant]
+        );
+        assert_eq!(out[2].content.len(), 2);
     }
 
     #[test]

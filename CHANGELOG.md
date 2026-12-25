@@ -76,6 +76,12 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **Long conversations cost less, most of all on a ChatGPT plan.** Providers
+  charge far less for the part of a request they have just seen. Each new
+  message made that part look new from the message before it on, with every
+  provider. On a plan, a conversation's requests also went to different OpenAI
+  servers that had not seen it, and newer models charged your peko's
+  instructions in full every time.
 - **On a ChatGPT plan, visitors' requests are reviewed again.** OpenAI refuses
   plan requests that do not stream, so every review against your policy failed
   and what needed one was refused, even a visitor's reminder. The same request

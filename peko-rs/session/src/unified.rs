@@ -2023,8 +2023,8 @@ mod tests {
         );
     }
 
-    /// What a run sends is not all saved, and loading merges messages of
-    /// one role. What is not found moves the place back, never forward.
+    /// What a run sends is not all saved, and a message may hold several
+    /// events. What is not found moves the place back, never forward.
     #[tokio::test]
     async fn messages_are_located_when_they_do_not_pair_up_with_events() {
         let dir = tempfile::TempDir::new().unwrap();

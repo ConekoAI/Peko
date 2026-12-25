@@ -583,9 +583,7 @@ impl RuntimeContextState {
     /// The source is the message list the run sends to the provider,
     /// so the state cannot describe a copy the provider no longer
     /// sees: a compacted, cleared, or repaired history is whatever
-    /// `messages` holds. Each tail message is one user-role text block
-    /// (consecutive user messages merged by `repair_history` keep
-    /// their blocks).
+    /// `messages` holds. Each tail message is one user-role text block.
     #[must_use]
     pub fn from_history(messages: &[peko_message::LlmMessage]) -> Self {
         let carried = messages
@@ -3124,31 +3122,6 @@ mod tests {
         assert!(
             retracted.contains("_The \"status-board\" section no longer applies._"),
             "got: {retracted}"
-        );
-    }
-
-    /// `repair_history` merges consecutive user messages into one with
-    /// several blocks; the tail block is still found.
-    #[tokio::test]
-    async fn from_history_reads_tails_inside_merged_user_messages() {
-        let renderer = PromptRenderer::new(catalog_funnel());
-        let ctx = empty_ctx();
-        let first = renderer
-            .render_runtime_context(&ctx, &mut RuntimeContextState::default())
-            .await
-            .unwrap();
-        let repaired = peko_message::repair::repair_history(history_after(&first));
-        assert!(
-            repaired.iter().any(|m| m.content.len() > 1),
-            "the fixture should merge user messages"
-        );
-        let mut state = RuntimeContextState::from_history(&repaired);
-        let second = renderer.render_runtime_context(&ctx, &mut state).await;
-        assert!(
-            second
-                .as_deref()
-                .is_none_or(|body| !body.contains("## Available Roles")),
-            "got: {second:?}"
         );
     }
 

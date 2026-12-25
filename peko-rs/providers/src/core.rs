@@ -405,7 +405,7 @@ impl Provider {
         let (path, body) =
             self.adapter
                 .build_request(model_id, messages, tools, options, must_stream)?;
-        let headers = self.adapter.extra_request_headers(model_id, options);
+        let headers = self.request_headers(model_id, options);
         let response: serde_json::Value = if must_stream {
             let stream = self.client.post_stream(&path, &body, &headers).await?;
             crate::adapters::openai_responses::collect_response(
@@ -438,6 +438,24 @@ impl Provider {
             .await
     }
 
+    /// The headers one request carries beside the client's own.
+    ///
+    /// On a ChatGPT plan `prompt_cache_key` alone does not keep a
+    /// conversation on one of OpenAI's servers, and each has a cache of its
+    /// own: most follow-up requests found nothing there. `session_id` does.
+    fn request_headers(&self, model_id: &str, options: &ChatOptions) -> Vec<(String, String)> {
+        let mut headers = self.adapter.extra_request_headers(model_id, options);
+        if self.client.uses_token_source()
+            && matches!(self.adapter, AnyAdapter::OpenAiResponses(_))
+            && options.cache_retention.is_enabled()
+        {
+            if let Some(key) = &options.prompt_cache_key {
+                headers.push(("session_id".to_string(), key.clone()));
+            }
+        }
+        headers
+    }
+
     /// Stream chat with native tool calling support
     pub async fn stream_with_tools(
         &self,
@@ -455,7 +473,7 @@ impl Provider {
         let (path, body) =
             self.adapter
                 .build_request(model_id, messages, Some(tools), options, true)?;
-        let per_request_headers = self.adapter.extra_request_headers(model_id, options);
+        let per_request_headers = self.request_headers(model_id, options);
         let stream = self
             .client
             .post_stream(&path, &body, &per_request_headers)
@@ -744,6 +762,26 @@ mod tests {
             server.join().unwrap();
             assert!(format!("{err:#}").contains(says), "{err:#}");
         }
+    }
+
+    /// A plan names the conversation in a header too, so that it stays on
+    /// the server that holds its cache. An API key does not.
+    #[test]
+    fn only_a_plan_sends_the_session_header() {
+        let keyed = responses_provider("https://api.openai.com/v1");
+        let plan = keyed
+            .clone()
+            .with_token_source(std::sync::Arc::new(PlanToken));
+        let mut options = ChatOptions {
+            cache_retention: CacheRetention::Default,
+            prompt_cache_key: Some("s1".to_string()),
+            ..ChatOptions::default()
+        };
+        let header = ("session_id".to_string(), "s1".to_string());
+        assert_eq!(plan.request_headers("m", &options), [header]);
+        assert!(keyed.request_headers("m", &options).is_empty());
+        options.cache_retention = CacheRetention::None;
+        assert!(plan.request_headers("m", &options).is_empty());
     }
 
     /// With an API key the request stays as it was.

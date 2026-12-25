@@ -244,8 +244,8 @@ pub(super) fn sent_tokens(messages: &[LlmMessage]) -> usize {
 /// `"[Conversation Summary"` prefix check is a belt-and-braces guard
 /// for hand-rolled transcripts). Empty / whitespace-only user messages
 /// are skipped, and so is the runtime's own context
-/// (`before_runtime_context`), block by block: loading merges it into the
-/// user message beside it.
+/// (`before_runtime_context`), block by block: a message may hold it beside
+/// what the user said.
 ///
 /// Selection walks the region newest-first under `budget` tokens, so the most recent user
 /// intent always survives; the oldest message that would overflow the
@@ -1071,8 +1071,8 @@ mod tests {
     }
 
     /// The runtime's own context is not something the user said, and may
-    /// hold a file a later run may not read. Loading merges it into the
-    /// message beside it, so it goes block by block, and the words stay.
+    /// hold a file a later run may not read. A message may hold it beside
+    /// their words, so it goes block by block, and the words stay.
     #[test]
     fn runtime_context_is_left_out_of_a_summary() {
         let context = |note: &str| ContentBlock::Text {
