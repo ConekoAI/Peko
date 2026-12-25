@@ -422,9 +422,7 @@ impl Scene<'_> {
             return;
         }
         let posts = self.posts(port, events);
-        let session = self
-            .session_of(channel)
-            .map(|m| m.session_id.as_str());
+        let session = self.session_of(channel).map(|m| m.session_id.as_str());
         let trouble = session.as_deref().and_then(|id| self.trouble(id));
         self.news.extend(trouble.as_ref().and_then(|t| t.at));
         let trouble = trouble.map(|t| t.what);
