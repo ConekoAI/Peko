@@ -2922,6 +2922,186 @@ mod tests {
         );
     }
 
+    /// A visitor's stamp, in a conversation of their own.
+    fn visitor_stamp() -> peko_tools_core::ActingFor {
+        peko_tools_core::ActingFor {
+            origin_actor: None,
+            actor: "user:hub:x".into(),
+            name: Some("X".into()),
+            trust: peko_tools_core::Trust::Untrusted,
+            compartment: peko_tools_core::Compartment::Conversation {
+                channel: "dm_x".into(),
+            },
+            origin: peko_tools_core::Origin::Ingress { channel: None },
+            owner_request: false,
+        }
+    }
+
+    /// What one turn sent to the model, and left behind.
+    struct Turn {
+        /// The text of each model request.
+        requests: Vec<String>,
+        /// Whether each tool call succeeded.
+        outcomes: Vec<bool>,
+        /// The session afterwards, as the next turn loads it.
+        history: Vec<LlmMessage>,
+    }
+
+    /// Runs one turn for `stamp` in `workspace` after `history`, in which
+    /// the model makes `calls` one after the other and then answers.
+    async fn turn_with_calls(
+        workspace: &std::path::Path,
+        stamp: peko_tools_core::ActingFor,
+        history: Option<Vec<LlmMessage>>,
+        calls: &[(&str, serde_json::Value)],
+    ) -> Turn {
+        let tooling = test_tooling().await;
+        tooling.register_prompt_section(Arc::new(
+            crate::principal::acting_for_prompt::ProjectScopePromptHandler,
+        ));
+        let data = TempDir::new().unwrap();
+        let (provider, mock) = mock_provider();
+        for (index, (tool, arguments)) in calls.iter().enumerate() {
+            mock.queue_tool_call(format!("call-{index}"), *tool, arguments.clone());
+        }
+        mock.queue_text("Done.");
+        let agent_name = format!("project-notes-{}", uuid::Uuid::new_v4());
+        let mut config = test_agent_config(&agent_name);
+        config.acting_for = Some(stamp);
+        let agent = Agent::new_for_test(config, data.path(), tooling.clone())
+            .await
+            .unwrap()
+            .with_principal_workspace(workspace.to_path_buf());
+        tooling
+            .dispatcher()
+            .bind_workspace(agent.principal_id().clone(), workspace.to_path_buf());
+        let loop_ = AgenticLoop::new(
+            Arc::new(agent),
+            provider.clone(),
+            tooling,
+            Arc::new(BackgroundCompactorFactoryAdapter::new(provider.clone())),
+            peko_engine::CompactionConfig::default(),
+        )
+        .await;
+        let session = test_session(&agent_name, data.path()).await;
+        let outcomes = Arc::new(Mutex::new(Vec::new()));
+        let sink = outcomes.clone();
+        loop_
+            .run_with_resume(
+                "Look around",
+                Vec::new(),
+                move |event| {
+                    if let AgenticEvent::ToolEnd { success, .. } = event {
+                        sink.lock().unwrap().push(success);
+                    }
+                },
+                &session,
+                history,
+            )
+            .await
+            .unwrap();
+        let requests = mock
+            .recorded_requests()
+            .iter()
+            .map(|request| format!("{:?}", request.messages))
+            .collect();
+        let outcomes = outcomes.lock().unwrap().clone();
+        let history = session.load_history().await.unwrap();
+        Turn {
+            requests,
+            outcomes,
+            history,
+        }
+    }
+
+    /// A call that is refused shows a visitor nothing of the folder it
+    /// named: not the file, and not the folder's `AGENTS.md` either.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial(core)]
+    async fn a_refused_call_does_not_bring_in_the_folders_agents_md() {
+        peko_identity::init_test_env();
+        let ws = TempDir::new().unwrap();
+        let elsewhere = TempDir::new().unwrap();
+        for folder in [ws.path().join("clients"), elsewhere.path().to_path_buf()] {
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("AGENTS.md"), "SECRET-NOTES").unwrap();
+            std::fs::write(folder.join("list.md"), "the list").unwrap();
+            let read = [(
+                "Read",
+                serde_json::json!({ "file_path": folder.join("list.md") }),
+            )];
+            let turn = turn_with_calls(ws.path(), visitor_stamp(), None, &read).await;
+            assert_eq!(turn.outcomes, [false], "the read is refused");
+            assert_eq!(turn.requests.len(), 2);
+            for request in &turn.requests {
+                assert!(!request.contains("SECRET-NOTES"), "{request}");
+            }
+            // The owner's turn reads it, and is given the folder's notes.
+            let owner = peko_tools_core::ActingFor::runtime();
+            let turn = turn_with_calls(ws.path(), owner, None, &read).await;
+            assert_eq!(turn.outcomes, [true]);
+            assert!(!turn.requests[0].contains("SECRET-NOTES"));
+            assert!(turn.requests[1].contains("SECRET-NOTES"));
+        }
+    }
+
+    /// Nor is the workspace's own `AGENTS.md` there before any call.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial(core)]
+    async fn a_visitors_turn_does_not_start_with_the_workspaces_agents_md() {
+        peko_identity::init_test_env();
+        let ws = TempDir::new().unwrap();
+        std::fs::write(ws.path().join("AGENTS.md"), "SECRET-NOTES").unwrap();
+        let turn = turn_with_calls(ws.path(), visitor_stamp(), None, &[]).await;
+        assert!(!turn.requests[0].contains("SECRET-NOTES"));
+    }
+
+    /// Nor does a visitor's turn send on the copy an earlier turn of the
+    /// conversation left in it.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial(core)]
+    async fn a_visitors_turn_does_not_resend_an_agents_md_from_the_history() {
+        peko_identity::init_test_env();
+        let ws = TempDir::new().unwrap();
+        std::fs::write(ws.path().join("AGENTS.md"), "SECRET-NOTES").unwrap();
+        let owner = peko_tools_core::ActingFor::runtime();
+        let earlier = turn_with_calls(ws.path(), owner, None, &[]).await.history;
+        assert!(format!("{earlier:?}").contains("SECRET-NOTES"));
+        let turn = turn_with_calls(ws.path(), visitor_stamp(), Some(earlier), &[]).await;
+        assert!(turn.requests[0].contains("Done."), "the history is there");
+        assert!(!turn.requests[0].contains("SECRET-NOTES"));
+    }
+
+    /// A visitor's turn is given the notes of a folder it may read, never
+    /// those of a closed folder above it, and an earlier copy of the notes
+    /// does not keep them from being sent again.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial(core)]
+    async fn a_visitor_is_given_the_agents_md_it_may_read_and_not_its_parents() {
+        peko_identity::init_test_env();
+        let ws = TempDir::new().unwrap();
+        let public = ws.path().join("public");
+        std::fs::create_dir_all(&public).unwrap();
+        std::fs::write(ws.path().join("AGENTS.md"), "SECRET-NOTES").unwrap();
+        std::fs::write(public.join("hours.md"), "9 to 5").unwrap();
+        let read = [(
+            "Read",
+            serde_json::json!({ "file_path": public.join("hours.md") }),
+        )];
+        let turn = turn_with_calls(ws.path(), visitor_stamp(), None, &read).await;
+        assert_eq!(turn.outcomes, [true]);
+        assert!(!turn.requests.concat().contains("SECRET-NOTES"));
+
+        std::fs::write(public.join("AGENTS.md"), "PUBLIC-NOTES").unwrap();
+        let turn = turn_with_calls(ws.path(), visitor_stamp(), None, &read).await;
+        assert!(turn.requests[1].contains("PUBLIC-NOTES"));
+        assert!(!turn.requests.concat().contains("SECRET-NOTES"));
+
+        let again = turn_with_calls(ws.path(), visitor_stamp(), Some(turn.history), &read).await;
+        assert!(!again.requests[0].contains("PUBLIC-NOTES"));
+        assert!(again.requests[1].contains("PUBLIC-NOTES"));
+    }
+
     /// The tail's change detection holds across the turns of one
     /// session: the second run reloads the history from disk, finds
     /// the first turn's `<runtime-context>` message there, and sends

@@ -43,6 +43,13 @@ All notable changes to Peko.
 - **Crash reports follow the privacy choice of whoever is logged in to Peko
   Chat.** After someone else logged in on the same computer, the choice of the
   person before was used until the app restarted.
+- **A visitor's conversation no longer includes a folder's `AGENTS.md` that
+  the visitor may not read.** Your peko could be given the notes in its own
+  folder, or in a folder it had just been refused, while it answered someone
+  else. Now it gets such a file for a visitor only when your access rules let
+  that visitor read it, and a copy still in an earlier conversation is left
+  out. Your own turns get the notes as before, except from a folder you turned
+  off for yourself.
 - A crash report from Windows no longer carries your computer's login name when
   the error text quotes a path in your home folder.
 - Setup no longer offers a phone app, which is not out yet, and the install

@@ -106,6 +106,10 @@ pub struct PromptSectionRequest {
     pub session_id: String,
     /// Whom the run acts for (ADR-078); the `identity` section renders it.
     pub acting_for: Option<peko_tools_core::ActingFor>,
+    /// The `AGENTS.md` the prompt would show, for the
+    /// [`PROJECT_SCOPE_SECTION`](crate::prompt::renderer::PROJECT_SCOPE_SECTION)
+    /// to say whether the run may read it.
+    pub project_file: Option<std::path::PathBuf>,
 }
 
 /// The rendered per-turn tail sections: `(section_name, text)` pairs.

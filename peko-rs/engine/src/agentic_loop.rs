@@ -942,6 +942,16 @@ impl AgenticLoop {
         let mut output_limit_recoveries = 0;
         let mut unreadable_call_replies = 0;
 
+        // An `AGENTS.md` an earlier turn was given is not this visitor's
+        // to see because the conversation still holds it.
+        let for_owner = self
+            .agent
+            .acting_for()
+            .is_some_and(peko_tools_core::ActingFor::is_owner);
+        if !for_owner {
+            crate::prompt::renderer::drop_carried_project_instructions(&mut messages);
+        }
+
         // Change-detection state for the tail runtime-context message
         // (see the injection site inside the loop). A section is
         // re-injected only when its rendered text differs from the last
@@ -1966,7 +1976,9 @@ impl AgenticLoop {
                 // an image, audio, or video) gets it attached for a
                 // model that takes that kind.
                 let spec = self.provider.spec();
+                let mut succeeded = Vec::with_capacity(tool_results.len());
                 for r in tool_results {
+                    succeeded.push(r.success);
                     let mut message = r.message;
                     if let Some(media) = &r.media {
                         crate::media::attach_to_tool_result(&mut message, media, spec.as_ref())
@@ -1980,8 +1992,13 @@ impl AgenticLoop {
                 // AGENTS.md discovery follows the agent's actual work
                 // area (the project-instructions tail section). Only
                 // non-None extractions move the focus — a round of
-                // pathless tools leaves it where it was.
-                for tc in &tool_calls {
+                // pathless tools leaves it where it was. A visitor's call
+                // that did not go through, such as a refused one, does not
+                // move it either.
+                for (tc, succeeded) in tool_calls.iter().zip(succeeded) {
+                    if !succeeded && !for_owner {
+                        continue;
+                    }
                     if let ContentBlock::ToolCall {
                         name, arguments, ..
                     } = tc
@@ -2368,7 +2385,8 @@ impl AgenticLoop {
         // path-bearing tool call touched), defaulting to the principal
         // workspace. No workspace constraint — the rendered section is
         // labeled with the file's own path and an environment-provided
-        // authority note instead.
+        // authority note instead. Found is not shown: the renderer leaves
+        // it out unless the run may read the file.
         let project_instructions =
             crate::prompt::memory::discover_project_instructions(focus_dir.unwrap_or(&workspace))
                 .map(|(path, content)| (path.display().to_string(), content));

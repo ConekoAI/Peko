@@ -289,6 +289,7 @@ mod tests {
             session_id: String::new(),
             channel_port: None,
             acting_for: None,
+            project_file: None,
         }
     }
 

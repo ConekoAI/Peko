@@ -329,6 +329,7 @@ impl ToolingRuntime {
             session_id: request.session_id.clone(),
             channel_port: self.services.channel_port(),
             acting_for: request.acting_for.clone(),
+            project_file: request.project_file.clone(),
         };
         let providers: Vec<Arc<dyn PromptSectionProvider>> = self
             .prompt_providers
@@ -1021,6 +1022,7 @@ mod tests {
                 workspace: std::env::temp_dir().display().to_string(),
                 session_id: String::new(),
                 acting_for: None,
+                project_file: None,
             })
             .await;
         for name in BUILTIN_PROMPT_SECTIONS {
@@ -1155,6 +1157,7 @@ mod tests {
             workspace: std::env::temp_dir().display().to_string(),
             session_id: "session".into(),
             acting_for: Some(stamp.clone()),
+            project_file: None,
         };
         let bound = tooling.render_prompt_sections(&request(&owner)).await;
         assert_eq!(bound.get("mcp_context"), Some(context));
