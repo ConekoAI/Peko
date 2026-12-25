@@ -903,6 +903,50 @@ enum ResponsesOutputItem {
     Unknown,
 }
 
+/// Read a streamed reply to its end and return the response object that a
+/// request without streaming gets.
+///
+/// The output comes from the finished items: the closing event may leave
+/// its own `output` empty.
+pub(crate) async fn collect_response(
+    events: impl futures::Stream<Item = Result<crate::transport::sse::SseEvent>>,
+) -> Result<Value> {
+    use futures::StreamExt;
+
+    let mut events = std::pin::pin!(events);
+    let mut items = Vec::new();
+    while let Some(event) = events.next().await {
+        let data = event?.data;
+        if data.trim() == "[DONE]" {
+            break;
+        }
+        let mut event: Value =
+            serde_json::from_str(&data).context("Failed to parse OpenAI Responses SSE chunk")?;
+        match event["type"].as_str() {
+            Some("response.output_item.done") => items.push(event["item"].take()),
+            Some("response.completed" | "response.incomplete") => {
+                let mut response = event["response"].take();
+                if !items.is_empty() {
+                    response["output"] = Value::Array(items);
+                }
+                return Ok(response);
+            }
+            Some("response.failed") => {
+                return Err(super::stream_error(&event["response"]["error"]));
+            }
+            Some("error") => {
+                let error = match event["error"].take() {
+                    Value::Null => event,
+                    nested => nested,
+                };
+                return Err(super::stream_error(&error));
+            }
+            _ => {}
+        }
+    }
+    anyhow::bail!("the reply ended before it was complete")
+}
+
 /// Why a response ended, from its `incomplete_details`: the output limit,
 /// or anything else (`content_filter`, or nothing at all).
 fn incomplete_stop_reason(details: Option<&ResponsesIncompleteDetails>) -> StopReason {

@@ -371,6 +371,12 @@ impl HttpClient {
             .header("Accept", "application/json"))
     }
 
+    /// Whether each request asks a [`peko_provider_api::TokenSource`] for
+    /// its token, as a ChatGPT plan sign-in does (ADR-115).
+    pub(crate) fn uses_token_source(&self) -> bool {
+        matches!(self.auth, AuthConfig::Source(_))
+    }
+
     /// Send a POST request with JSON body and parse JSON response
     ///
     /// `per_request_headers` (F25) carries dynamic headers that depend
