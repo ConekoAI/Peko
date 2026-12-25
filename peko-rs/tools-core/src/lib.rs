@@ -25,7 +25,9 @@ pub mod interrupt;
 pub mod schema;
 pub mod traits;
 
-pub use acting_for::{neutralize_runtime_tags, ActingFor, Compartment, Origin, Trust};
+pub use acting_for::{
+    is_runtime_text, neutralize_runtime_tags, ActingFor, Compartment, Origin, Trust,
+};
 pub use call_parent::CallParent;
 pub use constants::HOOK_TIMEOUT;
 pub use exec::{

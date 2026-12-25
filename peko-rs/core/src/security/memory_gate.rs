@@ -826,19 +826,7 @@ impl Passage {
     }
 }
 
-/// Whether a session's user-role text is the runtime's, not a person's:
-/// a `<runtime-context>` or `<acting-for>` block (people's text has those
-/// tags defused before it is stored, ADR-078), or a `[runtime]` note.
-/// Such entries carry the principal's own memory, identity and plans;
-/// quoted as evidence they would crowd out what was said, and would let
-/// a line already in `kb/MEMORY.md` vouch for itself.
-#[must_use]
-pub fn is_runtime_text(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    lower.trim_start().starts_with("[runtime]")
-        || lower.contains("<runtime-context")
-        || lower.contains("<acting-for")
-}
+pub use peko_tools_core::is_runtime_text;
 
 /// The passages whose text shares the most words with `claim`, rendered
 /// `label: text` in their original order, joined and capped at

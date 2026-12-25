@@ -352,7 +352,7 @@ action is required. Both Agent and Session reject unknown fields and fields outs
 
 find is a case-insensitive substring search. Sessions whose title or own slug contains the query come first, most recently active first, as hits with `matched: "name"`, `role: "session"`, and the title (or slug) as `snippet`; messages that contain it follow with `matched: "text"`. Every hit carries the session's `path` and, when it has one, its `title`; `limit` counts both kinds together. An ancestor's slug does not name the sessions under it.
 
-list, find and search_pages answer `more: true` when `limit` cut the results. history and the page actions name the session read by its `path`.
+list, find and search_pages answer `more: true` when `limit` cut the results. A run for anyone but the owner reads and searches a session without the runtime's own notes to the model (`<runtime-context>` blocks and `[runtime]` lines): an earlier turn may have been given what this one may not read. history and the page actions name the session read by its `path`.
 
 A move with target plus title/page_limit applies subsequent updates at the destination and returns that effective path. Invalid arguments reject before any storage mutation.
 

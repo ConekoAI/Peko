@@ -239,9 +239,10 @@ impl crate::tools::prompt_sections::PromptSectionProvider for KbScopePromptHandl
     }
 }
 
-/// Says whether a run may see the `AGENTS.md` found near its work: exactly
-/// when its `Read` of that file would be allowed. The renderer reads the
-/// answer and never shows it.
+/// Says whether a run may see the `AGENTS.md` found near its work: when the
+/// path rules let it read that file. Only the path is asked about, as for the
+/// kb: a run whose `Read` tool is off or asks first still gets the file. The
+/// renderer reads the answer and never shows it.
 #[derive(Debug, Default)]
 pub struct ProjectScopePromptHandler;
 

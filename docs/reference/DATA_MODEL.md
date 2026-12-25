@@ -1734,8 +1734,9 @@ folder or on `PATH`); `env` adds variables; `tools` (the tools its run token
 may call, none by default), `for` (tags, ADR-144 D8), `timeout_secs`
 (defaults 30 / 30 / 120) and `on_error` (`allow` | `hold`, `Incoming` only)
 may be set at the top or per bind, and `section` names the `BeforeTurn`
-context section (default `before_turn`; one named `kb_scope`, the engine's own
-memory filter, is ignored). Every hook gets one JSON object on
+context section (default `before_turn`; one named `kb_scope` or
+`project_scope`, the engine's own answers to which memory files and whether an
+`AGENTS.md` may be shown, is ignored). Every hook gets one JSON object on
 stdin (`point`, `hook`, `kind`, `channel`, `session`, `acting_for`, `trust`,
 and `post` or `reason`/`error`/`iterations`/`usage`/`final_text`), the
 workflow runner's minimal environment plus `PEKO_HOOK_ID`, `PEKO_HOOK_POINT`,
@@ -2455,7 +2456,7 @@ The `details` of a `compaction`:
 }
 ```
 
-`phase` is `pre_turn`, `mid_turn` or `standalone_turn`. `user_messages` holds the user messages of the summarized part word for word (oldest first, each at most 2,000 characters, chosen newest first within 20,000 tokens or `keep_recent_tokens`, whichever is less), so what was asked survives the summary; §5.7.5 shows how it is given back to the model. `summarized_through` is the `id` of the last event the summary covers (empty when it covers none); the messages after it are loaded beside the summary (§5.7.2). It is absent in files written before it existed.
+`phase` is `pre_turn`, `mid_turn` or `standalone_turn`. `user_messages` holds the user messages of the summarized part word for word (oldest first, each at most 2,000 characters, chosen newest first within 20,000 tokens or `keep_recent_tokens`, whichever is less), so what was asked survives the summary; the runtime's `<runtime-context>` blocks are not among them, and one stored there by 0.20.0 or earlier is not shown; §5.7.5 shows how it is given back to the model. `summarized_through` is the `id` of the last event the summary covers (empty when it covers none); the messages after it are loaded beside the summary (§5.7.2). It is absent in files written before it existed.
 
 ---
 

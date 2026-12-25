@@ -100,6 +100,21 @@ impl CompactionDetails {
     }
 }
 
+/// `text` up to the runtime's own context in it, if any. A
+/// `<runtime-context>` block may hold what only the turn it was written for
+/// could read, such as an `AGENTS.md`, while a summary is read by every
+/// later turn, which is given its own context anyway. People's text has the
+/// tag defused (`neutralize_runtime_tags`). What follows the block goes too:
+/// text cut to a length may have lost the closing tag, and a file's text may
+/// hold one.
+pub(crate) fn before_runtime_context(text: &str) -> &str {
+    const OPEN: &str = "<runtime-context>\n";
+    text.match_indices(OPEN)
+        .map(|(at, _)| at)
+        .find(|at| *at == 0 || text[..*at].ends_with('\n'))
+        .map_or(text, |at| text[..at].trim_end())
+}
+
 /// Format a structured summary with file operations appended.
 ///
 /// The output follows the ADR-022 structured format:
@@ -145,11 +160,15 @@ pub fn format_summary_with_file_ops(summary: &str, details: &CompactionDetails) 
         result.push_str("</modified-files>");
     }
 
-    if let Some(user_messages) = details
+    // Summaries stored up to 0.20.0 may hold runtime context here.
+    let user_messages: Vec<&str> = details
         .user_messages
-        .as_ref()
-        .filter(|msgs| !msgs.is_empty())
-    {
+        .iter()
+        .flatten()
+        .map(|m| before_runtime_context(m))
+        .filter(|m| !m.is_empty())
+        .collect();
+    if !user_messages.is_empty() {
         result.push_str(
             "\n\n<user-messages>\nThe user sent the following messages verbatim (oldest first):\n",
         );
@@ -339,6 +358,32 @@ mod tests {
 
     /// Fix #6: an empty `user_messages` vec renders no block (same as
     /// `None`) — an empty block would be pure noise in the summary.
+    /// A summary stored before runtime context was kept out of it is shown
+    /// without it, also where the text was cut before the closing tag.
+    #[test]
+    fn a_stored_summary_is_shown_without_runtime_context() {
+        let stored = |messages: &[&str]| CompactionDetails {
+            user_messages: Some(messages.iter().map(|m| (*m).to_string()).collect()),
+            ..Default::default()
+        };
+        let context = "<runtime-context>\n## Project instructions\n\nSECRET... [truncated]";
+        let text = format_summary_with_file_ops(
+            "## Goal\nRoof",
+            &stored(&[context, &format!("fix the roof\n{context}")]),
+        );
+        assert!(!text.contains("SECRET"), "{text}");
+        assert!(!text.contains("<runtime-context"), "{text}");
+        assert_eq!(text.matches("<message>").count(), 1, "{text}");
+        assert!(
+            text.contains("<message>\nfix the roof\n</message>"),
+            "{text}"
+        );
+        assert_eq!(
+            format_summary_with_file_ops("## Goal\nRoof", &stored(&[context])),
+            "## Goal\nRoof"
+        );
+    }
+
     #[test]
     fn test_format_summary_empty_user_messages_no_block() {
         let details = CompactionDetails {

@@ -382,7 +382,8 @@ fn estimate_page_tokens(events: &[SessionEvent]) -> usize {
     crate::compaction::Compactor::estimate_tokens(&messages)
 }
 
-/// First User-message text excerpt (~80 chars, whitespace collapsed).
+/// First User-message text excerpt (~80 chars, whitespace collapsed),
+/// passing over the runtime's own notes.
 fn page_title(events: &[SessionEvent]) -> String {
     const MAX_CHARS: usize = 80;
     for event in events {
@@ -392,11 +393,11 @@ fn page_title(events: &[SessionEvent]) -> String {
         if msg.role() != MessageRole::User {
             continue;
         }
-        let collapsed = msg
-            .text_content()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
+        let text = msg.text_content();
+        if peko_tools_core::is_runtime_text(&text) {
+            continue;
+        }
+        let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
         if collapsed.is_empty() {
             continue;
         }
