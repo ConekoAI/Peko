@@ -34,7 +34,7 @@ use crate::tools::session_keys::SessionKeys;
 // Workspace-hook `PromptSection` binds with one of these names augment
 // the built-in section instead of producing a second dispatch
 // (ADR-052 D6).
-use peko_engine::prompt::renderer::KB_SCOPE_SECTION;
+use peko_engine::prompt::renderer::{KB_SCOPE_SECTION, PROJECT_SCOPE_SECTION};
 use peko_engine::BUILTIN_PROMPT_SECTIONS;
 
 /// The daemon's shared tooling runtime — see the module doc.
@@ -329,6 +329,7 @@ impl ToolingRuntime {
             session_id: request.session_id.clone(),
             channel_port: self.services.channel_port(),
             acting_for: request.acting_for.clone(),
+            project_file: request.project_file.clone(),
         };
         let providers: Vec<Arc<dyn PromptSectionProvider>> = self
             .prompt_providers
@@ -376,9 +377,10 @@ impl ToolingRuntime {
         }
         // ADR-143 D7: what this turn's `BeforeTurn` hooks said.
         for name in crate::principal::turn_hooks::turn_section_names(&request.session_id) {
-            // The kb filter is the engine's alone: a hook's line there
-            // would open the owner's memory to a visitor.
-            if name == KB_SCOPE_SECTION {
+            // What a run may see is the engine's alone to say: a hook's
+            // line there would open the owner's memory, or an `AGENTS.md`,
+            // to a visitor.
+            if name == KB_SCOPE_SECTION || name == PROJECT_SCOPE_SECTION {
                 continue;
             }
             if let Some(text) =
@@ -1021,6 +1023,7 @@ mod tests {
                 workspace: std::env::temp_dir().display().to_string(),
                 session_id: String::new(),
                 acting_for: None,
+                project_file: None,
             })
             .await;
         for name in BUILTIN_PROMPT_SECTIONS {
@@ -1103,15 +1106,18 @@ mod tests {
     }
 
     /// A `BeforeTurn` hook names the section its output joins. The kb
-    /// filter is not one it can add to: a line there would open a path.
+    /// filter is not one it can add to: a line there would open a path. Nor
+    /// is the answer about an `AGENTS.md`.
     #[tokio::test]
     async fn a_turn_hook_cannot_write_the_kb_scope() {
+        use peko_engine::prompt::renderer::PROJECT_FILE_READABLE;
         let tooling = ToolingRuntime::standalone();
         let session = format!("hooked-{}", uuid::Uuid::new_v4());
         crate::principal::turn_hooks::set_turn_sections(
             &session,
             vec![
                 (KB_SCOPE_SECTION.into(), "restricted\nkb".into()),
+                (PROJECT_SCOPE_SECTION.into(), PROJECT_FILE_READABLE.into()),
                 ("project".into(), "from the hook".into()),
             ],
         );
@@ -1122,10 +1128,15 @@ mod tests {
                 workspace: std::env::temp_dir().display().to_string(),
                 session_id: session.clone(),
                 acting_for: None,
+                project_file: None,
             })
             .await;
         crate::principal::turn_hooks::set_turn_sections(&session, Vec::new());
         assert_eq!(sections.get(KB_SCOPE_SECTION), Some(""));
+        assert_ne!(
+            sections.get(PROJECT_SCOPE_SECTION),
+            Some(PROJECT_FILE_READABLE)
+        );
         assert_eq!(sections.get("project"), Some("from the hook"));
     }
 
@@ -1155,6 +1166,7 @@ mod tests {
             workspace: std::env::temp_dir().display().to_string(),
             session_id: "session".into(),
             acting_for: Some(stamp.clone()),
+            project_file: None,
         };
         let bound = tooling.render_prompt_sections(&request(&owner)).await;
         assert_eq!(bound.get("mcp_context"), Some(context));

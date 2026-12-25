@@ -30,6 +30,8 @@ pub struct PromptSectionInput {
     /// Whom the rendering run acts for (ADR-078). `None` renders as
     /// unattributed: the least a section may show.
     pub acting_for: Option<peko_tools_core::ActingFor>,
+    /// The `AGENTS.md` the prompt would show, if one was found.
+    pub project_file: Option<PathBuf>,
 }
 
 /// Join catalog `lines` with newlines within `max_bytes`. On overflow the

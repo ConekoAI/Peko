@@ -531,7 +531,7 @@ async fn install_principal_tool_bag(
     crate::tools::installation::install_workspace(core.catalog(), workspace, principal_id).await?;
 
     if !core.tool_bag_installed() {
-        let section_providers: [Arc<dyn crate::tools::prompt_sections::PromptSectionProvider>; 10] = [
+        let section_providers: [Arc<dyn crate::tools::prompt_sections::PromptSectionProvider>; 11] = [
             // ADR-078 D1: whom the run acts for, ahead of who it is.
             Arc::new(crate::principal::acting_for_prompt::ActingForPromptHandler),
             // ADR-147: the conversation's own folder, in view of its turns.
@@ -541,6 +541,8 @@ async fn install_principal_tool_bag(
             Arc::new(crate::principal::former_names::FormerNamePromptHandler),
             // ADR-113 D6: which hot kb files a visitor's run may see.
             Arc::new(crate::principal::acting_for_prompt::KbScopePromptHandler),
+            // And whether it may see the `AGENTS.md` near its work.
+            Arc::new(crate::principal::acting_for_prompt::ProjectScopePromptHandler),
             Arc::new(crate::principal::identity_prompt::WorkspaceIdentityPromptHandler::new()),
             Arc::new(WorkspaceRolesPromptHandler::new()),
             Arc::new(WorkspaceSkillsPromptHandler::new()),
@@ -1008,6 +1010,7 @@ mod tooling_install_tests {
                     workspace: dir.to_string_lossy().into_owned(),
                     session_id: String::new(),
                     acting_for: None,
+                    project_file: None,
                 })
                 .await;
             let skills = sections.get("skills").unwrap();

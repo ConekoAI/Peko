@@ -349,6 +349,7 @@ mod tests {
             session_id: String::new(),
             channel_port: None,
             acting_for,
+            project_file: None,
         };
         let mut guest = peko_tools_core::ActingFor::runtime();
         guest.trust = peko_tools_core::Trust::Untrusted;

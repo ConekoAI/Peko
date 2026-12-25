@@ -652,6 +652,7 @@ it is answered.
 |-----------|--------|---------|
 | `HotKb` / `HotKb::load(workspace, role_name)` / `HotKb::total_bytes` | `peko_engine::prompt::memory` (re-exported from `peko_engine`) | Loads `kb/MEMORY.md`, `kb/CONVENTIONS.md`, `kb/index.md` and `kb/roles/<role>.md` under one shared budget; blank or missing files are `None`. `memories` holds every `kb/memory/` file with a description (ADR-129); `memory_list()` is that list under its cap, and `restricted_to` keeps only the memories a scope's paths name: all of them for `KB_SCOPE_UNRESTRICTED`, none for an empty scope |
 | `KB_SCOPE_SECTION` / `KB_SCOPE_RESTRICTED` / `KB_SCOPE_UNRESTRICTED` | `peko_engine::prompt::{renderer, memory}` | The section that says which hot kb files a run may see. `KbScopePromptHandler` answers for every run, owner runs included. When it does not (not registered, or past its time limit), the owner's run sees all of them with a warning in the log, and any other run, or one with no stamp, sees none |
+| `PROJECT_SCOPE_SECTION` / `PROJECT_FILE_READABLE` / `PROJECT_FILE_WITHHELD` | `peko_engine::prompt::renderer` | The section that says whether a run may see the `AGENTS.md` in `PromptSectionRequest::project_file`. `ProjectScopePromptHandler` answers by the path rules; when it does not answer, the owner's run gets the file and any other run does not |
 | `MemoryEntry` / `MemoryList` / `KB_MEMORY_DIR` / `MEMORY_LIST_MAX_BYTES` (8 KiB) / `MEMORY_DESCRIPTION_MAX_BYTES` (200) / `description_of` / `frontmatter_field` / `frontmatter_body` | `peko_engine::prompt::memory` | A memory file as listed, the capped list (`lines`, `hidden`), and the frontmatter readers the list and the memory gate share (ADR-129) |
 | `HOT_KB_BUDGET_BYTES` (32 KiB) / `HOT_KB_SECTION_MAX_BYTES` (4 KiB) / `HOT_KB_MEMORY_FLOOR_BYTES` (8 KiB) | `peko_engine::prompt::memory` | The shared budget, the per-file cap of the four small members, and memory's guaranteed share once those and a full memory list are counted |
 | `PROJECT_INSTRUCTIONS_MAX_BYTES` | `peko_engine::prompt::memory` | The cap, in UTF-8 bytes including the notice |
@@ -710,7 +711,7 @@ it is answered.
 
 ## Acting-for stamps and the trust floor (ADR-078)
 
-- `peko_tools_core::{ActingFor, Trust, Compartment, Origin, neutralize_runtime_tags}`;
+- `peko_tools_core::{ActingFor, Trust, Compartment, Origin, is_runtime_text, neutralize_runtime_tags}`;
   `ToolContext.acting_for` + `with_acting_for` / `acting_for()` (fail-closed
   `ActingFor::unattributed()`). `Trust` is `Untrusted` or `Owner`.
 - `peko_engine::ToolCallSpec.acting_for` and `with_acting_for`;
@@ -1337,7 +1338,7 @@ Pages are a pure read model over the stitched event log.
 | `discover_project_instructions` / `PROJECT_INSTRUCTIONS_MAX_BYTES` | `peko_engine::prompt::memory` | D5 (T2): walk up from the run's focus directory to the nearest `AGENTS.md` — no workspace cap; stops after a `.git`-owning directory or at the filesystem root; non-empty only; 32 KiB cap with notice |
 | `TurnPromptContext.project_instructions` / `AgenticLoop::build_turn_context` `focus_dir` param | `peko_engine::prompt::context`, `peko_engine::agentic_loop` | D5 (T2): the loop tracks the last directory a path-bearing tool call touched (per-run state) and the context carries the discovered `(path-label, content)` |
 | `SectionSlot::ProjectContext` ("project instructions" tail section) | `peko_engine::prompt::renderer` | D5 (T2): renders `## Project instructions (<path>)` + environment-provided provenance note; full D2 update/retraction semantics (rides once, update notice on project/file change, retracts when leaving all AGENTS.md scopes) |
-| `ToolFunnel::render_prompt_sections` | `peko_engine::tooling` (impl: `tools::runtime`) | `PromptSections` aggregating built-in providers and the turn's `BeforeTurn` sections (ADR-143 D7); retains empty custom sections for retraction |
+| `ToolFunnel::render_prompt_sections` | `peko_engine::tooling` (impl: `tools::runtime`) | `PromptSections` aggregating built-in providers and the turn's `BeforeTurn` sections (ADR-143 D7), except ones named `kb_scope` or `project_scope`; retains empty custom sections for retraction |
 | `RuntimeContextState` custom-section map + `take_changed_custom` | `peko_engine::prompt::renderer` | D6: change tracker for sections under a name of their own (a `BeforeTurn` hook's `section`); same notices as the fixed slots, labelled with the section name. `render_runtime_context` renders them sorted, for a byte-stable order |
 
 ## A channel wake while a run is active

@@ -155,6 +155,16 @@ impl SessionManagerRuntime {
             .is_none_or(|stamp| crate::security::may_reach(stamp, metas, id))
     }
 
+    /// Whether this caller reads the runtime's own notes in a conversation:
+    /// only the owner and runtime-internal callers. They may hold what an
+    /// earlier turn could read and this one may not, such as an
+    /// `AGENTS.md`.
+    fn sees_runtime_text(&self) -> bool {
+        self.acting_for
+            .as_ref()
+            .is_none_or(peko_tools_core::ActingFor::is_owner)
+    }
+
     /// Bind the owning principal's task registry so the run-active guards
     /// see its in-flight subagent runs.
     #[must_use]
@@ -280,7 +290,8 @@ impl SessionManagerRuntime {
     /// stitched event list for the page read primitives
     /// (`list_pages` / `read_page` / `search_pages`). Same read gate as
     /// `get_history` / `get_status`: the caller must manage the
-    /// target's subtree. Returns the events, the session's id and its path.
+    /// target's subtree. Returns the events (without the runtime's notes,
+    /// for anyone but the owner), the session's id and its path.
     async fn load_guarded_events(
         &self,
         session_key: &str,
@@ -298,7 +309,10 @@ impl SessionManagerRuntime {
             (session_key, path, sessions_dir)
         };
         let storage = SessionStorage::new(sessions_dir);
-        let events = storage.load_events(&session_key).await?;
+        let mut events = storage.load_events(&session_key).await?;
+        if !self.sees_runtime_text() {
+            events.retain(|event| !event.as_message().is_some_and(|m| is_runtime_note(&m)));
+        }
         Ok((events, session_key, path))
     }
 
@@ -581,7 +595,7 @@ impl SessionRuntime for SessionManagerRuntime {
 
         let mut messages: Vec<HistoryMessage> = llm_messages
             .iter()
-            .filter_map(|m| llm_message_to_history(m, include_tools))
+            .filter_map(|m| llm_message_to_history(m, include_tools, self.sees_runtime_text()))
             .collect();
         messages.truncate(messages.len().saturating_sub(offset));
         let omitted_older = messages.len().saturating_sub(limit);
@@ -877,7 +891,7 @@ impl SessionRuntime for SessionManagerRuntime {
 
         let storage = SessionStorage::new(sessions_dir);
         let hits = storage
-            .search_transcripts(&ids, query, limit - named.len())
+            .search_transcripts(&ids, query, limit - named.len(), self.sees_runtime_text())
             .await?;
         named.extend(hits.into_iter().map(|h| SessionSearchHit {
             path: path_by_id.get(&h.session_id).cloned().unwrap_or_default(),
@@ -1222,9 +1236,20 @@ impl SessionRuntime for SessionManagerRuntime {
     }
 }
 
+/// Whether a stored message is the runtime's note to the model.
+fn is_runtime_note(message: &peko_session::message::SessionMessage) -> bool {
+    message.role() == MessageRole::User
+        && crate::security::memory_gate::is_runtime_text(&message.text_content())
+}
+
 /// Convert an `LlmMessage` to a `HistoryMessage` for tool output, or `None`
-/// when `include_tools` is false and it holds nothing anyone said.
-fn llm_message_to_history(msg: &LlmMessage, include_tools: bool) -> Option<HistoryMessage> {
+/// when `include_tools` is false and it holds nothing anyone said, or when it
+/// is the runtime's note and `runtime_text` is false.
+fn llm_message_to_history(
+    msg: &LlmMessage,
+    include_tools: bool,
+    runtime_text: bool,
+) -> Option<HistoryMessage> {
     let role = format!("{:?}", msg.role).to_lowercase();
 
     // Extract text content
@@ -1240,11 +1265,9 @@ fn llm_message_to_history(msg: &LlmMessage, include_tools: bool) -> Option<Histo
 
     // Without tools, only what was said: not a message that only made calls
     // or carried their results, nor the runtime's own notes to the model.
-    if !include_tools
-        && (content.trim().is_empty()
-            || (msg.role == MessageRole::User
-                && crate::security::memory_gate::is_runtime_text(&content)))
-    {
+    let is_note =
+        msg.role == MessageRole::User && crate::security::memory_gate::is_runtime_text(&content);
+    if (!include_tools && (content.trim().is_empty() || is_note)) || (is_note && !runtime_text) {
         return None;
     }
 
@@ -1823,6 +1846,75 @@ mod tests {
             .unwrap()
             .iter()
             .any(|s| s.session_id == sid("owner-dm")));
+    }
+
+    /// The runtime's notes to the model stay in the session, and may hold
+    /// what an earlier turn was allowed to read: the owner's own, say. A
+    /// run for anyone else reads its conversation without them, by every
+    /// action; the owner still finds them.
+    #[tokio::test]
+    async fn a_non_owner_run_reads_its_conversation_without_the_runtimes_notes() {
+        use peko_session::message::MessageSource;
+        use peko_tools_core::{ActingFor, Compartment, Trust};
+        let h = Harness::new().await;
+        h.create("trunk", None).await;
+        h.create("guest-dm", Some(sid("trunk").as_str())).await;
+        h.set_slug("guest-dm", "user-x").await;
+        h.manager
+            .read()
+            .await
+            .bind_session_channel(&sid("guest-dm"), "dm_x")
+            .await
+            .unwrap();
+        let note = "<runtime-context>\n## Project instructions\n\nSECRET\n</runtime-context>";
+        h.add_user_with_source("guest-dm", note, MessageSource::Hook)
+            .await;
+        h.add_user_message("guest-dm", "hello there").await;
+        h.set_current("guest-dm").await;
+
+        let guest = h.runtime.as_ref().clone().with_acting_for(ActingFor {
+            actor: "user:hub:x".into(),
+            trust: Trust::Untrusted,
+            compartment: Compartment::Conversation {
+                channel: "dm_x".into(),
+            },
+            ..ActingFor::unattributed()
+        });
+        let owner = h
+            .runtime
+            .as_ref()
+            .clone()
+            .with_acting_for(ActingFor::runtime());
+        let own = "sess:/user-x";
+        let read = |run: SessionManagerRuntime| async move {
+            let history = run.get_history(own, 10, 0, true).await.unwrap().messages;
+            let (_, page) = run.read_page(own, 1, 0, 0).await.unwrap();
+            let (_, on_pages) = run.search_pages(own, "secret", 10).await.unwrap();
+            let found = run.search_sessions("secret", None, 10, None).await.unwrap();
+            let title = run.list_pages(own).await.unwrap().pages[0].title.clone();
+            (
+                history.into_iter().map(|m| m.content).collect::<Vec<_>>(),
+                page,
+                on_pages.len(),
+                found.len(),
+                title,
+            )
+        };
+        assert_eq!(
+            read(guest).await,
+            (
+                vec!["hello there".to_string()],
+                "user: hello there".to_string(),
+                0,
+                0,
+                "hello there".to_string()
+            )
+        );
+        let (history, page, on_pages, found, title) = read(owner).await;
+        assert_eq!(history, [note, "hello there"]);
+        assert!(page.contains("SECRET"), "{page}");
+        assert_eq!((on_pages, found), (1, 1));
+        assert_eq!(title, "hello there", "a page is named by what was said");
     }
 
     #[tokio::test]

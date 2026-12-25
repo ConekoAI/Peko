@@ -2109,6 +2109,7 @@ mod tests {
                         session_id: String::new(),
                         channel_port: Some(port),
                         acting_for,
+                        project_file: None,
                     })
                     .await
                     .unwrap()

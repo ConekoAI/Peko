@@ -239,6 +239,50 @@ impl crate::tools::prompt_sections::PromptSectionProvider for KbScopePromptHandl
     }
 }
 
+/// Says whether a run may see the `AGENTS.md` found near its work: when the
+/// path rules let it read that file. Only the path is asked about, as for the
+/// kb: a run whose `Read` tool is off or asks first still gets the file. The
+/// renderer reads the answer and never shows it.
+#[derive(Debug, Default)]
+pub struct ProjectScopePromptHandler;
+
+#[async_trait]
+impl crate::tools::prompt_sections::PromptSectionProvider for ProjectScopePromptHandler {
+    fn section(&self) -> &'static str {
+        peko_engine::prompt::renderer::PROJECT_SCOPE_SECTION
+    }
+
+    async fn render(
+        &self,
+        input: &crate::tools::prompt_sections::PromptSectionInput,
+    ) -> Option<String> {
+        use crate::security::floor;
+        use peko_engine::prompt::renderer::{PROJECT_FILE_READABLE, PROJECT_FILE_WITHHELD};
+        let file = input.project_file.as_deref()?;
+        let stamp = input
+            .acting_for
+            .clone()
+            .unwrap_or_else(ActingFor::unattributed);
+        let keys = crate::security::actor_keys(input.channel_port.as_deref());
+        let workspace =
+            (!input.workspace.as_os_str().is_empty()).then_some(input.workspace.as_path());
+        let reach = workspace.and_then(|ws| access::reach_by_keys(ws, &stamp, &*keys));
+        let allowed = floor::check_path(&stamp, workspace, file, false, reach.as_ref())
+            == floor::PathDecision::Allow
+            && workspace.is_none_or(|ws| {
+                owner_rows(ws, &stamp, &*keys)
+                    .denial(&floor::resolve(ws), &floor::resolve(file), false)
+                    .is_none()
+            });
+        let answer = if allowed {
+            PROJECT_FILE_READABLE
+        } else {
+            PROJECT_FILE_WITHHELD
+        };
+        Some(answer.to_string())
+    }
+}
+
 /// The files a prompt may show from the kb that are links, or are reached
 /// through one, and where each leads.
 fn linked_kb_files(ws: &std::path::Path) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
@@ -1045,6 +1089,7 @@ mod tests {
                 session_id: String::new(),
                 channel_port: Some(port.clone()),
                 acting_for: Some(stamp.clone()),
+                project_file: None,
             };
             async move { owner_name_for(&input, &stamp).await }
         };
@@ -1075,6 +1120,7 @@ mod tests {
             session_id: String::new(),
             channel_port: Some(port.clone()),
             acting_for: Some(stamp(Trust::Untrusted)),
+            project_file: None,
         };
         let owner = crate::security::owners::owner_of(principal);
         assert_eq!(
@@ -1155,6 +1201,7 @@ mod tests {
             session_id: String::new(),
             channel_port: None,
             acting_for: Some(stamp),
+            project_file: None,
         }
     }
 
@@ -1537,6 +1584,90 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(none, "restricted");
+    }
+
+    /// An `AGENTS.md` is shown to a run exactly when it may read the file:
+    /// by the owner's rules, wherever a link leads, and never one of
+    /// another conversation or outside the workspace.
+    #[tokio::test]
+    async fn an_agents_md_is_readable_when_its_file_is() {
+        use crate::tools::prompt_sections::PromptSectionProvider as _;
+        let ws = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        for dir in ["public/closed", "contacts/dm_a", "contacts/dm_b", "private"] {
+            std::fs::create_dir_all(ws.path().join(dir)).unwrap();
+            std::fs::write(ws.path().join(dir).join("AGENTS.md"), "notes").unwrap();
+        }
+        for file in [
+            ws.path().join("AGENTS.md"),
+            ws.path().join("public/AGENTS.md"),
+        ] {
+            std::fs::write(file, "notes").unwrap();
+        }
+        std::fs::write(outside.path().join("AGENTS.md"), "notes").unwrap();
+        std::fs::write(
+            ws.path().join(access::ACCESS_FILE),
+            "version = 2\n[owner.cells]\n\"read:private\" = \"deny\"\n\
+             [visitors]\nread = [\"public\"]\nown = \"contacts/{conversation}/\"\n\
+             cells = { \"read:public/closed\" = \"deny\" }\n",
+        )
+        .unwrap();
+        let answer = |trust: Trust, file: std::path::PathBuf| {
+            let mut input = input(ws.path(), stamp(trust));
+            input.project_file = Some(file);
+            async move { ProjectScopePromptHandler.render(&input).await.unwrap() }
+        };
+        let mut files = vec![
+            (ws.path().join("AGENTS.md"), "withheld", "readable"),
+            (ws.path().join("public/AGENTS.md"), "readable", "readable"),
+            (
+                ws.path().join("public/closed/AGENTS.md"),
+                "withheld",
+                "readable",
+            ),
+            (
+                ws.path().join("contacts/dm_a/AGENTS.md"),
+                "readable",
+                "readable",
+            ),
+            (
+                ws.path().join("contacts/dm_b/AGENTS.md"),
+                "withheld",
+                "readable",
+            ),
+            (ws.path().join("private/AGENTS.md"), "withheld", "withheld"),
+            (outside.path().join("AGENTS.md"), "withheld", "readable"),
+        ];
+        #[cfg(unix)]
+        {
+            let link = ws.path().join("public/link");
+            std::fs::create_dir_all(&link).unwrap();
+            std::os::unix::fs::symlink(ws.path().join("AGENTS.md"), link.join("AGENTS.md"))
+                .unwrap();
+            files.push((link.join("AGENTS.md"), "withheld", "readable"));
+        }
+        for (file, visitor, owner) in files {
+            let shown = file.display().to_string();
+            assert_eq!(
+                answer(Trust::Untrusted, file.clone()).await,
+                visitor,
+                "{shown}"
+            );
+            assert_eq!(answer(Trust::Owner, file).await, owner, "{shown}");
+        }
+        // Nothing was found: there is nothing to answer.
+        let none = input(ws.path(), stamp(Trust::Untrusted));
+        assert!(ProjectScopePromptHandler.render(&none).await.is_none());
+        // A run without a workspace or a stamp reads nothing.
+        let mut unbound = input(std::path::Path::new(""), stamp(Trust::Untrusted));
+        unbound.project_file = Some(ws.path().join("public/AGENTS.md"));
+        let refused = ProjectScopePromptHandler.render(&unbound).await;
+        assert_eq!(refused.as_deref(), Some("withheld"));
+        unbound.workspace = ws.path().to_path_buf();
+        unbound.acting_for = None;
+        unbound.project_file = Some(ws.path().join("AGENTS.md"));
+        let refused = ProjectScopePromptHandler.render(&unbound).await;
+        assert_eq!(refused.as_deref(), Some("withheld"));
     }
 
     /// A path the owner's own column keeps back is not in the prompts of

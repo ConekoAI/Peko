@@ -980,12 +980,15 @@ impl SessionStorage {
     /// `ContentBlock::Text` content is matched). The caller supplies the
     /// (ownership-scoped) session id list. Sessions that fail to load
     /// are skipped with a warning rather than failing the whole search.
-    /// Scanning stops after `max_hits` hits.
+    /// Scanning stops after `max_hits` hits. `with_runtime_text` also
+    /// searches the runtime's own notes to the model, which only the owner
+    /// may read.
     pub async fn search_transcripts(
         &self,
         ids: &[String],
         needle: &str,
         max_hits: usize,
+        with_runtime_text: bool,
     ) -> Result<Vec<TranscriptSearchHit>> {
         let mut hits = Vec::new();
         if needle.is_empty() || max_hits == 0 {
@@ -1016,6 +1019,12 @@ impl SessionStorage {
                 };
 
                 let text = msg.text_content();
+                if !with_runtime_text
+                    && msg.role() == peko_message::MessageRole::User
+                    && peko_tools_core::is_runtime_text(&text)
+                {
+                    continue;
+                }
                 let Some(match_start) = text.to_lowercase().find(&needle_lower) else {
                     continue;
                 };
@@ -1641,7 +1650,7 @@ mod tests {
         let ids = vec!["sess_one".to_string(), "sess_two".to_string()];
         // Different casing than the stored text: still matches.
         let hits = storage
-            .search_transcripts(&ids, "NEEDLE", 10)
+            .search_transcripts(&ids, "NEEDLE", 10, true)
             .await
             .unwrap();
         assert_eq!(hits.len(), 1);
@@ -1652,7 +1661,7 @@ mod tests {
         // Unknown sessions are skipped, not fatal.
         let ids = vec!["sess_missing".to_string(), "sess_one".to_string()];
         let hits = storage
-            .search_transcripts(&ids, "interesting", 10)
+            .search_transcripts(&ids, "interesting", 10, true)
             .await
             .unwrap();
         assert_eq!(hits.len(), 1);
@@ -1661,12 +1670,12 @@ mod tests {
 
         // Empty needle / zero budget short-circuit to no hits.
         assert!(storage
-            .search_transcripts(&ids, "", 10)
+            .search_transcripts(&ids, "", 10, true)
             .await
             .unwrap()
             .is_empty());
         assert!(storage
-            .search_transcripts(&ids, "interesting", 0)
+            .search_transcripts(&ids, "interesting", 0, true)
             .await
             .unwrap()
             .is_empty());
@@ -1690,10 +1699,16 @@ mod tests {
         }
 
         let ids = vec!["sess_hits".to_string()];
-        let hits = storage.search_transcripts(&ids, "match", 2).await.unwrap();
+        let hits = storage
+            .search_transcripts(&ids, "match", 2, true)
+            .await
+            .unwrap();
         assert_eq!(hits.len(), 2, "scanning stops after max_hits");
 
-        let hits = storage.search_transcripts(&ids, "match", 10).await.unwrap();
+        let hits = storage
+            .search_transcripts(&ids, "match", 10, true)
+            .await
+            .unwrap();
         assert_eq!(hits.len(), 3);
     }
 
@@ -1712,7 +1727,7 @@ mod tests {
 
         let ids = vec!["sess_long".to_string()];
         let hits = storage
-            .search_transcripts(&ids, "needle", 10)
+            .search_transcripts(&ids, "needle", 10, true)
             .await
             .unwrap();
         assert_eq!(hits.len(), 1);

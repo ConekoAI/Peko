@@ -44,6 +44,8 @@ use peko_providers::ProviderView;
 use std::sync::Arc;
 use tracing::{debug, info, warn};
 
+use crate::compaction::summary_format::before_runtime_context;
+
 /// Approximate characters per token for estimation
 const CHARS_PER_TOKEN: usize = 4;
 
@@ -241,7 +243,9 @@ pub(super) fn sent_tokens(messages: &[LlmMessage]) -> usize {
 /// `MessageRole::User` filter excludes them (the
 /// `"[Conversation Summary"` prefix check is a belt-and-braces guard
 /// for hand-rolled transcripts). Empty / whitespace-only user messages
-/// are skipped.
+/// are skipped, and so is the runtime's own context
+/// (`before_runtime_context`), block by block: loading merges it into the
+/// user message beside it.
 ///
 /// Selection walks the region newest-first under `budget` tokens, so the most recent user
 /// intent always survives; the oldest message that would overflow the
@@ -260,9 +264,10 @@ fn collect_preserved_user_messages(region: &[LlmMessage], mut budget: usize) -> 
             .content
             .iter()
             .filter_map(|b| match b {
-                ContentBlock::Text { text } => Some(text.as_str()),
+                ContentBlock::Text { text } => Some(before_runtime_context(text)),
                 _ => None,
             })
+            .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
             .join("\n");
         let text = text.trim();
@@ -424,7 +429,8 @@ impl Compactor {
         )
     }
 
-    /// Format messages for summarization prompt
+    /// Format messages for summarization prompt. The runtime's own context
+    /// is left out: the summary would carry it to turns that may not read it.
     fn format_history_for_summary(&self, messages: &[LlmMessage]) -> String {
         let mut formatted = String::new();
 
@@ -441,6 +447,10 @@ impl Compactor {
                 .content
                 .iter()
                 .filter_map(|b| match b {
+                    ContentBlock::Text { text } if msg.role == MessageRole::User => {
+                        let text = before_runtime_context(text);
+                        (!text.is_empty()).then(|| text.to_string())
+                    }
                     ContentBlock::Text { text } => Some(text.clone()),
                     ContentBlock::ToolCall { name, .. } => Some(format!("[Tool: {name}]")),
                     ContentBlock::Image { source, mime_type } => {
@@ -463,6 +473,10 @@ impl Compactor {
                 })
                 .collect::<Vec<_>>()
                 .join(" ");
+
+            if msg.role == MessageRole::User && content.is_empty() {
+                continue;
+            }
 
             // Truncate very long messages for the summary prompt
             let display = if content.len() > 500 {
@@ -1053,6 +1067,30 @@ mod tests {
         assert_eq!(
             kept[0].len(),
             PRESERVED_USER_MESSAGE_MAX_CHARS + "... [truncated]".len()
+        );
+    }
+
+    /// The runtime's own context is not something the user said, and may
+    /// hold a file a later run may not read. Loading merges it into the
+    /// message beside it, so it goes block by block, and the words stay.
+    #[test]
+    fn runtime_context_is_left_out_of_a_summary() {
+        let context = |note: &str| ContentBlock::Text {
+            text: format!(
+                "<runtime-context>\n## Project instructions\n\n{note}\n</runtime-context>"
+            ),
+        };
+        let mut merged = LlmMessage::user("fix the roof");
+        merged.content.push(context("SECRET-merged"));
+        let mut alone = LlmMessage::user("");
+        alone.content = vec![context("SECRET-alone")];
+        let region = [merged, LlmMessage::assistant("on it"), alone];
+
+        let kept = collect_preserved_user_messages(&region, PRESERVED_USER_MESSAGES_TOKEN_BUDGET);
+        assert_eq!(kept, vec!["fix the roof".to_string()]);
+        assert_eq!(
+            Compactor::new().format_history_for_summary(&region),
+            "User: fix the roof\n\nAssistant: on it\n\n"
         );
     }
 

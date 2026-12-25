@@ -111,6 +111,7 @@ impl PromptRenderer {
             workspace: ctx.workspace.to_string_lossy().to_string(),
             session_id: ctx.session_id.clone(),
             acting_for: ctx.acting_for.clone(),
+            project_file: None,
         };
         let rendered = self.tooling.render_prompt_sections(&section_request).await;
         let skills = rendered.get("skills").unwrap_or("").to_string();
@@ -222,6 +223,10 @@ impl PromptRenderer {
                 workspace: ctx.workspace.to_string_lossy().to_string(),
                 session_id: ctx.session_id.clone(),
                 acting_for: ctx.acting_for.clone(),
+                project_file: ctx
+                    .project_instructions
+                    .as_ref()
+                    .map(|(path, _)| path.into()),
             })
             .await;
         let identity = rendered.get("identity").unwrap_or("").to_string();
@@ -302,7 +307,11 @@ impl PromptRenderer {
         }
         if let Some(section) = state.take_changed(
             SectionSlot::ProjectContext,
-            format_project_context_section(ctx),
+            if may_show_project_file(ctx, rendered.get(PROJECT_SCOPE_SECTION)) {
+                format_project_context_section(ctx)
+            } else {
+                String::new()
+            },
         ) {
             sections.push(section);
         }
@@ -413,7 +422,7 @@ enum SectionSlot {
 /// second dispatch under the custom-section path. The tooling runtime
 /// dispatches exactly these names to its providers, plus any custom
 /// workspace-hook names.
-pub const BUILTIN_PROMPT_SECTIONS: [&str; 9] = [
+pub const BUILTIN_PROMPT_SECTIONS: [&str; 10] = [
     "identity",
     CONVERSATION_NOTES_SECTION,
     CONVERSATION_FILES_SECTION,
@@ -423,6 +432,7 @@ pub const BUILTIN_PROMPT_SECTIONS: [&str; 9] = [
     "session_context",
     "plans",
     KB_SCOPE_SECTION,
+    PROJECT_SCOPE_SECTION,
 ];
 
 /// The section holding a conversation's newest briefs and `NOTES.md`
@@ -438,6 +448,13 @@ pub const CONVERSATION_FILES_SECTION: &str = "conversation_files";
 /// the hot set ([`HotKb::restricted_to`]). Its provider answers for every
 /// run, the owner's included, so an empty one is a filter that failed.
 pub const KB_SCOPE_SECTION: &str = "kb_scope";
+
+/// The section that says whether the run may read the `AGENTS.md` found
+/// for it: [`PROJECT_FILE_READABLE`] or [`PROJECT_FILE_WITHHELD`]. Never
+/// shown to the model, like [`KB_SCOPE_SECTION`].
+pub const PROJECT_SCOPE_SECTION: &str = "project_scope";
+pub const PROJECT_FILE_READABLE: &str = "readable";
+pub const PROJECT_FILE_WITHHELD: &str = "withheld";
 
 impl SectionSlot {
     /// Human-readable section name used in the update/retraction
@@ -696,6 +713,32 @@ impl RuntimeContextState {
         }
         decision
     }
+}
+
+/// Takes the `<runtime-context>` messages that carry an `AGENTS.md` out of
+/// `messages`, the history a run that is not the owner's starts from. An
+/// earlier turn put them there: the owner's own, one whose access has
+/// changed since, or one from before the file was checked. The whole message
+/// goes, since the file's text may hold anything that looks like the next
+/// section. [`RuntimeContextState::from_history`], called after this, sends
+/// again what else it held, and the file too if the run may read it.
+pub fn drop_carried_project_instructions(messages: &mut Vec<peko_message::LlmMessage>) {
+    let carries = |block: &peko_message::ContentBlock| match block {
+        peko_message::ContentBlock::Text { text } => {
+            text.strip_prefix(RUNTIME_CONTEXT_OPEN).is_some_and(|body| {
+                section_starts(body)
+                    .any(|start| body[start..].starts_with(SectionSlot::ProjectContext.head()))
+            })
+        }
+        _ => false,
+    };
+    messages.retain_mut(|message| {
+        if message.role != peko_message::MessageRole::User || !message.content.iter().any(carries) {
+            return true;
+        }
+        message.content.retain(|block| !carries(block));
+        !message.content.is_empty()
+    });
 }
 
 /// The cell value a section starts from when the run's history already
@@ -1266,6 +1309,20 @@ fn format_role_note_section(ctx: &TurnPromptContext, hot: &HotKb) -> String {
          {trimmed}\n",
         ctx.role_name, ctx.role_name
     )
+}
+
+/// Whether the prompt may show `ctx.project_instructions`, by the
+/// [`PROJECT_SCOPE_SECTION`] answer. Without an answer only the owner's
+/// run is shown it.
+fn may_show_project_file(ctx: &TurnPromptContext, answer: Option<&str>) -> bool {
+    match answer.map(str::trim) {
+        Some(PROJECT_FILE_READABLE) => true,
+        None | Some("") => ctx
+            .acting_for
+            .as_ref()
+            .is_some_and(peko_tools_core::ActingFor::is_owner),
+        Some(_) => false,
+    }
 }
 
 /// ADR-052 D5 (T2): the nearest `AGENTS.md` above the run's focus
@@ -2101,6 +2158,7 @@ mod tests {
         let renderer = PromptRenderer::new(empty_funnel());
         let mut state = RuntimeContextState::default();
         let mut ctx = empty_ctx();
+        ctx.acting_for = Some(peko_tools_core::ActingFor::runtime());
         ctx.project_instructions = Some((
             "/repos/alpha/AGENTS.md".to_string(),
             "Use make.sh, not cargo.".to_string(),
@@ -2196,6 +2254,73 @@ mod tests {
                 .is_none_or(|b| !b.contains("## Principal identity")),
             "got: {body:?}"
         );
+    }
+
+    /// An `AGENTS.md` is shown when the check says the run may read it.
+    /// When the check gives no answer, only the owner's run is shown it.
+    #[tokio::test]
+    async fn an_agents_md_is_shown_only_to_a_run_that_may_read_it() {
+        use peko_tools_core::ActingFor;
+        let owner = Some(ActingFor::runtime());
+        let visitor = Some(ActingFor::unattributed());
+        for (answer, acting_for, shown) in [
+            (Some(PROJECT_FILE_READABLE), &visitor, true),
+            (Some(PROJECT_FILE_WITHHELD), &visitor, false),
+            (Some(PROJECT_FILE_WITHHELD), &owner, false),
+            (Some("something else"), &owner, false),
+            (None, &visitor, false),
+            (None, &None, false),
+            (None, &owner, true),
+        ] {
+            let core = EmptyToolingRuntime::default();
+            if let Some(answer) = answer {
+                core.section_texts
+                    .lock()
+                    .expect("section_texts poisoned")
+                    .insert(PROJECT_SCOPE_SECTION.to_string(), answer.to_string());
+            }
+            let mut ctx = empty_ctx();
+            ctx.acting_for.clone_from(acting_for);
+            ctx.project_instructions = Some(("/w/AGENTS.md".into(), "the notes".into()));
+            let tail = PromptRenderer::new(Arc::new(core))
+                .render_runtime_context(&ctx, &mut RuntimeContextState::default())
+                .await
+                .unwrap_or_default();
+            assert_eq!(tail.contains("the notes"), shown, "{answer:?}: {tail}");
+            assert!(!tail.contains("project_scope"), "{tail}");
+        }
+    }
+
+    /// The messages that carry an `AGENTS.md` leave the history whole, and
+    /// nothing else does: not a person's text, nor the other messages.
+    #[test]
+    fn a_carried_agents_md_is_dropped_and_the_rest_kept() {
+        use peko_message::{ContentBlock, LlmMessage};
+        let tail = |body: &str| format!("{RUNTIME_CONTEXT_OPEN}{body}{RUNTIME_CONTEXT_CLOSE}");
+        let notes = "## Project instructions (/w/AGENTS.md)\n_n_\n\nsecret\n\n## More secret";
+        let mut merged = LlmMessage::user("hello");
+        merged.content.push(ContentBlock::Text {
+            text: tail(&format!("Current time: 1\n\n{notes}\n\nIteration 1.")),
+        });
+        let mut messages = vec![
+            LlmMessage::system("s"),
+            merged,
+            LlmMessage::assistant(notes),
+            LlmMessage::user(tail(notes)),
+            LlmMessage::user(notes),
+            LlmMessage::user(tail("Iteration 2.")),
+        ];
+        drop_carried_project_instructions(&mut messages);
+        let left: Vec<_> = messages
+            .iter()
+            .flat_map(|m| &m.content)
+            .map(|block| match block {
+                ContentBlock::Text { text } => text.clone(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        let kept = tail("Iteration 2.");
+        assert_eq!(left, ["s", "hello", notes, notes, kept.as_str()]);
     }
 
     /// ADR-113 D6: a run under a `kb_scope` gets only the hot files the
