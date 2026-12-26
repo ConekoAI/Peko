@@ -48,6 +48,36 @@ pub use packet::{AuthCredential, AuthHeader, AuthenticatedRequest, RequestPacket
 pub use server::IpcServer;
 pub use stream::PacketStream;
 
+/// Send one datagram to `path`, trying before waiting.
+///
+/// `UnixDatagram::send_to` first waits until the socket is reported
+/// writable. gVisor never reports that for a socket that is not
+/// connected, so in a container under gVisor every send waited forever.
+/// A full queue at the receiver is retried after a short pause, for the
+/// same reason: there may be no event to wait for.
+#[cfg(unix)]
+pub(crate) async fn send_datagram(
+    socket: &tokio::net::UnixDatagram,
+    bytes: &[u8],
+    path: &std::path::Path,
+) -> std::io::Result<()> {
+    use std::io::ErrorKind;
+    use std::os::fd::AsFd;
+
+    // The same socket, still non-blocking, without tokio's wait.
+    let direct = std::os::unix::net::UnixDatagram::from(socket.as_fd().try_clone_to_owned()?);
+    loop {
+        match direct.send_to(bytes, path) {
+            Ok(_) => return Ok(()),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 /// Environment variable to override Unix socket path
 pub const DAEMON_SOCK_ENV: &str = "PEKO_DAEMON_SOCK";
 
@@ -164,6 +194,32 @@ mod tests {
     fn test_default_constants() {
         assert_eq!(DAEMON_SOCK_ENV, "PEKO_DAEMON_SOCK");
         assert_eq!(DAEMON_PIPE_ENV, "PEKO_DAEMON_PIPE");
+    }
+
+    /// More than the receiver's queue holds arrives whole and in order.
+    /// Linux only: macOS reports a full queue as an error (`ENOBUFS`).
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn send_datagram_waits_for_a_full_queue() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("r.sock");
+        let receiver = tokio::net::UnixDatagram::bind(&path).unwrap();
+        let sender = tokio::net::UnixDatagram::unbound().unwrap();
+        let count = 2000u32;
+        let reader = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let mut buf = [0u8; 4];
+            for expected in 0..count {
+                receiver.recv(&mut buf).await.unwrap();
+                assert_eq!(u32::from_be_bytes(buf), expected);
+            }
+        });
+        for i in 0..count {
+            send_datagram(&sender, &i.to_be_bytes(), &path)
+                .await
+                .unwrap();
+        }
+        reader.await.unwrap();
     }
 
     #[cfg(windows)]

@@ -43,6 +43,10 @@ All notable changes to Peko.
   failed or were cut short, which files in its workspace changed and by whom,
   and which of its requests and questions you have not answered. The list has
   names, counts and times, never what a visitor wrote.
+- **Host pekos for a few people on one server.** `docker/peko-host.sh` prepares
+  an Ubuntu or Debian server and gives each person an engine, a container under
+  gVisor and a disk of their own, with a monthly limit on what their peko may
+  spend. [How](docs/getting-started/RUN_ON_A_SERVER.md#several-people-on-one-server).
 
 ### Changed
 
@@ -76,6 +80,9 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **`peko` commands answer in a container under gVisor.** Every command waited
+  forever there, because gVisor never says that the engine's socket can be
+  written to. The engine and the command line now send without asking first.
 - **Long conversations cost less, most of all on a ChatGPT plan.** Providers
   charge far less for the part of a request they have just seen. Each new
   message made that part look new from the message before it on, with every

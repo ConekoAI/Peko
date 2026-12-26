@@ -67,7 +67,7 @@ impl ResponseSink for UnixDatagramSink {
     async fn send_bytes(&self, bytes: &[u8]) -> io::Result<()> {
         // `send_to` returns the number of bytes sent; the trait
         // contract is just "write succeeded," so we drop the count.
-        self.socket.send_to(bytes, &self.peer).await.map(|_| ())
+        super::send_datagram(&self.socket, bytes, &self.peer).await
     }
 }
 
