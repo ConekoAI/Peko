@@ -270,4 +270,73 @@ mod tests {
             .await
             .err("Changes");
     }
+
+    /// A write says which other session was just at the same file or git
+    /// checkout: by its path, only to owner runs, and not for a worktree of
+    /// its own.
+    #[tokio::test]
+    async fn a_write_names_the_other_sessions_in_the_checkout() {
+        let h = ToolHarness::new().await;
+        let sessions = h.ledger_dir().with_file_name("sessions");
+        let mut ids = Vec::new();
+        for slug in ["one", "two"] {
+            let mut manager =
+                peko_session::manager::SessionManager::new().with_sessions_dir_internal(&sessions);
+            let id = peko_session::SessionId::from(slug);
+            manager
+                .create_session(
+                    "worker",
+                    &peko_subject::ActorRef::User("local".into()),
+                    peko_session::manager::SessionCreateOptions {
+                        session_id: Some(id),
+                        parent_session_id: Some(peko_session::SessionId::from("root")),
+                        trigger: "spawn".into(),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            let id = id.to_string();
+            manager
+                .set_session_slug(&id, Some(slug.into()))
+                .await
+                .unwrap();
+            ids.push(id);
+        }
+        let caller = |n: usize| Caller {
+            session: ids[n].clone(),
+            run: format!("run-{n}"),
+            ..Caller::default()
+        };
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path().canonicalize().unwrap();
+        for dir in ["main/.git", "tree"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("tree/.git"), "gitdir: elsewhere").unwrap();
+        let write = |file: &str| json!({"file_path": root.join(file), "content": "x"});
+
+        let first = h.call_as(&caller(0), "Write", write("main/a.rs")).await;
+        assert!(first.ok().get("other_sessions").is_none());
+        let near = h.call_as(&caller(1), "Write", write("main/b.rs")).await;
+        assert!(
+            near.display
+                .contains("sess:/one (not running) changed other files in this git checkout"),
+            "{}",
+            near.display
+        );
+        let edit =
+            json!({"file_path": root.join("main/a.rs"), "old_string": "gone", "new_string": "y"});
+        let failed = h.call_as(&caller(1), "Edit", edit).await;
+        assert!(!failed.success);
+        assert!(
+            failed
+                .display
+                .contains("sess:/one (not running) changed this file"),
+            "{}",
+            failed.display
+        );
+        let apart = h.call_as(&caller(1), "Write", write("tree/b.rs")).await;
+        assert!(apart.ok().get("other_sessions").is_none());
+    }
 }

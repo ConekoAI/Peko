@@ -266,7 +266,7 @@ impl peko_tools_core::BackgroundSpawner for RuntimeSpawner {
                 SpawnRequest {
                     tool_name: request.tool,
                     params: request.params,
-                    label: None,
+                    label: request.label,
                     wake_on_completion: true,
                     timeout_secs: None,
                     timeout_millis: request.timeout_millis,

@@ -179,6 +179,22 @@ pub fn modified_since(workspace: &Path, since: DateTime<Utc>) -> BTreeMap<PathBu
         .collect()
 }
 
+/// Another session's recent change near a file ([`ChangeLog::others_at`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Other {
+    pub session_id: String,
+    pub at: DateTime<Utc>,
+    /// It changed the file itself, not only others in the same checkout.
+    pub same_file: bool,
+}
+
+/// The git checkout `path` is in: a clone, or a worktree of its own.
+fn checkout_of(path: &Path) -> Option<&Path> {
+    path.ancestors()
+        .skip(1)
+        .find(|dir| dir.join(".git").exists())
+}
+
 /// Every file under `workspace` a scan looks at; `None` when there are
 /// more than [`MAX_SCANNED_FILES`].
 fn files_in(workspace: &Path) -> Option<Vec<PathBuf>> {
@@ -226,6 +242,65 @@ impl ChangeLog {
             .filter_map(|e| read_json::<Turn>(&e.path()))
             .filter(|turn| turn.updated_at > since)
             .collect()
+    }
+
+    /// The other sessions that since `since` changed `path`, or another file
+    /// of the git checkout it is in, those that changed the file first. In
+    /// the peko's own workspace, which its sessions share by design, only
+    /// the file itself counts.
+    #[must_use]
+    pub fn others_at(
+        &self,
+        session: Option<&str>,
+        path: &Path,
+        since: DateTime<Utc>,
+    ) -> Vec<Other> {
+        let cutoff = std::time::SystemTime::from(since);
+        let checkout = checkout_of(path).filter(|_| !path.starts_with(&self.workspace));
+        let mut found: HashMap<String, Other> = HashMap::new();
+        for entry in std::fs::read_dir(self.dir.join("turns"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            // A week of turns is kept: open only the recent ones.
+            let recent = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|m| m >= cutoff);
+            if !recent {
+                continue;
+            }
+            let Some(turn) = read_json::<Turn>(&entry.path()) else {
+                continue;
+            };
+            let Some(id) = turn.session_id.filter(|id| Some(id.as_str()) != session) else {
+                continue;
+            };
+            if turn.undone.is_some() || turn.updated_at < since {
+                continue;
+            }
+            let same_file = turn.files.iter().any(|f| Path::new(&f.path) == path);
+            let near = same_file
+                || checkout.is_some_and(|root| {
+                    turn.files
+                        .iter()
+                        .any(|f| checkout_of(Path::new(&f.path)) == Some(root))
+                });
+            if !near {
+                continue;
+            }
+            let other = found.entry(id.clone()).or_insert(Other {
+                session_id: id,
+                at: turn.updated_at,
+                same_file,
+            });
+            other.at = other.at.max(turn.updated_at);
+            other.same_file |= same_file;
+        }
+        let mut found: Vec<Other> = found.into_values().collect();
+        found.sort_by_key(|o| (!o.same_file, std::cmp::Reverse(o.at)));
+        found
     }
 
     /// Open (creating) the log in `dir` for a peko whose workspace is

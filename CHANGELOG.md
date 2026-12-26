@@ -47,6 +47,10 @@ All notable changes to Peko.
   an Ubuntu or Debian server and gives each person an engine, a container under
   gVisor and a disk of their own, with a monthly limit on what their peko may
   spend. [How](docs/getting-started/RUN_ON_A_SERVER.md#several-people-on-one-server).
+- **Your peko's sessions notice each other in the same files.** A session that
+  edits a file is told when another one changed it, or something else in the same
+  git checkout, in the last hour, and whether that one is still running. The list
+  of background tasks names the session or folder each one works in.
 
 ### Changed
 
@@ -80,6 +84,11 @@ All notable changes to Peko.
 
 ### Fixed
 
+- **A worker your peko goes back to remembers its work.** Continuing a
+  delegated task, answering a question it asked, or branching a session
+  started it with only the new message, without its task or what it had done.
+  A schedule that keeps using one worker now carries that worker's history too,
+  so its runs can use more tokens.
 - **`peko` commands answer in a container under gVisor.** Every command waited
   forever there, because gVisor never says that the engine's socket can be
   written to. The engine and the command line now send without asking first.

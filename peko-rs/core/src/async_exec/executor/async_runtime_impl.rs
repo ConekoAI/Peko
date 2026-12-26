@@ -38,6 +38,27 @@ use peko_tools_core::{ActingFor, Compartment};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+/// The longest label made from a call.
+const MAX_DEFAULT_LABEL: usize = 160;
+
+/// What tells a task without a label from others in a list: the session an
+/// `Agent` call works in, the folder and command of a `Bash` call.
+fn default_label(tool: &str, params: &serde_json::Value) -> Option<String> {
+    let text = |key: &str| params.get(key).and_then(|v| v.as_str());
+    let label = match tool {
+        "Agent" => text("path")?.to_string(),
+        "Bash" => {
+            let command = text("command")?.lines().next().unwrap_or_default();
+            match text("cwd") {
+                Some(cwd) => format!("{cwd}: {command}"),
+                None => command.to_string(),
+            }
+        }
+        _ => return None,
+    };
+    Some(label.chars().take(MAX_DEFAULT_LABEL).collect())
+}
+
 /// Principal-owned runtime adapter for the AsyncRuntime tool port.
 pub struct AsyncExecutorRuntime {
     executor: Arc<AsyncExecutor>,
@@ -177,7 +198,11 @@ impl AsyncExecutorRuntime {
             entry.created_at,
             entry.completed_at,
             entry.result.clone(),
-            entry.config.label.clone(),
+            entry
+                .config
+                .label
+                .clone()
+                .or_else(|| default_label(&entry.tool_name, &entry.params)),
         )
         .with_error(error)
         .with_partial_output(entry.partial_output())
@@ -297,6 +322,30 @@ impl AsyncRuntime for AsyncExecutorRuntime {
             super::types::WaitResult::Cancelled => WaitResult::Cancelled,
             super::types::WaitResult::Timeout => WaitResult::Timeout,
         })
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::default_label;
+    use serde_json::json;
+
+    #[test]
+    fn an_unlabelled_task_is_named_by_its_session_or_folder() {
+        let label = |tool, params| default_label(tool, &params);
+        assert_eq!(
+            label("Agent", json!({"path": "sess:/a"})).as_deref(),
+            Some("sess:/a")
+        );
+        assert_eq!(
+            label("Bash", json!({"command": "make\ntest", "cwd": "/repo"})).as_deref(),
+            Some("/repo: make")
+        );
+        assert_eq!(
+            label("Bash", json!({"command": "é".repeat(500)})).map(|l| l.chars().count()),
+            Some(160)
+        );
+        assert_eq!(label("Fetch", json!({})), None);
     }
 }
 

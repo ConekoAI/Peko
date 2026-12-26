@@ -30,7 +30,7 @@ impl Tool for AsyncListAction {
     }
 
     fn description(&self) -> String {
-        "your tasks, optionally by `status_filter` and `tool_filter`.".to_string()
+        "your tasks, optionally by `status_filter` and `tool_filter`. Without a label of its own, an Agent task is named by its session, a Bash one by its folder and command.".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
