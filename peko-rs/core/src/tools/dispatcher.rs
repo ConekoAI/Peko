@@ -702,6 +702,9 @@ impl ToolDispatcher {
             if done.success && matches!(call.tool_name.as_str(), "Write" | "Edit") {
                 Self::report_hook_write(&call, done).await;
             }
+            if let (Some((log, key)), "Write" | "Edit") = (&turn, call.tool_name.as_str()) {
+                Self::report_others(&call, log, key, done).await;
+            }
         }
         let elapsed = start.elapsed();
 
@@ -2234,6 +2237,80 @@ impl ToolDispatcher {
             .push_str(&format!("\n\nHooks this write changed: {report}"));
         if let Some(object) = done.json.as_object_mut() {
             object.insert("hooks".into(), report);
+        }
+    }
+
+    /// Tell an owner run which other sessions changed the file it writes, or
+    /// the checkout that file is in, within the last hour. Also when the
+    /// call failed: text that is gone may be what they changed.
+    async fn report_others(
+        call: &ToolCallSpec,
+        log: &Arc<crate::tools::changes::ChangeLog>,
+        key: &crate::tools::changes::TurnKey,
+        done: &mut Dispatched,
+    ) {
+        const MOST: usize = 3;
+        if !call.acting_for.as_ref().is_some_and(ActingFor::is_owner) {
+            return;
+        }
+        let Some(path) = call.params["file_path"].as_str() else {
+            return;
+        };
+        let path = log
+            .workspace()
+            .join(crate::tools::builtin::paths::expand_tilde(path));
+        let now = chrono::Utc::now();
+        let (reader, session) = (Arc::clone(log), key.session_id.clone());
+        let others = tokio::task::spawn_blocking(move || {
+            reader.others_at(session.as_deref(), &path, now - chrono::Duration::hours(1))
+        })
+        .await
+        .unwrap_or_default();
+        if others.is_empty() {
+            return;
+        }
+        let sessions_dir = log.dir().with_file_name("sessions");
+        let metas = peko_session::manager::SessionManager::new()
+            .with_sessions_dir_internal(&sessions_dir)
+            .list_all_sessions(false)
+            .await
+            .unwrap_or_default();
+        let lines: Vec<String> = others
+            .iter()
+            .filter_map(|other| {
+                // One removed since has no path to name it by.
+                let id = metas
+                    .iter()
+                    .map(|m| m.session_id)
+                    .find(|id| id.as_str() == other.session_id)?;
+                let running =
+                    crate::session::last_runs::of_session(&sessions_dir, &other.session_id)
+                        .is_some_and(|run| {
+                            run.state_now() == crate::session::last_runs::RunState::Running
+                        });
+                Some(format!(
+                    "{} ({}) changed {} {} min ago",
+                    peko_session::path::compute_path(&metas, id),
+                    if running { "running" } else { "not running" },
+                    if other.same_file {
+                        "this file"
+                    } else {
+                        "other files in this git checkout"
+                    },
+                    (now - other.at).num_minutes().max(0)
+                ))
+            })
+            .take(MOST)
+            .collect();
+        if lines.is_empty() {
+            return;
+        }
+        done.text.push_str(&format!(
+            "\n\nOther sessions of yours at work here: {}.",
+            lines.join("; ")
+        ));
+        if let Some(object) = done.json.as_object_mut() {
+            object.insert("other_sessions".into(), serde_json::json!(lines));
         }
     }
 }

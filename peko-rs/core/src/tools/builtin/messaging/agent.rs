@@ -495,16 +495,6 @@ Refused: your own session or one above it, and a session with an active run. Wit
         if let Some(object) = params.as_object_mut() {
             object.insert("wait".into(), json!(true));
         }
-        let task_id = spawner
-            .spawn(
-                peko_tools_core::BackgroundSpawn {
-                    tool: "Agent".to_string(),
-                    params,
-                    timeout_millis: None,
-                },
-                ctx,
-            )
-            .await?;
         // A bare slug is a session under the caller's.
         let caller_path = match ctx.session_id.as_deref() {
             Some(caller) if !args.path.contains('/') => self.runtime.session_path(caller).await,
@@ -514,6 +504,17 @@ Refused: your own session or one above it, and a session with an active run. Wit
             Some(caller) => format!("{}/{}", caller.trim_end_matches('/'), args.path),
             None => args.path.clone(),
         };
+        let task_id = spawner
+            .spawn(
+                peko_tools_core::BackgroundSpawn {
+                    tool: "Agent".to_string(),
+                    params,
+                    timeout_millis: None,
+                    label: Some(path.clone()),
+                },
+                ctx,
+            )
+            .await?;
         Ok(Some(json!({
             "status": "running",
             "task_id": task_id,

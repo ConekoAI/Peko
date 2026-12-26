@@ -18,6 +18,8 @@ pub struct BackgroundSpawn {
     pub params: serde_json::Value,
     /// Task lifetime in milliseconds; `None` uses the executor default.
     pub timeout_millis: Option<u64>,
+    /// What the task list calls it; `None` names it from `params`.
+    pub label: Option<String>,
 }
 
 /// Starts background tasks for the calling principal.

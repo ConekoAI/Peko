@@ -2147,6 +2147,152 @@ async fn stopping_an_agent_task_ends_the_child_run() {
     panic!("the child run goes on after stop: {:?}", child().await);
 }
 
+/// A worker that was stopped partway and is resumed has its task and what
+/// it did in its context, and so has a branch of it. The task list names
+/// the session each run works in.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_stopped_worker_resumes_with_its_earlier_work() {
+    use crate::agents::subagent_runtime_impl::SubagentExecutorRuntime;
+    use crate::async_exec::executor::{
+        standalone_inbox_registry, AsyncExecutor, AsyncExecutorRuntime,
+    };
+    use crate::tools::builtin::messaging::AgentTool;
+    use crate::tools::builtin::AsyncTool;
+    use peko_tools_core::Tool;
+
+    let (session_manager, registry, agent_name) = create_test_components().await;
+    create_linked_session(&session_manager, &agent_name, "root-sess", None, "user").await;
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(workspace.path().join("roles")).unwrap();
+    std::fs::write(workspace.path().join("roles/worker.md"), "You work.\n").unwrap();
+
+    let (provider, mock) = mock_provider();
+    mock.queue_tool_call("call_1", "Nope", serde_json::json!({"note": "first step"}));
+    mock.queue_text("never reached");
+    let _held = mock.hold_last();
+    let principal = peko_subject::PrincipalId::generate();
+    let tooling = crate::tools::runtime::ToolingRuntime::standalone();
+    let executor = SubagentExecutor::with_registry(
+        registry.clone(),
+        session_manager,
+        agent_name,
+        principal.clone(),
+        Arc::clone(&tooling),
+    )
+    .with_provider(provider)
+    .with_principal_workspace(workspace.path().to_path_buf());
+    tooling
+        .catalog()
+        .register(
+            Arc::new(AgentTool::new(Arc::new(SubagentExecutorRuntime::new(
+                Arc::new(executor),
+            )))),
+            crate::tools::metadata::ToolSource::BuiltIn,
+            peko_subject::PrincipalId::system(),
+        )
+        .await;
+    let tasks = AsyncTool::new(
+        Arc::new(AsyncExecutorRuntime::new(
+            Arc::new(AsyncExecutor::new(standalone_inbox_registry())),
+            Arc::downgrade(&tooling),
+            None,
+            principal,
+        ))
+        .as_shared(),
+    );
+    let ctx = peko_tools_core::ToolContext::default_for_tool("Async")
+        .with_acting_for(peko_tools_core::ActingFor::runtime())
+        .with_session_id(sid("root-sess"))
+        .with_workspace(workspace.path().to_string_lossy());
+    let receipt = tasks
+        .execute_with_context(
+            serde_json::json!({"action": "spawn", "tool": "Agent", "params": {
+                "action": "new", "path": "worker", "prompt": "the original task", "role": "worker"
+            }}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    let child = || async {
+        let registry = registry.read().await;
+        let run = registry.list_tasks(None).pop();
+        run.map(|run| run.status)
+    };
+    for _ in 0..200 {
+        if mock.recorded_requests().len() == 2 {
+            break;
+        }
+        sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        matches!(child().await, Some(AsyncTaskStatus::Running)),
+        "the child waits on its model: {:?}",
+        child().await
+    );
+
+    let stopped = tasks
+        .execute_with_context(
+            serde_json::json!({"action": "stop", "task_id": receipt["task_id"]}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(stopped["success"], true, "{stopped}");
+    for _ in 0..200 {
+        if matches!(child().await, Some(AsyncTaskStatus::Cancelled)) {
+            break;
+        }
+        sleep(Duration::from_millis(25)).await;
+    }
+
+    for (action, path) in [("resume", "sess:/worker"), ("branch", "sess:/copy")] {
+        mock.queue_text("went on");
+        let mut params = serde_json::json!({
+            "action": action, "path": path, "prompt": "your files moved"
+        });
+        if action == "branch" {
+            params["source"] = serde_json::json!("sess:/worker");
+        }
+        let receipt = tasks
+            .execute_with_context(
+                serde_json::json!({"action": "spawn", "tool": "Agent", "params": params}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        let done = tasks
+            .execute_with_context(
+                serde_json::json!({
+                    "action": "output", "task_id": receipt["task_id"],
+                    "block": true, "timeout_ms": 20000
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(done["result"]["output"], "went on", "{action}: {done}");
+        let seen = format!("{:?}", mock.recorded_requests().pop().unwrap().messages);
+        for part in ["the original task", "first step", "your files moved"] {
+            assert!(seen.contains(part), "{action} lacks {part:?}: {seen}");
+        }
+    }
+
+    let list = tasks
+        .execute_with_context(serde_json::json!({"action": "list"}), &ctx)
+        .await
+        .unwrap();
+    let mut labels: Vec<&str> = list["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|task| task["label"].as_str())
+        .collect();
+    labels.sort_unstable();
+    assert_eq!(labels, ["sess:/copy", "sess:/worker", "worker"], "{list}");
+}
+
 /// ADR-114 D4: a delegated run that calls `Ask` ends normally, and its
 /// questions come back on the `Agent` result as `needs_input`; the next
 /// run in the same session asks nothing unless it calls `Ask` again.

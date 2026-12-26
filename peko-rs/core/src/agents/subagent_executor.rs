@@ -126,9 +126,7 @@ pub struct ExecutionConfig {
     /// the run is a turn in an ongoing peer conversation, not a
     /// delegated one-shot task — the task message reaches the loop as
     /// the plain user text (no `[Subagent Context]` / `[Subagent
-    /// Task]` framing) and the session's prior history is loaded
-    /// (like `force_compact`) so the conversation keeps context
-    /// across messages. Default false: Agent-tool spawns keep the
+    /// Task]` framing). Default false: Agent-tool spawns keep the
     /// task framing.
     pub conversation: bool,
     /// Conversation-mode prompt context: the peer's DM channel id
@@ -2896,8 +2894,7 @@ async fn execute_subagent_task(
     force_compact: bool,
     // 2026-09-06: conversation mode (peer-ingress turns). When true,
     // `task_message` is the plain user text (the subagent wrapper was
-    // skipped at the call site) and the session's prior history is
-    // loaded below so the conversation keeps context across messages.
+    // skipped at the call site).
     conversation: bool,
     // Conversation-mode prompt context: the peer's DM channel id +
     // wire-form subject, bound onto the child Agent so the rendered
@@ -3222,32 +3219,18 @@ async fn execute_subagent_task(
     // Clone child_session for potential recovery after execution
     let child_session_for_recovery = child_session.clone();
 
-    // 2026-09-05: the compact run must compact the REAL transcript.
-    // The subagent path normally passes `history: None` (the loop's
-    // in-memory context starts fresh from the task prompt — fine for
-    // task-oriented spawns), but a forced compaction over a 2-message
-    // slice would hit the worker's `<4 messages → NotNeeded` soft-fail
-    // and compact nothing. Load the session's stored history so the
-    // driver compacts the full conversation, then continues with the
-    // prompt against the compacted context.
-    //
-    // 2026-09-06: conversation runs (peer ingress) also load the
-    // transcript — the resumed peer session's prior messages must
-    // reach the LLM or every user message starts with conversational
-    // amnesia. The loop's per-iteration renderer replaces the loaded
-    // history's system-prompt slot (`history[0]`) with the freshly
-    // rendered prompt, so the persisted system message is never
-    // served stale or duplicated.
-    let history = if force_compact || conversation {
-        let loaded = child_session_for_recovery
+    // What the session did before reaches the model on every run: a resumed
+    // worker goes on from its earlier work, a conversation from its earlier
+    // messages, a branch from what it copied, and a forced compaction has the
+    // whole transcript to compact. A new session has none. The loop renders
+    // the system prompt afresh into the history's first slot.
+    let history = Some(
+        child_session_for_recovery
             .read()
             .await
             .load_history()
-            .await?;
-        Some(loaded)
-    } else {
-        None
-    };
+            .await?,
+    );
     if cron_fire && waits_at_the_end(history.as_deref().unwrap_or_default(), &combined_prompt) {
         combined_prompt.clear();
     }

@@ -293,6 +293,7 @@ impl BashTool {
                     tool: "Bash".to_string(),
                     params,
                     timeout_millis: timeout_ms,
+                    label: None,
                 },
                 ctx,
             )
