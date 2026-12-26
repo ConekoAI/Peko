@@ -91,7 +91,7 @@ impl ConnectionHandle {
         match self {
             #[cfg(unix)]
             Self::Unix { socket, path, .. } => {
-                socket.send_to(bytes, path).await?;
+                super::send_datagram(socket, bytes, path).await?;
             }
             #[cfg(windows)]
             Self::NamedPipe { writer, .. } => {
@@ -312,7 +312,7 @@ impl ConnectionManager {
         // Test connectivity with a ping
         let ping = super::packet::RequestPacket::Ping { request_id: 0 };
         let ping_bytes = ping.to_bytes()?;
-        socket.send_to(&ping_bytes, &path_buf).await?;
+        super::send_datagram(&socket, &ping_bytes, &path_buf).await?;
 
         let mut buf = vec![0u8; 65536];
         let len = tokio::time::timeout(timeout, socket.recv(&mut buf))

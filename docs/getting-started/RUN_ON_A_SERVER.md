@@ -636,6 +636,34 @@ docker exec peko peko deny desk <id>
 
 With `ask_owner = false` (the default), they are refused and nothing waits.
 
+## Several people on one server
+
+`docker/peko-host.sh` hosts pekos for people you know, on one Ubuntu or
+Debian server. A peko runs shell commands, so nobody shares an engine:
+everyone gets an engine, a container and a 3 GB disk of their own. The
+containers run under [gVisor](https://gvisor.dev), reach the internet but
+not the server or each other, and open no ports. Engines from 0.20.0 and
+earlier do not answer commands under gVisor.
+
+```sh
+sudo ./peko-host.sh setup         # once; installs itself as peko-host
+sudo peko-host add mina           # asks for a model key, then prints a phone code
+sudo peko-host list
+```
+
+The model key comes from OpenRouter and must have a monthly limit there:
+a peko can read its own key, so that limit is the one that holds. Mina
+signs in to PekoHub on their phone, approves the link `add` shows, and types
+the code under **Use a code instead**.
+
+An idle peko takes about 80 MB of memory. On a small server, set a lower
+limit for each container before `setup`, for example `PEKO_MEMORY_MB=768`
+in `/etc/peko-host.env`. For nightly backups, fill in
+`/srv/peko-host/backup.env`.
+
+Whoever runs the server can read everything on it. Tell people so before
+they join.
+
 ## Updating
 
 Pull the new image, then replace the container. The data stays in the
